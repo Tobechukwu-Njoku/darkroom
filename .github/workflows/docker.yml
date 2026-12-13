@@ -1,7 +1,7 @@
 name: Docker image
 
 # Builds the image on every push to main and on version tags, and publishes it to
-# GitHub Container Registry as ghcr.io/<owner>/net-portfolios. Pull requests only build.
+# GitHub Container Registry as ghcr.io/<owner>/darkroom. Pull requests only build.
 on:
   push:
     branches: [main]
@@ -28,7 +28,7 @@ jobs:
           curl -fsS http://127.0.0.1:18080/content.js | grep -q 'window.PORTFOLIO'
 
       - name: Image name (registry names must be lowercase)
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/net-portfolios" >> "$GITHUB_ENV"
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/darkroom" >> "$GITHUB_ENV"
 
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4

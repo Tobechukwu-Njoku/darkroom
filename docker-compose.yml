@@ -2,7 +2,7 @@
 # for more). Each gets its own photos folder and its own settings. Put a reverse proxy
 # (Traefik, Pangolin, Caddy, nginx) in front for domains and HTTPS.
 x-portfolio: &portfolio
-  image: ghcr.io/tobechukwu-njoku/net-portfolios:latest
+  image: ghcr.io/tobechukwu-njoku/darkroom:latest
   restart: unless-stopped
   environment: &common
     TRUST_PROXY: "true"
