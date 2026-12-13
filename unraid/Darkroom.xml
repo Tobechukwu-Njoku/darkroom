@@ -1,20 +1,20 @@
 <?xml version="1.0"?>
 <Container version="2">
-  <Name>Net-Portfolios</Name>
-  <Repository>ghcr.io/tobechukwu-njoku/net-portfolios:latest</Repository>
-  <Registry>https://github.com/Tobechukwu-Njoku/net-portfolios/pkgs/container/net-portfolios</Registry>
+  <Name>Darkroom</Name>
+  <Repository>ghcr.io/tobechukwu-njoku/darkroom:latest</Repository>
+  <Registry>https://github.com/Tobechukwu-Njoku/darkroom/pkgs/container/darkroom</Registry>
   <Network>bridge</Network>
   <MyIP/>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/Tobechukwu-Njoku/net-portfolios/issues</Support>
-  <Project>https://github.com/Tobechukwu-Njoku/net-portfolios</Project>
-  <ReadMe>https://github.com/Tobechukwu-Njoku/net-portfolios#readme</ReadMe>
+  <Support>https://github.com/Tobechukwu-Njoku/darkroom/issues</Support>
+  <Project>https://github.com/Tobechukwu-Njoku/darkroom</Project>
+  <ReadMe>https://github.com/Tobechukwu-Njoku/darkroom#readme</ReadMe>
   <Overview>Dark, glassmorphism photography portfolio with six gallery layouts, an About panel and a contact form that emails you through Gmail. Everything personal is set in the variables below, photos come from a folder, so run one container per person.</Overview>
   <Category>Network:Web</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
-  <TemplateURL>https://raw.githubusercontent.com/Tobechukwu-Njoku/net-portfolios/main/unraid/Net-Portfolios.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/Tobechukwu-Njoku/net-portfolios/main/assets/icon.png</Icon>
+  <TemplateURL>https://raw.githubusercontent.com/Tobechukwu-Njoku/darkroom/main/unraid/Darkroom.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/Tobechukwu-Njoku/darkroom/main/assets/icon.png</Icon>
   <ExtraParams/>
   <PostArgs/>
   <CPUset/>
@@ -22,9 +22,9 @@
   <DonateLink/>
   <Requires/>
   <Config Name="Port 01: Web UI" Target="8080" Default="8080" Mode="tcp" Description="Point your reverse proxy here." Type="Port" Display="always" Required="false" Mask="false">8080</Config>
-  <Config Name="Path 01: Photos" Target="/photos" Default="/mnt/user/appdata/net-portfolios/photos" Mode="rw" Description="One subfolder per gallery (featured, fauna, people, landscape, urban, film) plus about/ for the profile photo. Add --full, --isolate or --feature to a file name for layout flags." Type="Path" Display="always" Required="false" Mask="false">/mnt/user/appdata/net-portfolios/photos</Config>
-  <Config Name="Path 02: Photo Cache" Target="/app/.cache" Default="/mnt/user/appdata/net-portfolios/cache" Mode="rw" Description="Resized photos, kept across updates." Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user/appdata/net-portfolios/cache</Config>
-  <Config Name="Path 03: Config" Target="/config" Default="/mnt/user/appdata/net-portfolios/config" Mode="ro" Description="Optional: a content.js here replaces all the settings below (for captions and custom photo order)." Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user/appdata/net-portfolios/config</Config>
+  <Config Name="Path 01: Photos" Target="/photos" Default="/mnt/user/appdata/darkroom/photos" Mode="rw" Description="One subfolder per gallery (featured, fauna, people, landscape, urban, film) plus about/ for the profile photo. Add --full, --isolate or --feature to a file name for layout flags." Type="Path" Display="always" Required="false" Mask="false">/mnt/user/appdata/darkroom/photos</Config>
+  <Config Name="Path 02: Photo Cache" Target="/app/.cache" Default="/mnt/user/appdata/darkroom/cache" Mode="rw" Description="Resized photos, kept across updates." Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user/appdata/darkroom/cache</Config>
+  <Config Name="Path 03: Config" Target="/config" Default="/mnt/user/appdata/darkroom/config" Mode="ro" Description="Optional: a content.js here replaces all the settings below (for captions and custom photo order)." Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user/appdata/darkroom/config</Config>
   <Config Name="Var 01: Name" Target="SITE_NAME" Default="" Mode="" Description="Shown in the header, the About panel and the page title." Type="Variable" Display="always" Required="false" Mask="false"></Config>
   <Config Name="Var 02: Slogan" Target="SITE_SLOGAN" Default="" Mode="" Description="Short line under the name. Leave empty to hide." Type="Variable" Display="always" Required="false" Mask="false"></Config>
   <Config Name="Var 03: Bio" Target="ABOUT_BIO" Default="" Mode="" Description="Two or three sentences for the About panel." Type="Variable" Display="always" Required="false" Mask="false"></Config>

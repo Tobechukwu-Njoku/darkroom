@@ -1,4 +1,4 @@
-# Net-Portfolios
+# Darkroom
 
 A dark, glassmorphism photography portfolio: six galleries with their own layouts, a slide-out
 About panel, a lightbox, and a contact form that emails you through Gmail. Photos are resized
@@ -9,7 +9,7 @@ links, gallery names, contact address) is set with environment variables, and ph
 a folder, so the same image works for anyone. Run a second container for a second person.
 
 ```
-ghcr.io/tobechukwu-njoku/net-portfolios:latest     (linux/amd64, linux/arm64)
+ghcr.io/tobechukwu-njoku/darkroom:latest     (linux/amd64, linux/arm64)
 ```
 
 ## Quick start
@@ -21,18 +21,18 @@ docker run -d --name portfolio -p 8080:8080 \
   -e SITE_SLOGAN="Light, patience and a little luck" \
   -e ABOUT_CITY="London" -e ABOUT_COUNTRY="England" \
   -e SOCIAL_INSTAGRAM="https://instagram.com/your-handle" \
-  ghcr.io/tobechukwu-njoku/net-portfolios:latest
+  ghcr.io/tobechukwu-njoku/darkroom:latest
 ```
 
 Open http://localhost:8080. Until you add photos, every gallery shows stand-in images marked
 "Placeholder".
 
 **Unraid:** download the template from the Unraid terminal, then Docker → Add Container →
-Template: *Net-Portfolios*. Every setting below appears as a field.
+Template: *Darkroom*. Every setting below appears as a field.
 
 ```bash
-wget -O /boot/config/plugins/dockerMan/templates-user/my-Net-Portfolios.xml \
-  https://raw.githubusercontent.com/Tobechukwu-Njoku/net-portfolios/main/unraid/Net-Portfolios.xml
+wget -O /boot/config/plugins/dockerMan/templates-user/my-Darkroom.xml \
+  https://raw.githubusercontent.com/Tobechukwu-Njoku/darkroom/main/unraid/Darkroom.xml
 ```
 
 **Docker Compose:** see [`docker-compose.yml`](docker-compose.yml), which runs two portfolios
