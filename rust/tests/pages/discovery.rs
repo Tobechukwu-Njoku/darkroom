@@ -1,0 +1,1382 @@
+//! Synthetic 32×16 solid-colour rasters and an 1800×3600 PNG. The two
+//! prebuilt WebP files are sharp's fit-inside results at w=400 and w=2000.
+use super::{get, request};
+use darkroom::{AppState, config::Config, jsenv::Env, router_with, startup_at};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{fs, os::unix::fs::symlink, path::Path};
+
+const JPEG: &[u8] = include_bytes!("../fixtures/wide.jpeg");
+// Both reuse wide.avif's 32×16 coded pixels. The first associates a 16×16
+// top-left clean aperture. The second associates irot=1 but not a later irot=0.
+const CROP: &[u8] = include_bytes!("../fixtures/crop.avif");
+const TURN: &[u8] = include_bytes!("../fixtures/turn.avif");
+const TALL: &[u8] = include_bytes!("../fixtures/tall.png");
+const SMALL: &[u8] = include_bytes!("../fixtures/400.webp");
+const LARGE: &[u8] = include_bytes!("../fixtures/2000.webp");
+
+fn oriented(n: u8) -> Vec<u8> {
+    // APP1 marker, Exif identifier and a single little-endian TIFF SHORT (Orientation).
+    let mut bytes = vec![255, 216, 255, 225, 0, 34];
+    bytes.extend_from_slice(b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0");
+    bytes.extend([n, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend_from_slice(&JPEG[2..]);
+    bytes
+}
+
+fn with_thumbnail() -> Vec<u8> {
+    let mut bytes = oriented(6);
+    // Point IFD0 at an IFD1 containing JPEGInterchangeFormat and length.
+    bytes.truncate(34);
+    bytes.extend(26_u32.to_le_bytes());
+    bytes.extend(2_u16.to_le_bytes());
+    for (tag, value) in [
+        (0x201_u16, 56_u32),
+        (0x202, u32::try_from(JPEG.len()).expect("tiny JPEG")),
+    ] {
+        bytes.extend(tag.to_le_bytes());
+        bytes.extend([4, 0, 1, 0, 0, 0]);
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0; 4]);
+    bytes.extend(JPEG);
+    let len = u16::try_from(bytes.len() - 4).expect("small APP1");
+    bytes[4..6].copy_from_slice(&len.to_be_bytes());
+    bytes.extend(&JPEG[2..]);
+    bytes
+}
+
+fn site(root: &Path) -> (Config, AppState) {
+    let (cfg, model) = startup_at(&Env::empty(), root).expect("startup");
+    let state = AppState::new(&cfg, model, 2026).expect("generation");
+    (cfg, state)
+}
+
+fn refresh(root: &Path, state: &AppState) {
+    let (cfg, model) = startup_at(&Env::empty(), root).expect("reload");
+    state.refresh(&cfg, model, 2026).expect("refresh");
+}
+
+fn index(cfg: &Config) -> Value {
+    serde_json::from_slice(&fs::read(cfg.cache_dir.join("manifest.json")).expect("manifest"))
+        .expect("valid")
+}
+
+fn hash(data: &[u8]) -> String {
+    format!(
+        "{:x}",
+        axum::body::Bytes::copy_from_slice(&Sha256::digest(data))
+    )
+}
+
+#[tokio::test]
+async fn listing_dimensions_and_orientations() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(dir.join("empty"))?;
+    for n in 1..=8 {
+        fs::write(dir.join(format!("{n}.jpg")), oriented(n))?;
+    }
+    for (name, data) in [
+        (
+            "9.png",
+            include_bytes!("../fixtures/rotated.png").as_slice(),
+        ),
+        (
+            "a.webp",
+            include_bytes!("../fixtures/rotated.webp").as_slice(),
+        ),
+        ("b.gif", include_bytes!("../fixtures/wide.gif").as_slice()),
+        ("c.avif", include_bytes!("../fixtures/wide.avif").as_slice()),
+        ("d.jpeg", b"broken"),
+        ("notes.txt", b"notes"),
+        (".hidden.jpg", JPEG),
+    ] {
+        fs::write(dir.join(name), data)?;
+    }
+    let (cfg, state) = site(root.path());
+    let app = router_with(state);
+    let response = get(&app, "/images/featured/").await;
+    assert_eq!(response.headers["cache-control"], "no-store");
+    assert_eq!(response.headers["content-type"], "application/json");
+    let listing: Vec<Value> = serde_json::from_slice(&response.body)?;
+    let manifest = index(&cfg);
+    assert_eq!(listing.len(), 15);
+    for (i, entry) in listing.iter().take(12).enumerate() {
+        let name = entry["name"].as_str().expect("name");
+        let photo = &manifest[format!("featured/{name}")];
+        let orientation = [1, 2, 3, 4, 5, 6, 7, 8, 6, 6, 1, 1][i];
+        let (w, h) = if orientation < 5 { (32, 16) } else { (16, 32) };
+        assert_eq!(photo["orientation"], orientation, "{name}");
+        assert_eq!(photo["width"], w, "{name}");
+        assert_eq!(photo["height"], h, "{name}");
+        assert_eq!(entry["isLandscape"], w > h, "{name}");
+    }
+    assert_eq!(
+        listing[12],
+        json!({"name":"d.jpeg","type":"file","isLandscape":false})
+    );
+    assert_eq!(
+        listing[13],
+        json!({"name":"empty","type":"directory","isLandscape":false})
+    );
+    assert_eq!(listing[14]["name"], "notes.txt");
+    assert_eq!(get(&app, "/images/featured/empty/").await.text(), "[]");
+    assert_eq!(
+        get(&app, "/images/featured/d.jpeg?w=10").await.text(),
+        "broken"
+    );
+    assert_eq!(get(&app, "/images/featured/notes.txt").await.code, 404);
+    let page = get(&app, "/").await;
+    assert_eq!(page.text().matches("<figure").count(), 12);
+    assert_eq!(page.text().matches("width=\"16\" height=\"32\"").count(), 6);
+    Ok(())
+}
+
+#[tokio::test]
+async fn jpeg_fill_bytes_preserve_dimensions_and_exif_through_rendering() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let mut wide = JPEG.to_vec();
+    wide.insert(2, 0xff);
+    let mut rotated = oriented(6);
+    rotated.splice(2..2, [0xff, 0xff]);
+    let sof = rotated
+        .windows(2)
+        .position(|p| p == [0xff, 0xc0])
+        .expect("baseline JPEG");
+    rotated.insert(sof, 0xff);
+    fs::write(dir.join("wide.jpeg"), &wide)?;
+    fs::write(dir.join("turned.jpeg"), &rotated)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state);
+    let listing: Value = serde_json::from_slice(&get(&app, "/images/featured/").await.body)?;
+    assert_eq!(
+        listing,
+        json!([
+            {"name":"turned.jpeg","type":"file","isLandscape":false},
+            {"name":"wide.jpeg","type":"file","isLandscape":true}
+        ])
+    );
+    assert_eq!(index(&cfg)["featured/turned.jpeg"]["orientation"], 6);
+    let page = get(&app, "/").await;
+    assert!(page.text().contains(r#"alt="wide" width="32" height="16""#));
+    assert!(
+        page.text()
+            .contains(r#"alt="turned" width="16" height="32""#)
+    );
+    assert_eq!(
+        get(&app, "/images/featured/turned.jpeg").await.body,
+        rotated
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn urls_and_paths_stay_under_the_root_even_after_swaps() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/about");
+    let outside = root.path().join("other");
+    fs::create_dir_all(&dir)?;
+    fs::create_dir(&outside)?;
+    fs::write(outside.join("a.jpg"), b"private")?;
+    fs::write(dir.join("a.jpg"), JPEG)?;
+    fs::write(dir.join("é + #?.jpg"), JPEG)?;
+    fs::write(dir.join("broken%ZZ.jpg"), JPEG)?;
+    symlink(outside.join("a.jpg"), dir.join("link.jpg"))?;
+    symlink(&outside, dir.join("linked"))?;
+    let (_, state) = site(root.path());
+    let app = router_with(state);
+    assert_eq!(
+        get(&app, "/images/about/%c3%a9%20%2B%20%23%3F.jpg")
+            .await
+            .body,
+        JPEG
+    );
+    for path in [
+        "../other/a.jpg",
+        "%2e%2E/other/a.jpg",
+        "%2Fother/a.jpg",
+        "/other/a.jpg",
+        "about%2fa.jpg",
+        "about/%5ca.jpg",
+        "about/a.jpg%00",
+        "about/link.jpg",
+        "about/linked/",
+        "about/linked/a.jpg",
+        "about/../about/a.jpg",
+        "about/%FF.jpg",
+        "about/broken%ZZ.jpg",
+        "about/.hidden.jpg",
+    ] {
+        assert_eq!(
+            get(&app, &format!("/images/{path}")).await.code,
+            404,
+            "{path}"
+        );
+    }
+    assert!(!get(&app, "/images/about/").await.text().contains("link"));
+    let path = "/images/about/a.jpg";
+    let first = get(&app, path).await;
+    assert_eq!(first.body, JPEG);
+    assert_eq!(request(&app, "POST", path, &[]).await.code, 405);
+    fs::remove_file(dir.join("a.jpg"))?;
+    symlink(outside.join("a.jpg"), dir.join("a.jpg"))?;
+    assert_eq!(
+        request(&app, "GET", path, &[("if-none-match", first.tag())])
+            .await
+            .code,
+        404
+    );
+    fs::rename(&dir, root.path().join("moved"))?;
+    symlink(&outside, dir)?;
+    assert_eq!(get(&app, path).await.code, 404);
+    Ok(())
+}
+
+#[tokio::test]
+async fn drop_replace_remove_refreshes_every_encoding_and_portrait() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    let about = root.path().join("photos/about");
+    fs::create_dir_all(&dir)?;
+    fs::create_dir(&about)?;
+    let (_, state) = site(root.path());
+    let app = router_with(state.clone());
+    let file = dir.join("2-pier--FULL.jpg");
+    let path = "/images/featured/2-pier--FULL.jpg";
+    let mut previous = get(&app, "/").await;
+    for n in [1, 2, 6, 0] {
+        let mut tags = vec![];
+        for encoding in ["identity", "br", "gzip"] {
+            tags.push((
+                encoding,
+                request(&app, "GET", "/", &[("accept-encoding", encoding)])
+                    .await
+                    .tag()
+                    .to_owned(),
+            ));
+        }
+        let old = get(&app, path).await;
+        let portrait = get(&app, "/about").await;
+        if n == 0 {
+            fs::remove_file(&file)?;
+            fs::remove_file(about.join("1 me.jpg"))?;
+        } else {
+            fs::write(&file, oriented(n))?;
+            fs::write(about.join("1 me.jpg"), oriented(n))?;
+        }
+        // Direct links are usable even before the watcher publishes the listing.
+        let early = request(&app, "GET", path, &[("if-none-match", old.tag())]).await;
+        assert_eq!(early.code, if n == 0 { 404 } else { 200 });
+        refresh(root.path(), &state);
+        let page = get(&app, "/").await;
+        assert_ne!(previous.tag(), page.tag());
+        assert_ne!(portrait.tag(), get(&app, "/about").await.tag());
+        for (encoding, tag) in tags {
+            let next = request(
+                &app,
+                "GET",
+                "/",
+                &[("accept-encoding", encoding), ("if-none-match", &tag)],
+            )
+            .await;
+            assert_eq!(next.code, 200);
+            assert_eq!(next.decoded(), page.body);
+        }
+        let response = request(&app, "GET", path, &[("if-none-match", old.tag())]).await;
+        assert_eq!(response.tag(), early.tag());
+        if n == 0 {
+            assert_eq!(response.code, 404);
+            assert!(!page.text().contains(path));
+            assert_eq!(get(&app, "/images/featured/").await.text(), "[]");
+        } else {
+            assert_eq!(response.code, 200);
+            assert_eq!(response.body, oriented(n));
+            let listing: serde_json::Value =
+                serde_json::from_slice(&get(&app, "/images/featured/").await.body)?;
+            assert_eq!(listing[0]["isLandscape"], n != 6);
+            assert_eq!(page.text().matches(path).count(), 2);
+            assert!(page.text().contains("alt=\"2 pier\""));
+            assert!(
+                get(&app, "/about")
+                    .await
+                    .text()
+                    .contains("/images/about/1%20me.jpg?v=")
+            );
+        }
+        previous = page;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn primary_avif_geometry_drives_listing_and_markup() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("crop.avif"), CROP)?;
+    fs::write(dir.join("turn.avif"), TURN)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state);
+    let listing: Value = serde_json::from_slice(&get(&app, "/images/featured/").await.body)?;
+    assert_eq!(
+        listing,
+        json!([
+            {"name":"crop.avif","type":"file","isLandscape":false},
+            {"name":"turn.avif","type":"file","isLandscape":false}
+        ])
+    );
+    let manifest = index(&cfg);
+    let page = get(&app, "/").await;
+    for (name, height, orientation) in [("crop", 16, 1), ("turn", 32, 8)] {
+        let photo = &manifest[format!("featured/{name}.avif")];
+        assert_eq!(photo["width"], 16);
+        assert_eq!(photo["height"], height);
+        assert_eq!(photo["orientation"], orientation);
+        assert!(
+            page.text()
+                .contains(&format!(r#"alt="{name}" width="16" height="{height}""#))
+        );
+    }
+    Ok(())
+}
+
+fn two_media_boxes() -> Vec<u8> {
+    let avif = include_bytes!("../fixtures/wide.avif");
+    let start = avif.windows(4).position(|b| b == b"mdat").expect("media") - 4;
+    [avif.as_slice(), &avif[start..]].concat()
+}
+
+#[tokio::test]
+async fn matching_display_size_does_not_authorize_unsupported_avif_derivatives()
+-> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let transform = TURN
+        .windows(4)
+        .position(|tag| tag == b"irot")
+        .expect("primary transform");
+    let mut mirror = TURN.to_vec();
+    mirror[transform..transform + 4].copy_from_slice(b"imir");
+    let mut rotated = TURN.to_vec();
+    rotated[transform + 4] = 2; // 180 degrees preserves both dimensions
+    let multiple = two_media_boxes();
+    let cases = [
+        ("multiple", JPEG, multiple.as_slice(), 1),
+        (
+            "crop",
+            include_bytes!("../fixtures/square.jpeg").as_slice(),
+            CROP,
+            1,
+        ),
+        ("mirror", JPEG, mirror.as_slice(), 2),
+        ("rotated", JPEG, rotated.as_slice(), 3),
+        (
+            "plain",
+            JPEG,
+            include_bytes!("../fixtures/wide.avif").as_slice(),
+            1,
+        ),
+    ];
+    for (name, original, candidate, _) in cases {
+        fs::write(dir.join(format!("{name}.jpeg")), original)?;
+        fs::write(dir.join(format!("{name}.avif")), candidate)?;
+    }
+    let (cfg, state) = site(root.path());
+    let mut manifest = index(&cfg);
+    for (name, _, candidate, orientation) in cases {
+        let path = format!("featured/{name}.jpeg");
+        let display = &manifest[format!("featured/{name}.avif")];
+        assert_eq!(display["orientation"], orientation);
+        assert_eq!(display["width"], manifest[&path]["width"]);
+        assert_eq!(display["height"], manifest[&path]["height"]);
+        let source = &manifest[&path]["source"];
+        let key = hash(&serde_json::to_vec(&("v3", &path, source))?);
+        let file = format!("v3-{key}-400.avif");
+        fs::write(cfg.cache_dir.join(&file), candidate)?;
+        manifest[&path]["variants"] = json!([{
+            "w":400,"format":"avif","file":file,"bytes":candidate.len(),"hash":hash(candidate)
+        }]);
+    }
+    fs::write(
+        cfg.cache_dir.join("manifest.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    refresh(root.path(), &state);
+    let app = router_with(state);
+    let checked = index(&cfg);
+    for (name, original, candidate, _) in cases {
+        // Transforms still apply to the displayed original, whose bytes are untouched.
+        let direct = get(&app, &format!("/images/featured/{name}.avif")).await;
+        assert_eq!(direct.headers["content-type"], "image/avif");
+        assert_eq!(direct.body.as_ref(), candidate);
+        let url = format!("/images/featured/{name}.jpeg?w=400");
+        let response = get(&app, &url).await;
+        let variants = &checked[format!("featured/{name}.jpeg")]["variants"];
+        if name == "plain" {
+            assert_eq!(response.headers["content-type"], "image/avif");
+            assert_eq!(response.body.as_ref(), candidate);
+            assert_eq!(variants[0]["hash"], hash(candidate));
+        } else {
+            assert_eq!(response.headers["content-type"], "image/jpeg", "{name}");
+            assert_eq!(response.body.as_ref(), original);
+            assert_eq!(*variants, json!([]));
+            let tag = format!(r#""{}""#, hash(candidate));
+            let conditional = request(&app, "GET", &url, &[("If-None-Match", &tag)]).await;
+            assert_eq!(conditional.code, 200);
+            assert_eq!(conditional.body.as_ref(), original);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn incompatible_or_truncated_variants_fall_back_even_with_matching_hashes()
+-> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = "featured/wide.jpeg";
+    fs::create_dir_all(root.path().join("photos/featured"))?;
+    fs::write(root.path().join("photos").join(path), JPEG)?;
+    let (cfg, state) = site(root.path());
+    let mut manifest = index(&cfg);
+    let photo = &mut manifest[path];
+    let key = hash(&serde_json::to_vec(&("v3", path, &photo["source"]))?);
+    let data = include_bytes!("../fixtures/rotated.webp");
+    let avif = include_bytes!("../fixtures/wide.avif");
+    let before_media = avif
+        .windows(4)
+        .position(|p| p == b"mdat")
+        .expect("media box")
+        - 4;
+    let mut outside = avif.to_vec();
+    let iloc = avif
+        .windows(4)
+        .position(|p| p == b"iloc")
+        .expect("item location");
+    // The fixture has a four-byte base offset. Move the primary item one
+    // byte past the end while keeping a complete mdat and valid dimensions.
+    assert_eq!(usize::from(outside[iloc + 19]), before_media + 8);
+    outside[iloc + 19] += 1;
+    for (w, format, bytes) in [
+        (400, "avif", CROP),
+        (800, "avif", TURN),
+        (1600, "webp", data.as_slice()),
+        (1600, "avif", &avif[..before_media]),
+        (2000, "avif", &avif[..avif.len() - 1]),
+        (2400, "avif", &outside[..]),
+    ] {
+        let raw = imagesize::blob_size(bytes).expect("raw dimensions");
+        assert_eq!((raw.width, raw.height), (32, 16));
+        let file = format!("v3-{key}-{w}.{format}");
+        fs::write(cfg.cache_dir.join(&file), bytes)?;
+        photo["variants"].as_array_mut().expect("ladder").push(
+            json!({"file":file,"hash":hash(bytes),"bytes":bytes.len(),"w":w,"format":format}),
+        );
+    }
+    fs::write(
+        cfg.cache_dir.join("manifest.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    refresh(root.path(), &state);
+    let app = router_with(state);
+    for width in [400, 800, 1600] {
+        let response = get(&app, &format!("/images/featured/wide.jpeg?w={width}")).await;
+        assert_eq!(response.headers["content-type"], "image/jpeg");
+        assert_eq!(response.body, JPEG);
+    }
+    assert_eq!(index(&cfg)[path]["variants"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn partial_ladder_survives_restart_and_never_requires_encoding() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = "featured/tall.png";
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("tall.png"), TALL)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let original = get(&app, "/").await;
+    let mut manifest = index(&cfg);
+    let photo = &mut manifest[path];
+    let key = hash(&serde_json::to_vec(&("v3", path, &photo["source"]))?);
+    let mut variants = vec![];
+    for (w, data) in [(400, SMALL), (2000, LARGE)] {
+        let file = format!("v3-{key}-{w}.webp");
+        fs::write(cfg.cache_dir.join(&file), data)?;
+        variants
+            .push(json!({"file":file,"hash":hash(data),"bytes":data.len(),"w":w,"format":"webp"}));
+    }
+    photo["variants"] = json!(variants);
+    fs::write(
+        cfg.cache_dir.join("manifest.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    refresh(root.path(), &state);
+    assert_ne!(original.tag(), get(&app, "/").await.tag());
+    let (_, warm) = site(root.path());
+    let app = router_with(warm.clone());
+    for (query, bytes) in [
+        ("w=50", SMALL),
+        ("w=400", SMALL),
+        ("w=401", LARGE),
+        ("w=0", LARGE),
+        ("w=2000", LARGE),
+        ("w=abc", LARGE),
+        ("", LARGE),
+        ("w=2001", TALL),
+        ("w=9999", TALL),
+    ] {
+        let url = format!("/images/{path}?{query}");
+        let res = get(&app, &url).await;
+        assert_eq!(res.body.as_ref(), bytes, "{url}");
+        assert_eq!(res.headers["cache-control"], "public, max-age=86400");
+        assert_eq!(
+            res.headers["content-type"],
+            if bytes == TALL {
+                "image/png"
+            } else {
+                "image/webp"
+            }
+        );
+        let head = request(&app, "HEAD", &url, &[]).await;
+        assert!(head.body.is_empty());
+        assert_eq!(head.headers["content-length"], bytes.len().to_string());
+        assert_eq!(head.tag(), res.tag());
+        assert_eq!(
+            request(&app, "GET", &url, &[("if-none-match", res.tag())])
+                .await
+                .code,
+            304
+        );
+        assert_eq!(
+            request(&app, "GET", &url, &[("if-match", "\"stale\"")])
+                .await
+                .code,
+            412
+        );
+    }
+    let size = imagesize::blob_size(LARGE).expect("sharp result");
+    assert_eq!((size.width, size.height), (1200, 2400));
+    let first = cfg.cache_dir.join(format!("v3-{key}-400.webp"));
+    fs::remove_file(&first)?;
+    symlink(root.path().join("photos").join(path), &first)?;
+    assert_eq!(get(&app, "/images/featured/tall.png?w=1").await.body, LARGE);
+    let last = cfg.cache_dir.join(format!("v3-{key}-2000.webp"));
+    fs::write(&last, vec![0; LARGE.len()])?;
+    assert_eq!(get(&app, "/images/featured/tall.png?w=1").await.body, TALL);
+    fs::remove_file(dir.join("tall.png"))?;
+    refresh(root.path(), &warm);
+    assert!(!last.exists());
+    assert!(index(&cfg).get(path).is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn untrusted_manifest_cannot_select_or_prune_an_unrelated_file() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos");
+    fs::create_dir(&dir)?;
+    fs::write(dir.join("tall.png"), TALL)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let outside = root.path().join("keep.webp");
+    fs::write(&outside, SMALL)?;
+    let mut manifest = index(&cfg);
+    let photo = &mut manifest["tall.png"];
+    let key = hash(&serde_json::to_vec(&("v3", "tall.png", &photo["source"]))?);
+    let cache_file = format!("v3-{key}-400.webp");
+    fs::write(cfg.cache_dir.join(&cache_file), SMALL)?;
+    photo["variants"] = json!([
+        {"file":"../keep.webp","hash":hash(SMALL),"bytes":SMALL.len(),"w":400,"format":"webp"},
+        {"file":cache_file,"hash":hash(LARGE),"bytes":SMALL.len(),"w":400,"format":"webp"}
+    ]);
+    let path = cfg.cache_dir.join("manifest.json");
+    fs::write(&path, serde_json::to_vec(&manifest)?)?;
+    refresh(root.path(), &state);
+    assert_eq!(index(&cfg)["tall.png"]["variants"], json!([]));
+    assert_eq!(get(&app, "/images/tall.png?w=400").await.body, TALL);
+    fs::write(&path, serde_json::to_vec(&manifest)?)?;
+    fs::remove_file(dir.join("tall.png"))?;
+    refresh(root.path(), &state);
+    assert_eq!(fs::read(outside)?, SMALL);
+    assert_eq!(index(&cfg), json!({}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn escaped_image_route_boundaries_cannot_take_the_preload() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("valid.jpg"), JPEG)?;
+    fs::create_dir(root.path().join("config"))?;
+    for auto in [false, true] {
+        let mut photos = Vec::new();
+        for prefix in ["images", "%69mages", "Images", "%49MAGES"] {
+            for separator in ["%2F", "%2f", "%5C", "%5c"] {
+                photos.push(json!({"src":format!("./{prefix}{separator}featured/hero%20image.gif"),"w":2,"h":1}));
+            }
+        }
+        photos.push(json!({"src":"images/featured/valid.jpg","w":1,"h":1}));
+        fs::write(
+            root.path().join("config/content.json"),
+            serde_json::to_vec(&json!({
+                "autoScanFolders":auto,
+                "categories":[
+                    {"id":"featured","title":"Featured","layout":"film","photos":photos},
+                    {"id":"film","title":"Film","layout":"film","photos":[
+                        {"src":"assets/placeholders/tile-3.svg","placeholder":true,"w":2,"h":1,"alt":"Bundled"},
+                        {"src":"images-old%2Ffeatured/other.jpg","w":2,"h":1,"alt":"Other"}
+                    ]}
+                ]
+            }))?,
+        )?;
+        let (_, state) = site(root.path());
+        let app = router_with(state);
+        for invalid in &photos[..photos.len() - 1] {
+            let src = invalid["src"].as_str().expect("path");
+            assert_eq!(get(&app, &src[1..]).await.code, 404);
+        }
+        let page = get(&app, "/").await;
+        let html = page.text();
+        assert_eq!(
+            html.matches("<figure").count(),
+            1,
+            "withhold malformed image routes, scan={auto}"
+        );
+        assert!(html.contains(r#"rel="preload" as="image" href="/images/featured/valid.jpg?v="#));
+        assert_eq!(html.matches("/images/featured/valid.jpg?v=").count(), 2);
+        let other = get(&app, "/film").await;
+        assert!(other.text().contains(r#"alt="Bundled""#));
+        assert!(
+            other
+                .text()
+                .contains(r#"src="/images-old%2Ffeatured/other.jpg""#)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn backslashes_in_curated_image_routes_cannot_displace_the_preload() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("valid.jpg"), JPEG)?;
+    fs::create_dir(root.path().join("config"))?;
+    for auto in [false, true] {
+        for prefix in ["images", "%69mages"] {
+            let photos = [
+                format!("./{prefix}/featured/bad%5Cname.jpg"),
+                format!(r"./{prefix}/featured/bad\name.jpg"),
+                "images/featured/valid.jpg".to_owned(),
+            ]
+            .map(|src| json!({"src":src,"w":1,"h":1}));
+            fs::write(
+                root.path().join("config/content.json"),
+                serde_json::to_vec(&json!({
+                    "autoScanFolders":auto,
+                    "categories":[{"id":"featured","title":"Featured","layout":"film","photos":photos}]
+                }))?,
+            )?;
+            let (_, state) = site(root.path());
+            let app = router_with(state);
+            let page = get(&app, "/").await;
+            let html = page.text();
+            assert_eq!(
+                html.matches("<figure").count(),
+                1,
+                "reject both backslashes under {prefix}, scan={auto}"
+            );
+            assert!(
+                html.contains(r#"rel="preload" as="image" href="/images/featured/valid.jpg?v="#)
+            );
+            assert!(html.contains(r#"src="/images/featured/valid.jpg?v="#));
+            assert_eq!(html.matches("/images/featured/valid.jpg?v=").count(), 2);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejected_image_routes_do_not_take_the_tile_or_preload() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join(".draft.jpg"), JPEG)?;
+    fs::write(dir.join("next.jpg"), JPEG)?;
+    fs::write(dir.join("50%.jpg"), JPEG)?;
+    fs::create_dir(root.path().join("config"))?;
+    for auto in [false, true] {
+        for prefix in ["images", "%69mages"] {
+            let photos = [
+                ".draft.jpg",
+                "%2edraft.jpg",
+                "bad%FF.jpg",
+                "bad%2Fpath.jpg",
+                "50%.jpg",
+                "next.jpg",
+            ]
+            .map(
+                |name| json!({"src":format!("./{prefix}/featured/{name}"), "alt":name,"w":1,"h":1}),
+            );
+            fs::write(
+                root.path().join("config/content.json"),
+                serde_json::to_vec(&json!({
+                    "autoScanFolders":auto,
+                    "categories":[{"id":"featured","title":"Featured","layout":"film","photos":photos}]
+                }))?,
+            )?;
+            let (_, state) = site(root.path());
+            let app = router_with(state);
+            let page = get(&app, "/").await;
+            let html = page.text();
+            assert_eq!(
+                html.matches("<figure").count(),
+                if auto { 2 } else { 1 },
+                "reject invalid {prefix} routes before choosing a preload, scan={auto}"
+            );
+            assert!(!html.contains("draft") && !html.contains("bad%"));
+            assert!(!html.contains("50%.jpg"));
+            assert_eq!(
+                html.matches("/images/featured/50%25.jpg?v=").count(),
+                usize::from(auto)
+            );
+            assert_eq!(get(&app, "/%69mages/featured/50%.jpg").await.code, 404);
+            assert_eq!(get(&app, "/images/featured/50%25.jpg").await.body, JPEG);
+            assert!(
+                html.contains(r#"rel="preload" as="image" href="/images/featured/next.jpg?v="#)
+            );
+            assert!(html.contains(r#"src="/images/featured/next.jpg?v="#));
+            assert!(html.contains(r#"alt="next.jpg" width="32" height="16""#));
+            assert_eq!(
+                get(&app, &format!("/{prefix}/featured/.draft.jpg"))
+                    .await
+                    .code,
+                404
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn about_withholds_corrupt_portrait_but_keeps_direct_original() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/about");
+    fs::create_dir_all(&dir)?;
+    let path = dir.join("portrait.jpg");
+    fs::write(&path, b"broken")?;
+    let (_, state) = site(root.path());
+    let app = router_with(state.clone());
+    let page = get(&app, "/about").await;
+    assert!(
+        !page.text().contains("portrait.jpg"),
+        "do not version a portrait without dimensions"
+    );
+    assert!(page.text().contains("/assets/tile-"));
+    assert_eq!(
+        get(&app, "/images/about/portrait.jpg").await.body.as_ref(),
+        b"broken"
+    );
+    fs::write(path, JPEG)?;
+    refresh(root.path(), &state);
+    assert!(
+        get(&app, "/about")
+            .await
+            .text()
+            .contains("/images/about/portrait.jpg?v=")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn encoded_image_route_matches_curated_tile_preload_and_download() -> std::io::Result<()> {
+    let gif = include_bytes!("../fixtures/wide.gif");
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("hero image.gif"), gif)?;
+    fs::create_dir(root.path().join("config"))?;
+    for auto in [true, false] {
+        fs::write(
+            root.path().join("config/content.json"),
+            serde_json::to_vec(&json!({
+                "autoScanFolders":auto,
+                "categories":[{"id":"featured","title":"Featured","layout":"film","photos":[{
+                    "src":"./%69mages/featured/hero%20image.gif?w=400#crop",
+                    "alt":"Hero","caption":"Keep this","w":99,"h":77
+                }]}]
+            }))?,
+        )?;
+        let (_, state) = site(root.path());
+        let app = router_with(state);
+        let page = get(&app, "/").await;
+        let html = page.text();
+        assert_eq!(html.matches("<figure").count(), 1);
+        assert!(html.contains("<figcaption>Keep this</figcaption>"));
+        assert!(html.contains(r#"alt="Hero" width="32" height="16""#));
+        let prefix = "/images/featured/hero%20image.gif?w=400&amp;v=";
+        let (revision, _) = html
+            .split_once(prefix)
+            .expect("normalized image URL")
+            .1
+            .split_once("#crop\"")
+            .expect("fragment after revision");
+        assert_eq!(revision.len(), 32);
+        assert!(revision.bytes().all(|b| b.is_ascii_hexdigit()));
+        let url = format!("{prefix}{revision}#crop");
+        assert!(html.contains(&format!(r#"rel="preload" as="image" href="{url}""#)));
+        assert!(html.contains(&format!(r#"src="{url}""#)));
+        assert_eq!(html.matches("hero%20image.gif").count(), 2);
+        let canonical = format!("/images/featured/hero%20image.gif?w=400&v={revision}");
+        for path in ["/%69mages/featured/hero%20image.gif?w=400", &canonical] {
+            let response = get(&app, path).await;
+            assert_eq!(response.code, 200);
+            assert_eq!(response.headers["content-type"], "image/gif");
+            assert_eq!(response.body.as_ref(), gif);
+        }
+        assert_eq!(
+            get(&app, "/%69mages/featured/").await.body,
+            get(&app, "/images/featured/").await.body
+        );
+        for path in [
+            "/%2569mages/featured/hero%20image.gif",
+            "/images%2Ffeatured/hero%20image.gif",
+            "/%69mages/featured%2Fhero%20image.gif",
+            "/%69mages/featured/hero%2520image.gif",
+            "/%69mages/featured/%2e%2e/featured/hero%20image.gif",
+        ] {
+            assert_eq!(get(&app, path).await.code, 404, "{path}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn curated_content_and_explicit_portrait_survive_discovery() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/film");
+    fs::create_dir_all(&dir)?;
+    for name in ["10-last.jpg", "2-first.jpg", "1 me #.jpg"] {
+        fs::write(dir.join(name), JPEG)?;
+    }
+    let mut env = Env::empty();
+    env.set("ABOUT_PHOTO", "film/1 me #.jpg");
+    let (cfg, _) = startup_at(&env, root.path()).expect("config");
+    fs::create_dir(&cfg.config_dir)?;
+    for auto in [true, false] {
+        let curated = dir.join("1 me #.jpg");
+        fs::write(&curated, JPEG)?;
+        fs::write(
+            cfg.content_json(),
+            serde_json::to_vec(&json!({
+                "autoScanFolders": auto,
+                "categories":[{"id":"film","title":"Film","layout":"film","photos":[
+                    {"src":"images/film/1%20me%20%23.jpg","alt":"Curated","w":99,"h":77,"caption":"Custom","full":true}
+                ]}]
+            }))?,
+        )?;
+        let (_, content) = startup_at(&env, root.path()).expect("override");
+        let state = AppState::new(&cfg, content.clone(), 2026)?;
+        let app = router_with(state.clone());
+        let about = get(&app, "/about").await;
+        assert!(about.text().contains("/images/film/1%20me%20%23.jpg?v="));
+        let page = get(&app, "/").await;
+        assert_eq!(
+            page.text().matches("<figure").count(),
+            if auto { 3 } else { 1 }
+        );
+        assert!(page.text().contains("<figcaption>Custom</figcaption>"));
+        assert!(
+            page.text()
+                .contains(r#"alt="Curated" width="32" height="16""#)
+        );
+        fs::write(curated, oriented(6))?;
+        state.refresh(&cfg, content, 2026)?;
+        let updated = get(&app, "/").await;
+        assert_ne!(page.tag(), updated.tag());
+        assert!(
+            updated
+                .text()
+                .contains(r#"alt="Curated" width="16" height="32""#)
+        );
+        assert!(updated.text().contains("<figcaption>Custom</figcaption>"));
+        let revision = |body: &str| {
+            body.split("1%20me%20%23.jpg?v=")
+                .nth(1)
+                .expect("revision")
+                .split('"')
+                .next()
+                .expect("versioned URL")
+                .to_owned()
+        };
+        assert_ne!(revision(page.text()), revision(updated.text()));
+        if auto {
+            assert!(
+                page.text().find("2-first").expect("first")
+                    < page.text().find("10-last").expect("last")
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_bytes_in_the_legacy_model_do_not_become_file_aliases() -> std::io::Result<()> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let root = tempfile::tempdir()?;
+    for folder in ["about", "film"] {
+        let dir = root.path().join("photos").join(folder);
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join(OsStr::from_bytes(b"\xff.jpg")), JPEG)?;
+    }
+    let mut env = Env::empty();
+    env.set("SHOW_PLACEHOLDERS", "false");
+    let (cfg, content) = startup_at(&env, root.path()).expect("model");
+    assert_eq!(
+        content.model["about"]["photo"],
+        "images/about/%EF%BF%BD.jpg"
+    );
+    assert_eq!(content.model["categories"][0]["id"], "film");
+    let app = router_with(AppState::new(&cfg, content, 2026)?);
+    assert_eq!(get(&app, "/images/about/").await.text(), "[]");
+    assert_eq!(get(&app, "/images/about/%EF%BF%BD.jpg").await.code, 404);
+    Ok(())
+}
+
+async fn wait_for(app: &axum::Router, route: &str, needle: &str) {
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while !get(app, route).await.text().contains(needle) {
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .expect("watch published change");
+}
+
+#[tokio::test]
+async fn an_open_copy_cannot_become_the_preload_while_another_drop_publishes() -> std::io::Result<()>
+{
+    use std::io::Write;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let task = tokio::spawn(state.watch(cfg.clone())?);
+    // Registration and the initial rebuild both precede this listing.
+    fs::write(dir.join("ready.txt"), "ready")?;
+    wait_for(&app, "/images/featured/", "ready.txt").await;
+    let (prefix, rest) = JPEG.split_at(JPEG.len() - 8);
+    assert!(
+        imagesize::blob_size(prefix).is_ok(),
+        "the prefix alone has dimensions"
+    );
+    let mut copy = fs::File::create(dir.join("1-incoming.jpg"))?;
+    copy.write_all(prefix)?;
+    fs::write(dir.join(".tmp"), JPEG)?;
+    fs::rename(dir.join(".tmp"), dir.join("2-complete.jpg"))?;
+    wait_for(&app, "/", "2-complete.jpg").await;
+    tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+    let page = get(&app, "/").await;
+    assert!(!page.text().contains("1-incoming.jpg"));
+    assert!(index(&cfg).get("featured/1-incoming.jpg").is_none());
+    copy.write_all(rest)?;
+    drop(copy);
+    wait_for(&app, "/", "1-incoming.jpg").await;
+    let page = get(&app, "/").await;
+    assert_eq!(
+        page.text().matches("1-incoming.jpg").count(),
+        2,
+        "preload and gallery"
+    );
+    assert_eq!(
+        get(&app, "/images/featured/1-incoming.jpg").await.body,
+        JPEG
+    );
+    task.abort();
+    let _ = task.await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn moved_gallery_checks_each_original_before_publication() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let task = tokio::spawn(state.watch(cfg.clone())?);
+    let incoming = root.path().join("staged");
+    fs::create_dir(&incoming)?;
+    let avif = two_media_boxes();
+    fs::write(incoming.join("400.webp"), SMALL)?;
+    fs::write(incoming.join("multiple.avif"), &avif)?;
+    fs::write(incoming.join("partial.avif"), &avif[..avif.len() - 1])?;
+    fs::write(incoming.join("wide.jpeg"), JPEG)?;
+    fs::rename(incoming, dir)?;
+    wait_for(&app, "/", "wide.jpeg?v=").await;
+    wait_for(&app, "/", "400.webp?v=").await;
+    assert_eq!(get(&app, "/images/featured/multiple.avif").await.body, avif);
+    let page = get(&app, "/").await;
+    let disk = index(&cfg);
+    assert_eq!(
+        page.text().matches("400.webp?v=").count(),
+        2,
+        "preload and gallery"
+    );
+    assert_eq!(disk["featured/400.webp"]["width"], 400);
+    assert_eq!(disk["featured/400.webp"]["height"], 800);
+    assert_eq!(get(&app, "/images/featured/400.webp").await.body, SMALL);
+    assert!(!page.text().contains("partial.avif"));
+    assert!(disk.get("featured/partial.avif").is_none());
+    assert!(
+        page.text().contains("/images/featured/multiple.avif?v="),
+        "a complete multi-box original must publish with its JPEG sibling"
+    );
+    assert_eq!(disk["featured/multiple.avif"]["width"], 32);
+    assert_eq!(disk["featured/multiple.avif"]["height"], 16);
+    task.abort();
+    let _ = task.await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn moving_an_open_copy_out_cannot_block_a_replacement_gallery() -> std::io::Result<()> {
+    use std::io::Write;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let task = tokio::spawn(state.watch(cfg)?);
+    fs::write(dir.join("ready.txt"), "ready")?;
+    wait_for(&app, "/images/featured/", "ready.txt").await;
+    let mut copy = fs::File::create(dir.join("1.jpg"))?;
+    copy.write_all(&JPEG[..JPEG.len() - 8])?;
+    wait_for(&app, "/images/featured/", "1.jpg").await;
+    assert!(!get(&app, "/").await.text().contains("1.jpg"));
+    let replacement = root.path().join("replacement");
+    fs::create_dir(&replacement)?;
+    fs::write(replacement.join("1.jpg"), oriented(6))?;
+    fs::rename(&dir, root.path().join("offline"))?;
+    fs::rename(replacement, &dir)?;
+    wait_for(&app, "/", "1.jpg?v=").await;
+    assert_eq!(get(&app, "/images/featured/1.jpg").await.body, oriented(6));
+    drop(copy);
+    task.abort();
+    let _ = task.await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn curated_overwrite_is_withheld_until_close_even_with_scan_disabled() -> std::io::Result<()>
+{
+    let bytes = with_thumbnail();
+    let pause = bytes.len() - JPEG.len() + 2;
+    assert!(bytes[..pause].ends_with(&[255, 217]));
+    check_curated_overwrite("jpg", JPEG, &bytes, pause, false, (16, 32)).await
+}
+
+#[tokio::test]
+async fn gif_palette_trailer_during_curated_overwrite_keeps_warm_cache() -> std::io::Result<()> {
+    let original = include_bytes!("../fixtures/wide.gif");
+    let mut replacement = *original;
+    replacement[18] = 59;
+    check_curated_overwrite("gif", original, &replacement, 19, false, (32, 16)).await
+}
+
+#[tokio::test]
+async fn presized_webp_during_curated_overwrite_keeps_warm_cache() -> std::io::Result<()> {
+    let original = include_bytes!("../fixtures/lossy.webp");
+    let replacement = include_bytes!("../fixtures/lossless.webp");
+    assert_eq!(replacement.len(), 38);
+    for pause in [20, 21, 22] {
+        check_curated_overwrite("webp", original, replacement, pause, true, (32, 16)).await?;
+    }
+    Ok(())
+}
+
+async fn check_curated_overwrite(
+    extension: &str,
+    original: &[u8],
+    replacement: &[u8],
+    pause: usize,
+    presized: bool,
+    (width, height): (u32, u32),
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let name = format!("featured/1 me.{extension}");
+    let url = format!("/images/featured/1%20me.{extension}");
+    let versioned = format!("{url}?v=");
+    for auto in [true, false] {
+        let root = tempfile::tempdir()?;
+        let dir = root.path().join("photos/featured");
+        fs::create_dir_all(&dir)?;
+        let path = root.path().join("photos").join(&name);
+        fs::write(&path, original)?;
+        fs::create_dir(root.path().join("config"))?;
+        fs::write(
+            root.path().join("config/content.json"),
+            serde_json::to_vec(&json!({
+                "autoScanFolders":auto,
+                "categories":[{"id":"featured","title":"Featured","layout":"film","photos":[
+                    {"src":format!(".{url}"),"alt":"Custom","caption":"Keep this","w":99,"h":77}
+                ]}]
+            }))?,
+        )?;
+        let (cfg, state) = site(root.path());
+        let mut manifest = index(&cfg);
+        let photo = &mut manifest[&name];
+        let key = hash(&serde_json::to_vec(&("v3", &name, &photo["source"]))?);
+        let file = format!("v3-{key}-1600.webp");
+        let data = include_bytes!("../fixtures/lossy.webp");
+        fs::write(cfg.cache_dir.join(&file), data)?;
+        photo["variants"] =
+            json!([{"file":file,"hash":hash(data),"bytes":data.len(),"format":"webp","w":1600}]);
+        fs::write(
+            cfg.cache_dir.join("manifest.json"),
+            serde_json::to_vec(&manifest)?,
+        )?;
+        refresh(root.path(), &state);
+        let app = router_with(state.clone());
+        let task = tokio::spawn(state.watch(cfg.clone())?);
+        fs::write(dir.join("ready.txt"), "ready")?;
+        wait_for(&app, "/images/featured/", "ready.txt").await;
+        let initial = get(&app, "/").await;
+        assert_eq!(initial.text().matches(&versioned).count(), 2);
+        assert!(
+            initial
+                .text()
+                .contains(r#"alt="Custom" width="32" height="16""#)
+        );
+        assert_eq!(initial.text().matches("<figure").count(), 1);
+        assert_eq!(get(&app, &url).await.body.as_ref(), data);
+        let (start, end) = replacement.split_at(pause);
+        let mut writer = fs::File::create(path)?;
+        let mut current = start.to_vec();
+        if presized {
+            writer.set_len(replacement.len() as u64)?;
+            current.resize(replacement.len(), 0);
+        }
+        writer.write_all(start)?;
+        fs::write(dir.join("sibling.jpg"), JPEG)?;
+        wait_for(&app, "/images/featured/", "sibling.jpg").await;
+        tokio::time::sleep(std::time::Duration::from_millis(1700)).await;
+        // Force another scan after the quiet interval, even on busy runners.
+        fs::write(dir.join("after-pause.txt"), "published")?;
+        wait_for(&app, "/images/featured/", "after-pause.txt").await;
+        let partial = get(&app, "/").await;
+        assert!(!partial.text().contains("1%20me."));
+        assert!(!partial.text().contains("Keep this"));
+        assert_eq!(index(&cfg)[&name], manifest[&name]);
+        assert_eq!(fs::read(cfg.cache_dir.join(&file))?, data);
+        assert_eq!(partial.text().contains("sibling.jpg"), auto);
+        assert_eq!(get(&app, &url).await.body, current);
+        writer.write_all(end)?;
+        drop(writer);
+        wait_for(&app, "/", &versioned).await;
+        let complete = get(&app, "/").await;
+        assert_ne!(initial.tag(), complete.tag());
+        assert_eq!(complete.text().matches(&versioned).count(), 2);
+        assert_eq!(
+            complete.text().matches("<figure").count(),
+            if auto { 2 } else { 1 }
+        );
+        assert!(!cfg.cache_dir.join(&file).exists());
+        assert!(
+            complete
+                .text()
+                .contains("<figcaption>Keep this</figcaption>")
+        );
+        assert!(complete.text().contains(&format!(
+            r#"alt="Custom" width="{width}" height="{height}""#
+        )));
+        assert_eq!(get(&app, &url).await.body, replacement);
+        task.abort();
+        let _ = task.await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn producer_unlock_needs_no_second_notification() -> std::io::Result<()> {
+    use std::time::Duration;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    let path = "featured/tall.png";
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("tall.png"), TALL)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let mut manifest = index(&cfg);
+    let photo = &mut manifest[path];
+    let key = hash(&serde_json::to_vec(&("v3", path, &photo["source"]))?);
+    let file = format!("v3-{key}-400.webp");
+    fs::write(cfg.cache_dir.join(&file), SMALL)?;
+    photo["variants"] =
+        json!([{"file":file,"w":400,"hash":hash(SMALL),"bytes":SMALL.len(),"format":"webp"}]);
+    let task = tokio::spawn(state.watch(cfg.clone())?);
+    fs::write(dir.join("ready.txt"), "ready")?;
+    wait_for(&app, "/images/featured/", "ready.txt").await;
+    let old = get(&app, "/").await;
+    let lock = fs::File::open(&cfg.cache_dir)?;
+    lock.lock()?;
+    let staged = root.path().join("next");
+    fs::write(&staged, serde_json::to_vec(&manifest)?)?;
+    fs::rename(staged, cfg.cache_dir.join("manifest.json"))?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(old.tag(), get(&app, "/").await.tag());
+    lock.unlock()?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while old.tag() == get(&app, "/").await.tag() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("publish after unlock before the 30-second poll");
+    assert_eq!(
+        get(&app, "/images/featured/tall.png?w=400").await.body,
+        SMALL
+    );
+    task.abort();
+    let _ = task.await;
+    Ok(())
+}
+
+async fn first_frame(app: &axum::Router, url: &str, bytes: &[u8]) -> axum::body::Body {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(url)
+                .body(axum::body::Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.headers()["content-length"],
+        bytes.len().to_string()
+    );
+    let mut body = response.into_body();
+    let first = body
+        .frame()
+        .await
+        .expect("first")
+        .expect("read")
+        .into_data()
+        .expect("data");
+    assert_eq!(first.len(), 128 * 1024);
+    assert_eq!(first.as_ref(), &bytes[..first.len()]);
+    body
+}
+
+#[tokio::test]
+async fn streamed_original_survives_atomic_replacement() -> std::io::Result<()> {
+    use http_body_util::BodyExt;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let mut bytes = JPEG.to_vec();
+    bytes.resize(300_000, 42);
+    fs::write(dir.join("one.jpg"), &bytes)?;
+    let (_, state) = site(root.path());
+    let app = router_with(state);
+    let url = "/images/featured/one.jpg";
+    let body = first_frame(&app, url, &bytes).await;
+    fs::write(dir.join("next"), JPEG)?;
+    fs::rename(dir.join("next"), dir.join("one.jpg"))?;
+    let tail = body
+        .collect()
+        .await
+        .expect("finish the detached original")
+        .to_bytes();
+    assert_eq!(tail.as_ref(), &bytes[128 * 1024..]);
+    assert_eq!(get(&app, url).await.body, JPEG);
+    Ok(())
+}
+
+#[tokio::test]
+async fn streamed_derivative_survives_pruning() -> std::io::Result<()> {
+    use http_body_util::BodyExt;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("one.jpg"), JPEG)?;
+    let (cfg, state) = site(root.path());
+    let mut manifest = index(&cfg);
+    let name = "featured/one.jpg";
+    let photo = &mut manifest[name];
+    let key = hash(&serde_json::to_vec(&("v3", name, &photo["source"]))?);
+    let file = format!("v3-{key}-400.webp");
+    let mut bytes = include_bytes!("../fixtures/lossless.webp").to_vec();
+    bytes.extend(b"JUNK");
+    bytes.extend(300_000_u32.to_le_bytes());
+    bytes.resize(bytes.len() + 300_000, 42);
+    let len = u32::try_from(bytes.len() - 8).expect("fixture length");
+    bytes[4..8].copy_from_slice(&len.to_le_bytes());
+    fs::write(cfg.cache_dir.join(&file), &bytes)?;
+    photo["variants"] =
+        json!([{"file":file,"hash":hash(&bytes),"bytes":bytes.len(),"format":"webp","w":400}]);
+    fs::write(
+        cfg.cache_dir.join("manifest.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    refresh(root.path(), &state);
+    let app = router_with(state.clone());
+    let body = first_frame(&app, "/images/featured/one.jpg?w=400", &bytes).await;
+    fs::remove_file(dir.join("one.jpg"))?;
+    refresh(root.path(), &state);
+    assert!(!cfg.cache_dir.join(file).exists());
+    let tail = body
+        .collect()
+        .await
+        .expect("finish the pruned derivative")
+        .to_bytes();
+    assert_eq!(tail.as_ref(), &bytes[128 * 1024..]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn streamed_original_rejects_restored_mtime_edits_even_across_unlink() -> std::io::Result<()>
+{
+    use http_body_util::BodyExt;
+    use std::os::unix::fs::FileExt;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let mut bytes = JPEG.to_vec();
+    bytes.resize(300_000, 42);
+    let path = dir.join("one.jpg");
+    for detach in [None, Some(false), Some(true)] {
+        fs::write(&path, &bytes)?;
+        let writer = fs::OpenOptions::new().write(true).open(&path)?;
+        let modified = writer.metadata()?.modified()?;
+        let (_, state) = site(root.path());
+        let app = router_with(state);
+        let mut body = first_frame(&app, "/images/featured/one.jpg", &bytes).await;
+        if detach == Some(true) {
+            fs::remove_file(&path)?;
+        }
+        writer.write_all_at(b"changed", 150_000)?;
+        writer.set_modified(modified)?;
+        if detach == Some(false) {
+            fs::remove_file(&path)?;
+        }
+        assert!(
+            body.frame().await.expect("next frame").is_err(),
+            "an edited chunk must never be emitted, unlink before edit {detach:?}"
+        );
+    }
+    Ok(())
+}

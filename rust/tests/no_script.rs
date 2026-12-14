@@ -303,6 +303,10 @@ async fn served_paths_are_script_free() {
         listed, paths,
         "CI inventory must match every served text resource"
     );
+    check_inventory(state, paths).await;
+}
+
+async fn check_inventory(state: darkroom::AppState, paths: Vec<String>) {
     let app = darkroom::router_with(state);
     for path in paths {
         let res = app
@@ -341,4 +345,22 @@ fn saved_responses_are_script_free() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[tokio::test]
+async fn discovered_names_are_data_in_the_gallery_and_directory_inventory() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(
+        dir.join("<script>\"><img onerror=x>.jpg"),
+        include_bytes!("fixtures/wide.jpeg"),
+    )?;
+    let (cfg, content) =
+        darkroom::startup_at(&darkroom::jsenv::Env::empty(), root.path()).expect("config");
+    let state = darkroom::AppState::new(&cfg, content, 2026)?;
+    let paths = state.text_paths();
+    assert!(paths.contains(&"/images/featured/".to_owned()));
+    check_inventory(state, paths).await;
+    Ok(())
 }

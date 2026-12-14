@@ -1,0 +1,371 @@
+//! Keep the Node-compatible content model intact for content-js. Apply the
+//! browser's scanFolders merge only to the rendered copy of the model.
+use std::collections::{HashMap, HashSet};
+use std::io;
+
+use serde_json::{Value, json};
+
+use super::{DEFAULT_COLLATOR, DirPhotos, Library, Photos, image_route, serving::ImageRoute};
+use crate::{content::encode_uri_component, representation::Resource};
+
+pub(crate) fn encoded(path: &str) -> String {
+    path.split('/')
+        .map(encode_uri_component)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn local_path(src: &str) -> ImageRoute {
+    // Resolve dot segments exactly as the browser does for the root-relative
+    // path emitted by the template. Never accept a new scheme or authority.
+    let path = src.trim_start_matches('/');
+    let route = url::Url::parse(&format!("https://local.invalid/{path}"))
+        .map_or(ImageRoute::Rejected, |url| image_route(url.path()));
+    // A URL parser normalizes literal backslashes to separators. Classify
+    // the route first, but never promote an unsafe input to a usable path.
+    match route {
+        ImageRoute::Local(_) if super::image_path(src).is_none() => ImageRoute::Rejected,
+        _ => route,
+    }
+}
+
+impl Photos for Library {
+    fn images_in(&self, folder: &str) -> Vec<String> {
+        let Some(entries) = self.directories.get(folder) else {
+            return vec![];
+        };
+        let mut names: Vec<_> = entries
+            .iter()
+            .filter(|(name, _)| self.photos.contains_key(&format!("{folder}/{name}")))
+            .map(|(name, _)| name.clone())
+            .collect();
+        let order = DirPhotos::with_locale(&self.root, self.locale.as_deref());
+        let collator = order.collator.as_deref().unwrap_or(&DEFAULT_COLLATOR);
+        names.sort_by(|a, b| collator.compare(a, b));
+        names
+    }
+}
+
+impl Library {
+    pub(crate) fn listings(
+        &self,
+        routes: &mut HashMap<String, Resource>,
+        previous: Option<(&Self, &HashMap<String, Resource>)>,
+    ) -> io::Result<()> {
+        // A ladder change cannot affect the listing. Reuse its complete
+        // representations only when all inputs to the JSON still match.
+        if let Some((old, cache)) = previous
+            && self.directories == old.directories
+            && self
+                .photos
+                .iter()
+                .map(|(path, p)| (path, p.landscape()))
+                .eq(old.photos.iter().map(|(path, p)| (path, p.landscape())))
+        {
+            routes.extend(
+                cache
+                    .iter()
+                    .filter(|(path, _)| path.starts_with("/images/"))
+                    .map(|(path, res)| (path.clone(), res.clone())),
+            );
+            return Ok(());
+        }
+        for (folder, entries) in &self.directories {
+            let files = entries
+                .iter()
+                .map(|(name, entry)| {
+                    let path = if folder.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{folder}/{name}")
+                    };
+                    let landscape = self
+                        .photos
+                        .get(&path)
+                        .is_some_and(super::manifest::Photo::landscape);
+                    json!({
+                        "name": name,
+                        "type": if *entry == super::files::Entry::Directory { "directory" } else { "file" },
+                        "isLandscape": landscape,
+                    })
+                })
+                .collect::<Vec<_>>();
+            // The script inventory also parses JSON as HTML. Keep filenames data
+            // even if someone opens the response with the wrong content type.
+            let json = serde_json::to_string(&files)?.replace('<', "\\u003c");
+            let path = format!("/images/{}", encoded(folder));
+            let listing = Resource::refresh_text(
+                previous.and_then(|(_, cache)| cache.get(&path)),
+                "application/json",
+                "no-store",
+                json.into(),
+            )?;
+            if !folder.is_empty() {
+                routes.insert(format!("{path}/"), listing.clone());
+            }
+            routes.insert(path, listing);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn populate(&self, model: &mut Value) {
+        let auto = model["autoScanFolders"] == true;
+        for category in model["categories"]
+            .as_array_mut()
+            .expect("validated categories")
+        {
+            let id = category["id"].as_str().expect("validated id").to_owned();
+            let photos = category["photos"].as_array_mut().expect("validated photos");
+            // Local tiles and their preloads require a discovered, ready image
+            // even when scanning for additional photos is disabled.
+            let mut configured = HashSet::new();
+            photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
+                ImageRoute::Other => true,
+                ImageRoute::Rejected => false,
+                ImageRoute::Local(path) => {
+                    let source = &self.photos[&path];
+                    photo["w"] = json!(source.width);
+                    photo["h"] = json!(source.height);
+                    configured.insert(path);
+                    true
+                }
+            });
+            if !auto {
+                continue;
+            }
+            let mut found = vec![];
+            for name in self.images_in(&id) {
+                let path = format!("{id}/{name}");
+                let photo = &self.photos[&path];
+                if photo.width == 0 || configured.contains(&path) {
+                    continue;
+                }
+                let mut tile = json!({
+                    "src": format!("images/{}?v={}", encoded(&path), &photo.revision(&path)[..32]),
+                    "w": photo.width,
+                    "h": photo.height,
+                });
+                annotate(&mut tile, &name);
+                found.push(tile);
+            }
+            if !found.is_empty() {
+                photos.retain(|photo| photo["placeholder"] != true);
+                photos.extend(found);
+            }
+        }
+        let about = &mut model["about"];
+        let portrait = self.version(&mut about["photo"]);
+        if let ImageRoute::Local(path) = portrait {
+            let photo = &self.photos[&path];
+            about["w"] = json!(photo.width);
+            about["h"] = json!(photo.height);
+        } else if portrait == ImageRoute::Rejected
+            || about["photo"]
+                .as_str()
+                .is_some_and(|s| s.trim_start_matches('/').starts_with("images/"))
+        {
+            about["photo"] = json!(crate::placeholders::PROFILE_TILE);
+        }
+    }
+
+    fn version(&self, src: &mut Value) -> ImageRoute {
+        let Some(url) = src.as_str() else {
+            return ImageRoute::Other;
+        };
+        let route = local_path(url);
+        let ImageRoute::Local(path) = &route else {
+            return route;
+        };
+        let Some(photo) = self.photos.get(path).filter(|p| p.width > 0) else {
+            return ImageRoute::Rejected;
+        };
+        let (url, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
+        let query = &url[url.find('?').unwrap_or(url.len())..];
+        let sep = if query.is_empty() { '?' } else { '&' };
+        *src = json!(format!(
+            "images/{}{query}{sep}v={}{fragment}",
+            encoded(path),
+            &photo.revision(path)[..32]
+        ));
+        route
+    }
+}
+
+// File-name flags are ASCII words after "--". Unknown flags are also
+// removed from alt text, as in the existing scanFolders implementation.
+fn annotate(tile: &mut Value, name: &str) {
+    let mut rest = name.rsplit_once('.').map_or(name, |(base, _)| base);
+    let mut alt = String::new();
+    while let Some((prefix, suffix)) = rest.split_once("--") {
+        alt.push_str(prefix);
+        let end = suffix.bytes().take_while(u8::is_ascii_alphabetic).count();
+        if end == 0 {
+            alt.push('-');
+            rest = &rest[prefix.len() + 1..];
+        } else {
+            let flag = suffix[..end].to_ascii_lowercase();
+            if matches!(flag.as_str(), "full" | "isolate" | "feature") {
+                tile[flag] = json!(true);
+            }
+            rest = &suffix[end..];
+        }
+    }
+    alt.push_str(rest);
+    let words = alt
+        .split(['-', '_'])
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    tile["alt"] = json!(crate::jsenv::js_trim(&words));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_browser_paths_without_decoding_separators_or_accepting_schemes() {
+        for src in [
+            "./images/film/1%20me.jpg?w=400#view",
+            "./%69mages/film/1%20me.jpg?w=400#view",
+            "/./images/film/1 me.jpg",
+            "images/film/./1%20me.jpg",
+            "images/other/../film/1%20me.jpg",
+            "./%2e/images/film/1%20me.jpg",
+        ] {
+            assert_eq!(
+                local_path(src).into_path().as_deref(),
+                Some("film/1 me.jpg"),
+                "{src}"
+            );
+        }
+        for src in [
+            "https://outside.invalid/images/1.jpg",
+            "//outside.invalid/images/1.jpg",
+            "./%2569mages/film/1.jpg",
+            "./images%252Ffilm/1.jpg",
+            "./images-old%2Ffilm/1.jpg",
+            "./assets%2Fimages/1.jpg",
+            "./images/%2e%2e/server.js",
+            "assets/placeholders/tile-3.svg",
+        ] {
+            assert_eq!(local_path(src), ImageRoute::Other, "{src}");
+        }
+        for src in [
+            "./images%2Ffilm/1.jpg",
+            "./%69mages%2ffilm/1.jpg",
+            "./images%5Cfilm/1.jpg",
+            "./%69mages%5cfilm/1.jpg",
+            "./images%2F%FF/1.jpg",
+            "./images/film%2F1.jpg",
+            "./images/film%5C1.jpg",
+            "./images/.private/1.jpg",
+            "./%69mages/film/%2edraft.jpg",
+        ] {
+            assert_eq!(local_path(src), ImageRoute::Rejected, "{src}");
+        }
+    }
+
+    #[test]
+    fn curated_local_photos_require_a_ready_file_and_recover_editor_fields() -> io::Result<()> {
+        use std::fs;
+        let root = tempfile::tempdir()?;
+        let (cfg, _) = crate::startup_at(&crate::jsenv::Env::empty(), root.path()).expect("config");
+        let dir = cfg.photos_dir.join("film");
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("hero.jpg");
+        let jpeg = include_bytes!("../../tests/fixtures/wide.jpeg");
+        let check = |ready: bool| -> io::Result<()> {
+            let library = Library::scan(&cfg, None, None)?;
+            for auto in [true, false] {
+                let source = json!({
+                    "autoScanFolders":auto,"about":{"photo":""},
+                    "categories":[{"id":"film","photos":[
+                        {"src":"./%69mages/film/hero.jpg","caption":"Custom","full":true,"feature":true,"isolate":true},
+                        {"src":"assets/placeholders/tile-3.svg","placeholder":true}
+                    ]}]
+                });
+                let mut rendered = source.clone();
+                library.populate(&mut rendered);
+                let photos = rendered["categories"][0]["photos"]
+                    .as_array()
+                    .expect("photos");
+                assert_eq!(
+                    photos.len(),
+                    usize::from(ready) + 1,
+                    "withhold missing, empty and directory sources before rendering"
+                );
+                assert_eq!(photos.last(), Some(&source["categories"][0]["photos"][1]));
+                if ready {
+                    assert!(
+                        photos[0]["src"]
+                            .as_str()
+                            .expect("version")
+                            .starts_with("images/film/hero.jpg?v=")
+                    );
+                    assert_eq!(photos[0]["caption"], "Custom");
+                    for flag in ["full", "feature", "isolate"] {
+                        assert_eq!(photos[0][flag], true);
+                    }
+                }
+            }
+            Ok(())
+        };
+        fs::write(&path, jpeg)?;
+        check(true)?;
+        fs::remove_file(&path)?;
+        check(false)?;
+        fs::create_dir(&path)?;
+        check(false)?;
+        fs::remove_dir(&path)?;
+        let mut open = fs::File::create(&path)?;
+        check(false)?;
+        io::Write::write_all(&mut open, jpeg)?;
+        drop(open);
+        check(true)
+    }
+
+    #[test]
+    fn curated_geometry_keeps_editorial_fields() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let (cfg, _) = crate::startup_at(&crate::jsenv::Env::empty(), root.path()).expect("config");
+        std::fs::create_dir_all(cfg.photos_dir.join("film"))?;
+        std::fs::write(
+            cfg.photos_dir.join("film/1.webp"),
+            include_bytes!("../../tests/fixtures/rotated.webp"),
+        )?;
+        let library = Library::scan(&cfg, None, None)?;
+        let mut model = json!({
+            "autoScanFolders":false, "about":{"photo":""},
+            "categories":[{"id":"film","photos":[{
+                "src":"images/film/1.webp","w":32,"h":16,"caption":"Custom",
+                "full":true,"feature":true,"isolate":true
+            }]}]
+        });
+        library.populate(&mut model);
+        let photo = &model["categories"][0]["photos"][0];
+        assert_eq!(photo["w"], 16);
+        assert_eq!(photo["h"], 32);
+        assert_eq!(photo["caption"], "Custom");
+        for flag in ["full", "feature", "isolate"] {
+            assert_eq!(photo[flag], true);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn flags_and_alt_follow_scan_folders() {
+        let mut tile = json!({});
+        annotate(
+            &mut tile,
+            "03_blue-sky--FULL--feature--isolate--unknown.jpg",
+        );
+        assert_eq!(
+            tile,
+            json!({"alt":"03 blue sky","full":true,"feature":true,"isolate":true})
+        );
+        let mut tile = json!({});
+        annotate(&mut tile, "hill--fuller--featured--isolate2.JPG");
+        assert_eq!(tile, json!({"alt":"hill2","isolate":true}));
+    }
+}

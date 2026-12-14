@@ -23,10 +23,9 @@ fn image_url(src: &str) -> String {
     if let Some(tile) = placeholders::by_path(src) {
         return tile_path(tile);
     }
-    let path = src.trim_start_matches('/');
-    if path.is_empty() || path.contains(|c: char| c == '\\' || c.is_control() || c == ':') {
+    let Some(path) = crate::photos::image_path(src) else {
         return image_url(placeholders::PROFILE_TILE);
-    }
+    };
     format!("/{path}")
 }
 
@@ -148,7 +147,8 @@ impl<'a> Site<'a> {
         self.page("about", "About", None, &html! {
             article.panel.glass {
                 h1.intro__title { "About" }
-                img.portrait loading="lazy" src=(image_url(text(about, "photo"))) alt="Portrait of the photographer";
+                img.portrait loading="lazy" src=(image_url(text(about, "photo"))) alt="Portrait of the photographer"
+                    style=[about["h"].as_u64().map(|_| "height:auto")] width=[about["w"].as_u64()] height=[about["h"].as_u64()];
                 h2 { (text(self.model, "name")) }
                 p { (text(about, "location")) }
                 p.bio { (text(about, "bio")) }

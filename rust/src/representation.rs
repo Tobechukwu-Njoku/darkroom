@@ -49,6 +49,44 @@ pub(crate) struct Resource {
 }
 
 impl Resource {
+    // Compression dominates refresh time. Reuse all three representations
+    // together only when their complete identity input and headers match.
+    pub(crate) fn refresh_text(
+        previous: Option<&Self>,
+        mime: &'static str,
+        cache: &'static str,
+        bytes: Bytes,
+    ) -> io::Result<Self> {
+        if let Some(old) = previous
+            && old.mime == mime
+            && old.cache == cache
+            && old.identity.bytes == bytes
+        {
+            return Ok(old.clone());
+        }
+        // Initial resources use maximum compression. Recompressing a large
+        // gallery at that setting can cost most of the publication interval.
+        // Build all encodings before swapping, with the same wire-byte ETags.
+        if previous.is_some() {
+            Self::compress(mime, cache, bytes, 5)
+        } else {
+            Self::text(mime, cache, bytes)
+        }
+    }
+
+    pub(crate) fn photo(mime: &'static str, size: u64, tag: &str) -> Self {
+        Self {
+            mime,
+            cache: "public, max-age=86400",
+            compressed: None,
+            identity: Variant {
+                bytes: Bytes::new(),
+                tag: format!("\"{tag}\"").parse().expect("hex tag"),
+                length: HeaderValue::from(size),
+                encoding: None,
+            },
+        }
+    }
     pub(crate) fn binary(mime: &'static str, cache: &'static str, bytes: Bytes) -> Self {
         Self {
             mime,
@@ -59,9 +97,18 @@ impl Resource {
     }
 
     pub(crate) fn text(mime: &'static str, cache: &'static str, bytes: Bytes) -> io::Result<Self> {
+        Self::compress(mime, cache, bytes, 11)
+    }
+
+    fn compress(
+        mime: &'static str,
+        cache: &'static str,
+        bytes: Bytes,
+        quality: i32,
+    ) -> io::Result<Self> {
         let mut br = Vec::new();
         let params = brotli::enc::BrotliEncoderParams {
-            quality: 11,
+            quality,
             ..Default::default()
         };
         brotli::BrotliCompress(&mut bytes.as_ref(), &mut br, &params)?;

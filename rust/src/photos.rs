@@ -1,8 +1,16 @@
-//! Listing the image files in one folder of `PHOTOS_DIR`.
-//!
-//! Only as much as the content model needs: whether a gallery folder holds any photo, and the
-//! first image in `about/`. Reading dimensions, EXIF orientation and the manifest is photo
-//! discovery, a later change.
+//! Photographs shared by the content model, rendered site and legacy routes.
+mod avif;
+mod files;
+mod manifest;
+mod metadata;
+mod model;
+mod serving;
+mod webp;
+mod writes;
+pub(crate) use manifest::Library;
+pub(crate) use model::encoded;
+pub(crate) use serving::image_route;
+pub(crate) use writes::Writes;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
@@ -15,6 +23,12 @@ use icu_locale::{Locale, LocaleCanonicalizer};
 static DEFAULT_COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
     numeric_collator(None).expect("bundled ICU collation data includes the root locale")
 });
+
+pub(crate) fn image_path(src: &str) -> Option<&str> {
+    let path = src.trim_start_matches('/');
+    (!path.is_empty() && !path.contains(|c: char| c == '\\' || c.is_control() || c == ':'))
+        .then_some(path)
+}
 
 fn numeric_collator(locale: Option<Locale>) -> Option<CollatorBorrowed<'static>> {
     let mut preferences = locale.map_or_else(CollatorPreferences::default, Into::into);
@@ -99,17 +113,18 @@ impl DirPhotos {
 
 impl Photos for DirPhotos {
     fn images_in(&self, folder: &str) -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(self.root.join(folder)) else {
+        let Ok(entries) = files::root(&self.root)
+            .and_then(|dir| files::open(&dir, folder, true))
+            .and_then(|dir| files::entries(&dir, |_| {}))
+        else {
             return Vec::new();
         };
         let mut names: Vec<_> = entries
-            .filter_map(|entry| entry.ok().map(|entry| entry.file_name()))
-            .collect();
-        // Linux Node reads in byte order, decodes UTF-8 with replacement, then sorts stably.
-        names.sort_unstable();
-        let mut names: Vec<_> = names
             .into_iter()
-            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|(_, entry)| *entry != files::Entry::Directory)
+            // content-js mirrors Node's replacement characters. File lookups
+            // always use the separate, lossless inventory.
+            .map(|(name, _)| name.to_string_lossy().into_owned())
             .filter(|name| is_image(name))
             .collect();
         let collator = self.collator.as_deref().unwrap_or(&DEFAULT_COLLATOR);
