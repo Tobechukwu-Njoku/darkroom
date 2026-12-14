@@ -59,10 +59,15 @@ jobs:
           PORT=18081 ./target/release/darkroom & pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           alive() { kill -0 "$pid" 2>/dev/null; }
-          # 2xx only: `curl -f` lets a 3xx through, and a redirect is not a healthy answer.
+          # A completed transfer and a 2xx. `curl -f` lets a 3xx through, and reading only the code that
+          # `-w` prints would accept a reply whose headers said 200 before the body stalled: inside `[[ ]]`
+          # the substitution's exit status is discarded, so curl's own verdict has to be kept explicitly.
+          # (The fetch loop below is a plain assignment, where `set -e` already acts on that status.)
           healthy() {
-            [[ $(curl -sS --connect-timeout 2 --max-time 2 -o /dev/null \
-                   -w '%{http_code}' "$base/healthz" 2>/dev/null) == 2[0-9][0-9] ]]
+            local code
+            code=$(curl -sS --connect-timeout 2 --max-time 2 -o /dev/null \
+                     -w '%{http_code}' "$base/healthz") || return 1
+            [[ $code == 2[0-9][0-9] ]]
           }
 
           ready=
