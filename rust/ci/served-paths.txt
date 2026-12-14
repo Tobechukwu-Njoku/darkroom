@@ -1,3 +1,4 @@
-# Every path the Rust server serves, one per line. CI fetches each from a running release build, requires a
-# 2xx, and runs ci/no-script.sh over the responses. A PR that adds a route adds it here.
+# Every path the Rust server serves, one per line. `cargo test` requests each through the router and CI
+# requests each from the running release build; both require a 2xx and run the no-script check
+# (tests/no_script.rs) over the response. A PR that adds a route adds it here.
 /healthz

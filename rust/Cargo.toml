@@ -14,6 +14,8 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"] }
 
 [dev-dependencies]
+# WHATWG tokeniser for the no-script check (tests/no_script.rs); never linked into the server.
+html5gum = "0.9.2"
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
 
