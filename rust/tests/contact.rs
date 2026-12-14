@@ -102,7 +102,14 @@ async fn methods_body_limits_and_malformed_input() {
     for data in ["{".into(), format!("{exact} "), " ".repeat(80001)] {
         error(&post(&site, API, &data).await, 400, "Bad request");
     }
-    for data in ["x".repeat(20001), "x".repeat(80001)] {
+    let form = format!("company={}", "%41".repeat(20_000 - "company=".len()));
+    assert_eq!(post(&site, FORM, &form).await.0, 303);
+    for data in [
+        format!("{form}x"),
+        "x".repeat(20001),
+        // A decoded form under 20,000 UTF-16 units can still exceed the wire cap.
+        format!("company={}", "%E6%97%A5".repeat(8889)),
+    ] {
         let reply = post(&site, FORM, &data).await;
         assert_eq!(reply.0, 200);
         assert!(reply.2.contains("<li>Bad request</li>"));
@@ -390,22 +397,113 @@ async fn default_transport_starts_with_tls_and_fails_closed() {
     );
 }
 
-#[tokio::test]
-async fn smtp_delivery_and_refusal_through_both_routes() {
+async fn exchange(
+    site: &Router,
+    listener: &TcpListener,
+    path: &str,
+    data: &str,
+    reject: bool,
+) -> (Reply, String) {
+    let round_trip = async { tokio::join!(post(site, path, data), smtp(listener, reject)) };
+    tokio::time::timeout(Duration::from_secs(5), round_trip)
+        .await
+        .expect("SMTP exchange")
+}
+
+async fn local_mail() -> (Router, TcpListener) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("loopback");
     let mut env = smtp_env(&listener);
     env.set("SMTP_SECURE", "false");
-    let site = app(&env);
+    (app(&env), listener)
+}
+
+fn form_body(message: &str) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("name", "Sam")
+        .append_pair("email", "visitor@example.org")
+        .append_pair("message", message)
+        .finish()
+}
+
+fn assert_body(mail: &str, message: &str) {
+    let body = parse_mail(mail.as_bytes())
+        .expect("mail")
+        .get_body()
+        .expect("decoded body");
+    let expected = format!(
+        "{message}\n\n— Sam\nvisitor@example.org\n\nSent from the contact form on Café's portfolio. Reply to this email to answer Sam directly."
+    );
+    assert!(
+        body == expected.replace('\n', "\r\n"),
+        "decoded SMTP body differs from submitted text"
+    );
+}
+
+#[tokio::test]
+async fn multibyte_form_survives_refill_and_delivery() {
+    let (site, listener) = local_mail().await;
+    let message = "日".repeat(2300);
+    let form = form_body(&message);
+    assert!(form.len() > 20_000);
+    let invalid = post(&site, FORM, &form.replace("name=Sam", "name=")).await;
+    assert_eq!(invalid.0, 200);
+    assert!(invalid.2.contains(&format!("{message}</textarea>")));
+    let (reply, mail) = exchange(&site, &listener, FORM, &form, false).await;
+    assert_eq!(reply.0, 303);
+    assert_body(&mail, &message);
+}
+
+#[tokio::test]
+async fn native_line_endings_count_once_but_json_still_counts_crlf_twice() {
+    let (site, listener) = local_mail().await;
+    let text = format!("first\nsecond\n{}END", "x".repeat(4984));
+    assert_eq!(text.encode_utf16().count(), 5000);
+    let form = form_body(&text.replace('\n', "\r\n"));
+    let (reply, mail) = exchange(&site, &listener, FORM, &form, false).await;
+    assert_eq!(reply.0, 303);
+    assert_body(&mail, &text);
+
+    let mixed = form_body("first\r\nsecond\rlast");
+    let invalid = post(&site, FORM, &mixed.replace("name=Sam", "name=")).await;
+    assert!(invalid.2.contains("first\nsecond\nlast</textarea>"));
+
+    let mut data: serde_json::Value = serde_json::from_str(VALID).expect("valid JSON");
+    data["message"] = json!(text.replace('\n', "\r\n"));
+    let (reply, mail) = exchange(&site, &listener, API, &data.to_string(), false).await;
+    assert_eq!(reply.0, 200);
+    assert_body(&mail, text.strip_suffix("ND").expect("two extra CRs"));
+}
+
+#[tokio::test]
+async fn unparseable_reply_address_preserves_all_five_attempts() {
+    let (site, listener) = local_mail().await;
+    let email = "sam..lee";
+    let invalid = post(&site, FORM, &ENCODED.replace("visitor", email)).await;
+    assert_eq!(invalid.0, 200);
+    assert!(invalid.2.contains(
+        "value=\"sam..lee@example.org\" aria-invalid=\"true\" aria-describedby=\"email-error\""
+    ));
+    error(
+        &post(&site, API, &VALID.replace("visitor", email)).await,
+        400,
+        "Please fill in every field.",
+    );
+    for _ in 0..5 {
+        let (reply, _) = exchange(&site, &listener, API, VALID, false).await;
+        assert_eq!(reply.0, 200);
+    }
+    error(&post(&site, API, VALID).await, 429, LIMIT);
+}
+
+#[tokio::test]
+async fn smtp_delivery_and_refusal_through_both_routes() {
+    let (site, listener) = local_mail().await;
     let sent =
         json!({"name":" Zoë, 李 ","email":"visitor@example.org","message":"Hello\n.\nA print?"})
             .to_string();
     let form = "name=Zo%C3%AB%2C+%E6%9D%8E&email=visitor%40example.org&message=Hello%0D%0A.%0D%0AA+print%3F";
-    let exchange = async |path: &str, data: &str, reject| {
-        let round_trip = async { tokio::join!(post(&site, path, data), smtp(&listener, reject)) };
-        tokio::time::timeout(Duration::from_secs(5), round_trip)
-            .await
-            .expect("SMTP exchange")
-    };
+    let exchange =
+        async |path: &str, data: &str, reject| exchange(&site, &listener, path, data, reject).await;
     let (reply, mail) = exchange(API, &sent, false).await;
     assert_eq!(reply.0, 200);
     assert_eq!(reply.2, r#"{"ok":true}"#);

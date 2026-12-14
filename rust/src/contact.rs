@@ -2,6 +2,7 @@
 mod limit;
 mod mail;
 
+use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use axum::{
@@ -10,6 +11,8 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
 };
+use lettre::Address;
+use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 
 use crate::{AppState, Config, config::is_email, jsenv::js_trim};
@@ -73,7 +76,15 @@ pub(crate) struct Fields {
 
 impl Fields {
     fn parse(body: &str, api: bool, headers: &HeaderMap) -> Option<Self> {
-        if body.encode_utf16().count() > MAX_UNITS {
+        // Axum already bounds wire bytes. Count the entire decoded form, including
+        // separators and unknown fields. A '+' and its decoded space cost one unit.
+        // Parse the original form below so escaped '&' and '=' stay in field values.
+        let decoded = if api {
+            Cow::Borrowed(body)
+        } else {
+            percent_decode_str(body).decode_utf8_lossy()
+        };
+        if decoded.encode_utf16().count() > MAX_UNITS {
             return None;
         }
         let mut fields = Self::default();
@@ -100,7 +111,8 @@ impl Fields {
                 match key.as_ref() {
                     "name" => fields.name = value.into_owned(),
                     "email" => fields.email = value.into_owned(),
-                    "message" => fields.message = value.into_owned(),
+                    // Native textarea maxlength counts LF, but browsers submit CRLF.
+                    "message" => fields.message = value.replace("\r\n", "\n").replace('\r', "\n"),
                     "company" => fields.honeypot |= !value.is_empty(),
                     _ => (),
                 }
@@ -126,12 +138,22 @@ impl Fields {
         }
     }
 
-    fn invalid(&self) -> [bool; 3] {
-        [
-            self.name.is_empty(),
-            !is_email(&self.email),
-            self.message.is_empty(),
-        ]
+    fn validate(&self) -> Result<Address, Failure> {
+        let reply = self
+            .email
+            .parse::<Address>()
+            .ok()
+            .filter(|_| is_email(&self.email));
+        let missing_name = self.name.is_empty();
+        let missing_message = self.message.is_empty();
+        match reply {
+            Some(address) if !missing_name && !missing_message => Ok(address),
+            other => Err(Failure::Invalid([
+                missing_name,
+                other.is_none(),
+                missing_message,
+            ])),
+        }
     }
 }
 
@@ -183,10 +205,7 @@ impl Contact {
         if fields.honeypot {
             return Ok(());
         }
-        let invalid = fields.invalid();
-        if invalid.contains(&true) {
-            return Err(Failure::Invalid(invalid));
-        }
+        let reply = fields.validate()?;
         let ip = match (&self.proxies, peer) {
             (Some(proxies), Some(peer)) => proxies.client(peer, headers),
             (None, Some(peer)) => peer.to_canonical(),
@@ -196,7 +215,7 @@ impl Contact {
             return Err(Failure::Limited);
         }
         match &self.mailer {
-            Ok(mailer) => mailer.send(fields).await,
+            Ok(mailer) => mailer.send(fields, reply).await,
             Err(error) => Err(*error),
         }
     }
@@ -279,6 +298,9 @@ mod tests {
         assert_eq!(fields.name, format!("{}�", "a".repeat(99)));
         assert_eq!(fields.email, "a".repeat(200));
         assert_eq!(fields.message, "🙂".repeat(2500));
-        assert_eq!(fields.invalid(), [false, true, false]);
+        assert!(matches!(
+            fields.validate(),
+            Err(Failure::Invalid([false, true, false]))
+        ));
     }
 }

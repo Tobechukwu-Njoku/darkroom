@@ -54,7 +54,7 @@ impl Mailer {
         })
     }
 
-    fn message(&self, fields: &Fields) -> Result<Message, Failure> {
+    fn message(&self, fields: &Fields, reply: Address) -> Result<Message, Failure> {
         let Fields {
             name,
             email,
@@ -62,7 +62,6 @@ impl Mailer {
             ..
         } = fields;
         let site = &self.site;
-        let reply = email.parse().map_err(|_| Failure::Delivery)?;
         Message::builder()
             .from(Mailbox::new(Some(one_line(&format!("{site} · Portfolio"))), self.from.clone()))
             .to(Mailbox::new(None, self.to.clone()))
@@ -75,10 +74,10 @@ impl Mailer {
             .map_err(|_| Failure::Delivery)
     }
 
-    pub(super) async fn send(&self, fields: &Fields) -> Result<(), Failure> {
+    pub(super) async fn send(&self, fields: &Fields, reply: Address) -> Result<(), Failure> {
         // Bound the entire exchange, including name resolution. SMTP diagnostics
         // may quote addresses, commands or credentials, so never forward them.
-        tokio::time::timeout(TIMEOUT, self.transport.send(self.message(fields)?))
+        tokio::time::timeout(TIMEOUT, self.transport.send(self.message(fields, reply)?))
             .await
             .map_err(|_| Failure::Delivery)?
             .map_err(|_| Failure::Delivery)?;
