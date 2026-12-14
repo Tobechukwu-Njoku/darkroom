@@ -1,0 +1,97 @@
+name: Rust
+
+# Checks the Rust rewrite in rust/. Separate from docker.yml so the Node image job stays as it was.
+on:
+  push:
+    branches: [main]
+    paths: ['rust/**', '.github/workflows/rust.yml']
+  pull_request:
+    paths: ['rust/**', '.github/workflows/rust.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: rust
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # rust-toolchain.toml pins the compiler; rustup installs it on first use.
+      - name: Toolchain
+        run: rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      # Includes tests/no_script.rs: the fixtures, and every served path through the router.
+      - name: Test
+        run: cargo test --locked
+
+      - name: Release build
+        run: cargo build --locked --release
+
+      - name: Fetch every served path from the release build
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/responses"; mkdir -p "$out"
+          base=http://127.0.0.1:18081
+          PORT=18081 ./target/release/darkroom & pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          alive() { kill -0 "$pid" 2>/dev/null; }
+          # A completed transfer and a 2xx. `curl -f` lets a 3xx through, and reading only the code that
+          # `-w` prints would accept a reply whose headers said 200 before the body stalled: inside `[[ ]]`
+          # the substitution's exit status is discarded, so curl's own verdict has to be kept explicitly.
+          # (The fetch loop below is a plain assignment, where `set -e` already acts on that status.)
+          healthy() {
+            local code
+            code=$(curl -sS --connect-timeout 2 --max-time 2 -o /dev/null \
+                     -w '%{http_code}' "$base/healthz") || return 1
+            [[ $code == 2[0-9][0-9] ]]
+          }
+
+          ready=
+          for _ in $(seq 1 20); do
+            if healthy; then ready=1; break; fi
+            alive || { echo "server exited before it was ready" >&2; exit 1; }
+            sleep 0.25
+          done
+          [[ -n $ready ]] || { echo "server never became ready" >&2; exit 1; }
+
+          n=0
+          while IFS= read -r path || [[ -n $path ]]; do
+            path=${path%$'\r'}
+            [[ -z $path || $path == \#* ]] && continue
+            [[ $path == /* ]] || { echo "not a path: $path" >&2; exit 1; }
+            n=$((n + 1))
+            code=$(curl -sS --connect-timeout 5 --max-time 10 -o "$out/$n" -w '%{http_code}' "$base$path")
+            [[ $code == 2[0-9][0-9] ]] || { echo "$path answered $code, expected 2xx" >&2; exit 1; }
+          done < ci/served-paths.txt
+          [[ $n -gt 0 ]] || { echo "served-paths.txt lists no paths" >&2; exit 1; }
+          # Still up and answering after the fetches, not merely not yet reaped.
+          healthy || { echo "server stopped answering during the fetches" >&2; exit 1; }
+          alive || { echo "server died during the fetches" >&2; exit 1; }
+          echo "fetched $n path(s)"
+
+      - name: No-script check over the fetched responses
+        run: NO_SCRIPT_DIR="$RUNNER_TEMP/responses" cargo test --locked --test no_script -- --ignored --exact saved_responses_are_script_free

@@ -1,0 +1,46 @@
+[package]
+name = "darkroom"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "MIT"
+publish = false
+
+# Only what this crate's code uses today. Each later PR adds the dependencies it needs.
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"] }
+
+[dev-dependencies]
+# WHATWG tree-building parser for the no-script check (tests/no_script.rs); never linked into the server.
+# A tokeniser alone cannot tell a `<script>` inside a stylesheet from one a browser runs: this applies the
+# real insertion modes and foreign-content rules. `markup5ever_rcdom` is html5ever's own minimal DOM.
+html5ever = "0.40.1"
+markup5ever_rcdom = "0.40.1"
+# Validates the speculation-rules block's body (§7): a block whose JSON does not parse is ignored by the
+# browser, which is a prerendering regression rather than a script, but still a silent one.
+serde_json = "1"
+http-body-util = "0.1.5"
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
