@@ -241,7 +241,9 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 label { display: block; text-align: left; margin: 1rem 0; }
 input, textarea, button { padding: .7rem; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 input, textarea { width: 100%; font: inherit; }
-button:disabled { cursor: default; }
+form button { background: var(--text); color: var(--bg); padding-inline: 2rem; margin-bottom: 1rem; }
+.errors { color: #ffb8b8; text-align: left; }
+[aria-invalid="true"] { border-color: #ffb8b8; }
 
 /* Keep the header's normal flow height stable while the glass shrinks. */
 .menu { display: none; }

@@ -143,6 +143,7 @@ impl Pages {
 pub struct AppState {
     pages: Arc<ArcSwap<Pages>>,
     icons: Arc<favicon::Loader>,
+    pub(crate) contact: Arc<crate::contact::Contact>,
     hsts: bool,
 }
 
@@ -171,8 +172,21 @@ impl AppState {
             pages: Arc::new(ArcSwap::from_pointee(Pages::render(
                 content, year, icon, photos, None,
             )?)),
+            contact: Arc::new(crate::contact::Contact::new(cfg)),
             hsts: cfg.is_some_and(|cfg| cfg.http.hsts_enabled),
         })
+    }
+
+    pub(crate) fn contact_error(
+        &self,
+        fields: &crate::contact::Fields,
+        invalid: [bool; 3],
+        message: &str,
+    ) -> String {
+        let pages = self.pages.load();
+        Site::new(&pages.model, pages.year)
+            .contact_form(fields, invalid, Some(message))
+            .into_string()
     }
 
     /// Called serially on a blocking worker. A failed rebuild leaves the last good site intact.
@@ -325,6 +339,30 @@ impl AppState {
 const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 pub(crate) async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
+    let api = request.uri().path() == "/api/contact";
+    let form = request.uri().path() == "/contact";
+    let mut response = if api || (form && request.method() == Method::POST) {
+        crate::contact::handle(&state, request, api).await
+    } else {
+        serve_static(&state, request).await
+    };
+    let status = response.status();
+    let headers = response.headers_mut();
+    if status == StatusCode::METHOD_NOT_ALLOWED {
+        let allow = if api {
+            "POST"
+        } else if form {
+            "GET, HEAD, POST"
+        } else {
+            "GET, HEAD"
+        };
+        headers.insert(header::ALLOW, HeaderValue::from_static(allow));
+    }
+    add_headers(headers, state.hsts);
+    response
+}
+
+async fn serve_static(state: &AppState, request: Request) -> Response {
     let (request, _) = request.into_parts();
     let pages = state.pages.load_full();
     let head = request.method == Method::HEAD;
@@ -337,7 +375,7 @@ pub(crate) async fn dispatch(State(state): State<AppState>, request: Request) ->
     let resource = pages.routes.get(listing.as_deref().unwrap_or(path));
     let respond = |resource: &Resource, status| resource.respond(&request.headers, status, head);
     let missing = || respond(&pages.missing, StatusCode::NOT_FOUND);
-    let mut response = if !read
+    if !read
         && (resource.is_some()
             || image
                 .as_ref()
@@ -360,12 +398,10 @@ pub(crate) async fn dispatch(State(state): State<AppState>, request: Request) ->
             .unwrap_or_else(missing)
     } else {
         missing()
-    };
-    let status = response.status();
-    let headers = response.headers_mut();
-    if status == StatusCode::METHOD_NOT_ALLOWED {
-        headers.insert(header::ALLOW, HeaderValue::from_static("GET, HEAD"));
     }
+}
+
+fn add_headers(headers: &mut axum::http::HeaderMap, hsts: bool) {
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(CSP),
@@ -383,11 +419,10 @@ pub(crate) async fn dispatch(State(state): State<AppState>, request: Request) ->
         "permissions-policy",
         HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
     );
-    if state.hsts {
+    if hsts {
         headers.insert(
             header::STRICT_TRANSPORT_SECURITY,
             HeaderValue::from_static("max-age=31536000"),
         );
     }
-    response
 }

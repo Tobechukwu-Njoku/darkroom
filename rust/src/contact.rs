@@ -1,0 +1,306 @@
+//! Both contact endpoints share validation, rate limits and delivery.
+mod limit;
+mod mail;
+
+use std::borrow::Cow;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+use axum::{
+    body::Bytes,
+    extract::{ConnectInfo, FromRequest, Request},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    response::{Html, IntoResponse, Redirect, Response},
+};
+use lettre::Address;
+use percent_encoding::percent_decode_str;
+use serde_json::{Value, json};
+
+use crate::{AppState, Config, config::is_email, jsenv::js_trim};
+use limit::Limiter;
+pub(crate) use limit::Proxies;
+use mail::Mailer;
+
+pub(crate) const MAX_UNITS: usize = 20_000;
+
+pub(crate) struct Contact {
+    proxies: Option<Proxies>,
+    limiter: Limiter,
+    mailer: Result<Mailer, Failure>,
+}
+
+impl std::fmt::Debug for Contact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Contact").finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Failure {
+    Method,
+    BadRequest,
+    Invalid([bool; 3]),
+    Limited,
+    Unavailable,
+    Delivery,
+}
+
+impl Failure {
+    fn detail(self) -> (StatusCode, &'static str) {
+        match self {
+            Self::Method => (StatusCode::METHOD_NOT_ALLOWED, "Method not allowed"),
+            Self::BadRequest => (StatusCode::BAD_REQUEST, "Bad request"),
+            Self::Invalid(_) => (StatusCode::BAD_REQUEST, "Please fill in every field."),
+            Self::Limited => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many messages. Please try again later.",
+            ),
+            Self::Unavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Messages can't be sent right now. Please try again later.",
+            ),
+            Self::Delivery => (
+                StatusCode::BAD_GATEWAY,
+                "Your message could not be sent. Please try again later.",
+            ),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Fields {
+    pub name: String,
+    pub email: String,
+    pub message: String,
+    honeypot: bool,
+}
+
+impl Fields {
+    fn parse(body: &str, api: bool, headers: &HeaderMap) -> Option<Self> {
+        // Axum already bounds wire bytes. Count the entire decoded form, including
+        // separators and unknown fields. A '+' and its decoded space cost one unit.
+        // Parse the original form below so escaped '&' and '=' stay in field values.
+        let decoded = if api {
+            Cow::Borrowed(body)
+        } else {
+            percent_decode_str(body).decode_utf8_lossy()
+        };
+        if decoded.encode_utf16().count() > MAX_UNITS {
+            return None;
+        }
+        let mut fields = Self::default();
+        if api {
+            let data: Value = serde_json::from_str(body).ok()?;
+            fields.honeypot = truthy(&data["company"]);
+            fields.name = field(&data["name"]);
+            fields.email = field(&data["email"]);
+            fields.message = field(&data["message"]);
+        } else {
+            let mime = headers
+                .get(header::CONTENT_TYPE)?
+                .to_str()
+                .ok()?
+                .split(';')
+                .next()?;
+            if !mime
+                .trim()
+                .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+            {
+                return None;
+            }
+            for (key, value) in url::form_urlencoded::parse(body.as_bytes()) {
+                match key.as_ref() {
+                    "name" => fields.name = value.into_owned(),
+                    "email" => fields.email = value.into_owned(),
+                    // Native textarea maxlength counts LF, but browsers submit CRLF.
+                    "message" => fields.message = value.replace("\r\n", "\n").replace('\r', "\n"),
+                    "company" => fields.honeypot |= !value.is_empty(),
+                    _ => (),
+                }
+            }
+        }
+        Some(fields)
+    }
+
+    fn normalized(&self) -> Self {
+        fn cut(value: &str, limit: usize) -> String {
+            String::from_utf16_lossy(
+                &js_trim(value)
+                    .encode_utf16()
+                    .take(limit)
+                    .collect::<Vec<_>>(),
+            )
+        }
+        Self {
+            name: cut(&self.name, 100),
+            email: cut(&self.email, 200),
+            message: cut(&self.message, 5000),
+            honeypot: self.honeypot,
+        }
+    }
+
+    fn validate(&self) -> Result<Address, Failure> {
+        let reply = self
+            .email
+            .parse::<Address>()
+            .ok()
+            .filter(|_| is_email(&self.email));
+        let missing_name = self.name.is_empty();
+        let missing_message = self.message.is_empty();
+        match reply {
+            Some(address) if !missing_name && !missing_message => Ok(address),
+            other => Err(Failure::Invalid([
+                missing_name,
+                other.is_none(),
+                missing_message,
+            ])),
+        }
+    }
+}
+
+// Node reads String(data.field || '') and tests company for JavaScript truthiness.
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+fn field(value: &Value) -> String {
+    fn string(value: &Value) -> String {
+        match value {
+            Value::Null => String::new(),
+            Value::String(s) => s.clone(),
+            Value::Array(items) => items.iter().map(string).collect::<Vec<_>>().join(","),
+            Value::Object(_) => "[object Object]".into(),
+            _ => value.to_string(),
+        }
+    }
+    if truthy(value) {
+        string(value)
+    } else {
+        String::new()
+    }
+}
+
+impl Contact {
+    pub(crate) fn new(cfg: Option<&Config>) -> Self {
+        Self {
+            proxies: cfg
+                .filter(|cfg| cfg.trust_proxy)
+                .map(|cfg| cfg.proxies.clone()),
+            limiter: Limiter::default(),
+            mailer: cfg.ok_or(Failure::Unavailable).and_then(Mailer::new),
+        }
+    }
+
+    async fn submit(
+        &self,
+        fields: &Fields,
+        peer: Option<IpAddr>,
+        headers: &HeaderMap,
+    ) -> Result<(), Failure> {
+        if fields.honeypot {
+            return Ok(());
+        }
+        let reply = fields.validate()?;
+        let ip = match (&self.proxies, peer) {
+            (Some(proxies), Some(peer)) => proxies.client(peer, headers),
+            (None, Some(peer)) => peer.to_canonical(),
+            (_, None) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        };
+        if !self.limiter.allows(ip) {
+            return Err(Failure::Limited);
+        }
+        match &self.mailer {
+            Ok(mailer) => mailer.send(fields, reply).await,
+            Err(error) => Err(*error),
+        }
+    }
+}
+
+pub(crate) async fn handle(state: &AppState, mut request: Request, api: bool) -> Response {
+    let mut fields = Fields::default();
+    let result = if request.method() == Method::POST {
+        // Router-only calls without listener metadata share one untrusted bucket.
+        let peer = request
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|info| info.0.ip());
+        let headers = std::mem::take(request.headers_mut());
+        if let Ok(bytes) = Bytes::from_request(request, &()).await
+            && let Ok(text) = std::str::from_utf8(&bytes)
+            && let Some(parsed) = Fields::parse(text, api, &headers)
+        {
+            fields = parsed;
+            state
+                .contact
+                .submit(&fields.normalized(), peer, &headers)
+                .await
+        } else {
+            Err(Failure::BadRequest)
+        }
+    } else {
+        Err(Failure::Method)
+    };
+    match result {
+        Err(Failure::Unavailable) => {
+            tracing::warn!("contact mail requires CONTACT_TO, GMAIL_USER and GMAIL_APP_PASSWORD");
+        }
+        Err(Failure::Delivery) => tracing::warn!("contact mail delivery failed"),
+        _ => (),
+    }
+    let mut response = if api {
+        let (status, body) = match result {
+            Ok(()) => (StatusCode::OK, json!({"ok": true})),
+            Err(error) => {
+                let (status, message) = error.detail();
+                (status, json!({"error": message}))
+            }
+        };
+        (
+            status,
+            [(header::CONTENT_TYPE, "application/json")],
+            body.to_string(),
+        )
+            .into_response()
+    } else if let Err(error) = result {
+        let invalid = if let Failure::Invalid(fields) = error {
+            fields
+        } else {
+            [false; 3]
+        };
+        Html(state.contact_error(&fields, invalid, error.detail().1)).into_response()
+    } else {
+        Redirect::to("/thanks").into_response()
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trim_then_slice_in_utf16_units_like_node() {
+        let fields = Fields {
+            name: format!("  {}🙂", "a".repeat(99)),
+            email: format!("{}@x.example  ", "a".repeat(200)),
+            message: format!("\u{feff}{}end", "🙂".repeat(2500)),
+            ..Fields::default()
+        }
+        .normalized();
+        assert_eq!(fields.name, format!("{}�", "a".repeat(99)));
+        assert_eq!(fields.email, "a".repeat(200));
+        assert_eq!(fields.message, "🙂".repeat(2500));
+        assert!(matches!(
+            fields.validate(),
+            Err(Failure::Invalid([false, true, false]))
+        ));
+    }
+}
