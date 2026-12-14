@@ -1,7 +1,8 @@
 name: Docker image
 
 # Builds the image on every push to main and on version tags, and publishes it to
-# GitHub Container Registry as ghcr.io/<owner>/darkroom. Pull requests only build.
+# GitHub Container Registry as ghcr.io/<owner>/darkroom. Pull requests only build, and only
+# for amd64: arm64 under QEMU is the slow half and is still built on main and tags.
 on:
   push:
     branches: [main]
@@ -12,6 +13,11 @@ on:
 permissions:
   contents: read
   packages: write
+
+# A newer push to the same branch or PR supersedes a running build.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   image:
@@ -31,6 +37,7 @@ jobs:
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/darkroom" >> "$GITHUB_ENV"
 
       - uses: docker/setup-qemu-action@v4
+        if: github.event_name != 'pull_request'
       - uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
@@ -54,7 +61,7 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
