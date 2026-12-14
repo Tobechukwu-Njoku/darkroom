@@ -298,7 +298,7 @@ pub(crate) async fn dispatch(State(state): State<AppState>, request: Request) ->
     let head = request.method == Method::HEAD;
     let read = head || request.method == Method::GET;
     let path = request.uri.path();
-    let image = path.strip_prefix("/images/").and_then(photos::decode_path);
+    let image = photos::image_route(path);
     let listing = image
         .as_deref()
         .map(|path| format!("/images/{}", photos::encoded(path)));

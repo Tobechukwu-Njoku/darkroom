@@ -9,7 +9,7 @@ mod webp;
 mod writes;
 pub(crate) use manifest::Library;
 pub(crate) use model::encoded;
-pub(crate) use serving::decode_path;
+pub(crate) use serving::image_route;
 pub(crate) use writes::Writes;
 
 use std::path::{Path, PathBuf};

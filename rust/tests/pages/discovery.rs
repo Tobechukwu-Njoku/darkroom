@@ -598,6 +598,69 @@ async fn untrusted_manifest_cannot_select_or_prune_an_unrelated_file() -> std::i
 }
 
 #[tokio::test]
+async fn encoded_image_route_matches_curated_tile_preload_and_download() -> std::io::Result<()> {
+    let gif = include_bytes!("../fixtures/wide.gif");
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("hero image.gif"), gif)?;
+    fs::create_dir(root.path().join("config"))?;
+    for auto in [true, false] {
+        fs::write(
+            root.path().join("config/content.json"),
+            serde_json::to_vec(&json!({
+                "autoScanFolders":auto,
+                "categories":[{"id":"featured","title":"Featured","layout":"film","photos":[{
+                    "src":"./%69mages/featured/hero%20image.gif?w=400#crop",
+                    "alt":"Hero","caption":"Keep this","w":99,"h":77
+                }]}]
+            }))?,
+        )?;
+        let (_, state) = site(root.path());
+        let app = router_with(state);
+        let page = get(&app, "/").await;
+        let html = page.text();
+        assert_eq!(html.matches("<figure").count(), 1);
+        assert!(html.contains("<figcaption>Keep this</figcaption>"));
+        assert!(html.contains(r#"alt="Hero" width="32" height="16""#));
+        let prefix = "/images/featured/hero%20image.gif?w=400&amp;v=";
+        let (revision, _) = html
+            .split_once(prefix)
+            .expect("normalized image URL")
+            .1
+            .split_once("#crop\"")
+            .expect("fragment after revision");
+        assert_eq!(revision.len(), 32);
+        assert!(revision.bytes().all(|b| b.is_ascii_hexdigit()));
+        let url = format!("{prefix}{revision}#crop");
+        assert!(html.contains(&format!(r#"rel="preload" as="image" href="{url}""#)));
+        assert!(html.contains(&format!(r#"src="{url}""#)));
+        assert_eq!(html.matches("hero%20image.gif").count(), 2);
+        let canonical = format!("/images/featured/hero%20image.gif?w=400&v={revision}");
+        for path in ["/%69mages/featured/hero%20image.gif?w=400", &canonical] {
+            let response = get(&app, path).await;
+            assert_eq!(response.code, 200);
+            assert_eq!(response.headers["content-type"], "image/gif");
+            assert_eq!(response.body.as_ref(), gif);
+        }
+        assert_eq!(
+            get(&app, "/%69mages/featured/").await.body,
+            get(&app, "/images/featured/").await.body
+        );
+        for path in [
+            "/%2569mages/featured/hero%20image.gif",
+            "/images%2Ffeatured/hero%20image.gif",
+            "/%69mages/featured%2Fhero%20image.gif",
+            "/%69mages/featured/hero%2520image.gif",
+            "/%69mages/featured/%2e%2e/featured/hero%20image.gif",
+        ] {
+            assert_eq!(get(&app, path).await.code, 404, "{path}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn curated_content_and_explicit_portrait_survive_discovery() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/film");

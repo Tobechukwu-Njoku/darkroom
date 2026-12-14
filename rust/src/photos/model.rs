@@ -5,7 +5,7 @@ use std::io;
 
 use serde_json::{Value, json};
 
-use super::{DEFAULT_COLLATOR, DirPhotos, Library, Photos, decode_path};
+use super::{DEFAULT_COLLATOR, DirPhotos, Library, Photos, image_route};
 use crate::{content::encode_uri_component, representation::Resource};
 
 pub(crate) fn encoded(path: &str) -> String {
@@ -20,7 +20,7 @@ fn local_path(src: &str) -> Option<String> {
     // path emitted by the template. Never accept a new scheme or authority.
     let path = super::image_path(src)?;
     let url = url::Url::parse(&format!("https://local.invalid/{path}")).ok()?;
-    decode_path(url.path().strip_prefix("/images/")?)
+    image_route(url.path())
 }
 
 impl Photos for Library {
@@ -201,6 +201,7 @@ mod tests {
     fn resolve_browser_paths_without_decoding_separators_or_accepting_schemes() {
         for src in [
             "./images/film/1%20me.jpg?w=400#view",
+            "./%69mages/film/1%20me.jpg?w=400#view",
             "/./images/film/1 me.jpg",
             "images/film/./1%20me.jpg",
             "images/other/../film/1%20me.jpg",
@@ -211,6 +212,8 @@ mod tests {
         for src in [
             "https://outside.invalid/images/1.jpg",
             "//outside.invalid/images/1.jpg",
+            "./%2569mages/film/1.jpg",
+            "./images%2Ffilm/1.jpg",
             "./images/film%2F1.jpg",
             "./images/film%5C1.jpg",
             "./images/%2e%2e/server.js",
