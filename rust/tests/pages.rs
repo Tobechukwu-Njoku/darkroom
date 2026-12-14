@@ -251,7 +251,7 @@ async fn shell_and_gallery_contents_are_in_the_document() {
                 .contains(category["tagline"].as_str().expect("intro"))
         );
         assert_eq!(
-            page.text().matches("<figure class=\"ph\">").count(),
+            page.text().matches("<figure class=\"ph\"").count(),
             category["photos"].as_array().expect("photos").len()
         );
     }
@@ -264,7 +264,10 @@ async fn shell_and_gallery_contents_are_in_the_document() {
         "aria-hidden=\"true\"",
         ":focus-visible",
         "prefers-reduced-motion",
-        ".site-footer a { color: var(--text-2); }",
+        "popovertarget=\"panel-about\"",
+        "popovertarget=\"panel-contact\"",
+        "popovertarget=\"menu\"",
+        "animation-timeline: scroll(root)",
         "<style>",
         "font-display: swap",
         "crossorigin",
@@ -349,7 +352,13 @@ async fn swaps_replace_routes_and_all_three_wire_validators() {
         first.headers["strict-transport-security"],
         "max-age=31536000"
     );
-    assert_eq!(first.text().matches("href=\"/film\"").count(), 1);
+    let (desktop, mobile) = first
+        .text()
+        .split_once("<button class=\"menu\"")
+        .expect("mobile menu");
+    for nav in [desktop, mobile] {
+        assert_eq!(nav.matches("href=\"/film\"").count(), 1);
+    }
     let mut old = Vec::new();
     for encoding in ["identity", "br", "gzip"] {
         old.push((

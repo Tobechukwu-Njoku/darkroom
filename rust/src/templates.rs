@@ -1,4 +1,6 @@
 //! Static documents. The only unescaped strings are the bundled CSS and constant ruleset.
+mod gallery;
+
 use maud::{DOCTYPE, Html, html};
 use serde_json::Value;
 
@@ -54,10 +56,16 @@ impl<'a> Site<'a> {
         }
     }
 
-    fn links(&self, active: &str) -> Html {
+    fn links(&self, active: &str, panels: bool) -> Html {
         let link = |id: &str, title: &str| {
             html! {
-                li { a.nav__link href={"/" (id)} aria-current=[(id == active).then_some("page")] { (title) } }
+                li {
+                    @if panels && matches!(id,"contact"|"about") && id != active {
+                        button.nav__link type="button" popovertarget={"panel-" (id)} { (title) }
+                    } @else {
+                        a.nav__link href={"/" (id)} aria-current=[(id == active).then_some("page")] { (title) }
+                    }
+                }
             }
         };
         html! {
@@ -69,7 +77,7 @@ impl<'a> Site<'a> {
         }
     }
 
-    fn page(&self, id: &str, title: &str, first: Option<&str>, body: &Html) -> Html {
+    fn page(&self, id: &str, title: &str, preload: Option<Html>, body: &Html) -> Html {
         let name = text(self.model, "name");
         let slogan = text(self.model, "slogan");
         html! {
@@ -84,9 +92,7 @@ impl<'a> Site<'a> {
                     link rel="icon" type="image/png" href="/favicon.png";
                     link rel="apple-touch-icon" href="/favicon.png";
                     link rel="preload" href=(FONT_PATH.as_str()) as="font" type="font/woff2" crossorigin;
-                    @if let Some(src) = first {
-                        link rel="preload" as="image" href=(src) fetchpriority="high";
-                    }
+                    @if let Some(hints) = preload { (hints) }
                     style { (&self.css) }
                     script type="speculationrules" { (Html::from_already_escaped_const(RULES)) }
                 }
@@ -101,7 +107,30 @@ impl<'a> Site<'a> {
                                 span.brand__name { (name) }
                                 @if !slogan.is_empty() { span.brand__slogan { (slogan) } }
                             }
-                            nav aria-label="Galleries" { (self.links(id)) }
+                            nav aria-label="Galleries" {
+                                (self.links(id,true))
+                                button.menu type="button" popovertarget="menu" aria-label="Open navigation" { "☰" }
+                                div #menu.glass popover {
+                                    (dismiss("menu","Close navigation"))
+                                    // Nested popovers can lose the invoking link on Escape.
+                                    (self.links(id,false))
+                                }
+                            }
+                        }
+                    }
+                    @if id!="about" {
+                        aside #panel-about.panel.glass popover aria-label="About" {
+                            (dismiss("panel-about","Close About"))
+                            h2.intro__title { "About" }
+                            (self.profile())
+                        }
+                    }
+                    @if id!="contact" {
+                        div #panel-contact.panel.glass popover role="dialog" aria-label="Contact" {
+                            (dismiss("panel-contact","Close contact form"))
+                            h2.intro__title { "Say hello" }
+                            (Self::form())
+                            a href="/contact" { "Contact page" }
                         }
                     }
                     main.page #page tabindex="-1" { (body) }
@@ -118,57 +147,67 @@ impl<'a> Site<'a> {
     pub fn gallery(&self, index: usize, category: &Value) -> Html {
         let title = text(category, "title");
         let tagline = text(category, "tagline");
-        let photos = items(category, "photos");
-        let first = photos.first().map(|photo| image_url(text(photo, "src")));
-        self.page(text(category, "id"), title, first.as_deref(), &html! {
-            header.intro {
-                div.intro__index { (format!("{:02} / {:02}", index + 1, self.galleries.len())) }
-                h1.intro__title { (title) }
-                @if !tagline.is_empty() { p.intro__tagline { "“" (tagline) "”" } }
-            }
-            // One accessible photo list until the six layouts and viewer land.
-            section.gallery aria-label={(title) " gallery"} {
-                @for photo in photos {
-                    figure.ph {
-                        img loading="lazy" src=(image_url(text(photo, "src"))) alt=(text(photo, "alt"))
-                            width=(photo["w"]) height=(photo["h"]);
-                        @if self.model["markPlaceholders"] == true && photo["placeholder"] == true {
-                            span.ph__tag { "Placeholder" }
-                        }
-                        @if let Some(caption) = photo["caption"].as_str() { figcaption { (caption) } }
-                    }
+        let (preload, gallery) = gallery::render(category, self.model["markPlaceholders"] == true);
+        self.page(
+            text(category, "id"),
+            title,
+            Some(preload),
+            &html! {
+                header.intro {
+                    div.intro__index { (format!("{:02} / {:02}", index + 1, self.galleries.len())) }
+                    h1.intro__title { (title) }
+                    @if !tagline.is_empty() { p.intro__tagline { "“" (tagline) "”" } }
                 }
-            }
-        })
+                (gallery)
+            },
+        )
     }
 
     pub fn about(&self) -> Html {
+        self.page(
+            "about",
+            "About",
+            None,
+            &html! {
+                article.panel.glass { h1.intro__title { "About" } (self.profile()) }
+            },
+        )
+    }
+
+    fn profile(&self) -> Html {
         let about = &self.model["about"];
-        self.page("about", "About", None, &html! {
-            article.panel.glass {
-                h1.intro__title { "About" }
-                img.portrait loading="lazy" src=(image_url(text(about, "photo"))) alt="Portrait of the photographer"
-                    style=[about["h"].as_u64().map(|_| "height:auto")] width=[about["w"].as_u64()] height=[about["h"].as_u64()];
-                h2 { (text(self.model, "name")) }
-                p { (text(about, "location")) }
-                p.bio { (text(about, "bio")) }
-                ul.socials {
-                    @for social in items(self.model, "socials") {
-                        @let kind = text(social, "type");
-                        @if let Some(url) = social_url(kind, text(social, "url")) {
-                            li { a href=(url) { (kind) } }
-                        }
+        html! {
+            img.portrait loading="lazy" src=(image_url(text(about, "photo"))) alt="Portrait of the photographer"
+                style=[about["h"].as_u64().map(|_| "height:auto")] width=[about["w"].as_u64()] height=[about["h"].as_u64()];
+            h2 { (text(self.model, "name")) }
+            p { (text(about, "location")) }
+            p.bio { (text(about, "bio")) }
+            ul.socials {
+                @for social in items(self.model, "socials") {
+                    @let kind = text(social, "type");
+                    @if let Some(url) = social_url(kind, text(social, "url")) {
+                        li { a href=(url) { (kind) } }
                     }
                 }
-                a href="/contact" { "Contact me" }
             }
-        })
+            a href="/contact" { "Contact me" }
+        }
     }
 
     pub fn contact(&self) -> Html {
-        self.page("contact", "Contact", None, &html! {
-            form.panel.glass action="/contact" method="post" {
-                h1.intro__title { "Say hello" }
+        self.page(
+            "contact",
+            "Contact",
+            None,
+            &html! {
+                div.panel.glass { h1.intro__title { "Say hello" } (Self::form()) }
+            },
+        )
+    }
+
+    fn form() -> Html {
+        html! {
+            form action="/contact" method="post" {
                 p { "Prints, commissions, collaborations, or just a kind word." }
                 // Keep submission disabled until both validation and delivery are available.
                 fieldset disabled {
@@ -180,7 +219,7 @@ impl<'a> Site<'a> {
                 }
                 p role="status" { "Message delivery is unavailable." }
             }
-        })
+        }
     }
 
     pub fn thanks(&self) -> Html {
@@ -204,8 +243,14 @@ impl<'a> Site<'a> {
             "Site map",
             None,
             &html! {
-                section.panel.glass { h1.intro__title { "Site map" } (self.links("")) }
+                section.panel.glass { h1.intro__title { "Site map" } (self.links("",false)) }
             },
         )
+    }
+}
+
+fn dismiss(id: &str, label: &str) -> Html {
+    html! {
+        button.close type="button" popovertarget=(id) popovertargetaction="hide" aria-label=(label) autofocus { "×" }
     }
 }
