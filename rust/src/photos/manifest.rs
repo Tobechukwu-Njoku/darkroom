@@ -1,7 +1,7 @@
 //! One generation owns the source stamps, validated representations and listings.
 //! Disk data can suggest variants, never new source paths or arbitrary cache paths.
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs::File,
     io::{self, BufReader, Read, Seek, Write},
     path::PathBuf,
@@ -82,6 +82,14 @@ impl Photo {
 
 type Index = BTreeMap<String, Photo>;
 
+// Only successful WebP decodes. A removed rung retains no path or serving
+// authority here. Re-admission always hashes the newly opened file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DecodedWebp {
+    hash: [u8; 32],
+    size: (u32, u32),
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Library {
     pub(super) root: PathBuf,
@@ -90,6 +98,7 @@ pub(crate) struct Library {
     pub(super) photos: Index,
     pub(super) directories: BTreeMap<String, Vec<(String, Entry)>>,
     incomplete: BTreeSet<String>,
+    decoded: VecDeque<DecodedWebp>,
 }
 
 impl Library {
@@ -108,6 +117,7 @@ impl Library {
         mut probe: impl FnMut(&File) -> io::Result<Option<metadata::Dimensions>>,
     ) -> io::Result<Self> {
         let mut library = Self {
+            decoded: previous.map_or_else(VecDeque::new, |p| p.decoded.clone()),
             root: cfg.photos_dir.clone(),
             locale: cfg.photo_locale.clone(),
             cache: cfg.cache_dir.clone(),
@@ -216,7 +226,7 @@ impl Library {
                 .get(path)
                 .filter(|old| old.source == photo.source && photo.width > 0)
             {
-                photo.load_variants(path, &cache, old, &self.photos[path]);
+                photo.load_variants(path, &cache, old, &self.photos[path], &mut self.decoded);
             }
         }
         let mut obsolete = Vec::new();
@@ -330,7 +340,14 @@ fn discover(
 }
 
 impl Photo {
-    fn load_variants(&mut self, path: &str, cache: &File, stored: &Self, prior: &Self) {
+    fn load_variants(
+        &mut self,
+        path: &str,
+        cache: &File,
+        stored: &Self,
+        prior: &Self,
+        decoded: &mut VecDeque<DecodedWebp>,
+    ) {
         // At most twelve slots. Record conflicts before opening any file.
         // Sort by width and put WebP first at a tie.
         let mut slots = BTreeMap::new();
@@ -357,7 +374,7 @@ impl Photo {
             if file != variant.file {
                 continue;
             }
-            match verify(cache, &file, variant, prior, self.fit(variant.w)) {
+            match verify(cache, &file, variant, prior, self.fit(variant.w), decoded) {
                 Ok(stamp) => self.variants.push(Variant {
                     stamp: Some(stamp),
                     ..variant.clone()
@@ -425,6 +442,7 @@ fn verify(
     variant: &Variant,
     prior: &Photo,
     size: (u32, u32),
+    decoded: &mut VecDeque<DecodedWebp>,
 ) -> io::Result<Stamp> {
     #[cfg(test)]
     VERIFY_CALLS.set(VERIFY_CALLS.get() + 1);
@@ -449,11 +467,22 @@ fn verify(
             .ok_or(io::ErrorKind::InvalidData)?;
         let mut bytes = vec![0; length];
         file.read_exact(&mut bytes)?;
-        if digest(&bytes) != variant.hash
-            || !super::webp::valid(&bytes, size)
+        let check = DecodedWebp {
+            hash: Sha256::digest(&bytes).into(),
+            size,
+        };
+        let known = decoded.contains(&check);
+        if hex(&check.hash) != variant.hash
+            || (!known && !super::webp::valid(&bytes, size))
             || Stamp::read(&file)? != stamp
         {
             return Err(io::ErrorKind::InvalidData.into());
+        }
+        if !known {
+            if decoded.len() == 256 {
+                decoded.pop_front();
+            }
+            decoded.push_back(check);
         }
         return Ok(stamp);
     }

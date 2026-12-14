@@ -56,6 +56,68 @@ fn warm(root: &Path) -> io::Result<(Config, Library, PathBuf)> {
 }
 
 #[test]
+fn readded_webp_rechecks_bytes_and_geometry_without_redecoding() -> io::Result<()> {
+    use crate::photos::webp::CHECKS;
+    let root = tempfile::tempdir()?;
+    let (cfg, warm, _) = warm(root.path())?;
+    let cache = files::root(&cfg.cache_dir)?;
+    let small = read_index(&cache)?.1;
+    let mut both = small.clone();
+    let path = put(&cfg.cache_dir, &mut both, PATH, 2000, "webp", LARGE)?;
+    let swap = |records: &Index, previous: &Library| -> io::Result<Library> {
+        disk::write(cfg.cache_dir.join(INDEX), serde_json::to_vec(records)?)?;
+        Library::scan(&cfg, Some(previous), None)
+    };
+    CHECKS.set(0);
+    let mut published = swap(&both, &warm)?;
+    assert_eq!(published.photos[PATH].variants.len(), 2);
+    assert_eq!(CHECKS.get(), 1);
+    for _ in 0..3 {
+        let removed = swap(&small, &published)?;
+        assert_eq!(removed.photos[PATH].variants.len(), 1);
+        published = swap(&both, &removed)?;
+        assert_eq!(published.photos[PATH].variants.len(), 2);
+        assert_eq!(CHECKS.get(), 1, "same verified WebP content and dimensions");
+    }
+    let removed = swap(&small, &published)?;
+    let modified = path.metadata()?.modified()?;
+    let mut damaged = LARGE.to_vec();
+    damaged[100] ^= 1;
+    disk::write(&path, damaged)?;
+    File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(modified)?;
+    let rejected = swap(&both, &removed)?;
+    assert_eq!(
+        rejected.photos[PATH].variants.len(),
+        1,
+        "old hash cannot authorize changed bytes"
+    );
+    disk::write(&path, LARGE)?;
+    let restored = swap(&both, &rejected)?;
+    assert_eq!(restored.photos[PATH].variants.len(), 2);
+    disk::write(cfg.photos_dir.join("wide.avif"), AVIF)?;
+    let more = Library::scan(&cfg, Some(&restored), None)?;
+    let mut records = read_index(&cache)?.1;
+    put(
+        &cfg.cache_dir,
+        &mut records,
+        "wide.avif",
+        2000,
+        "webp",
+        LARGE,
+    )?;
+    let mismatched = swap(&records, &more)?;
+    assert_eq!(
+        mismatched.photos["wide.avif"].variants.len(),
+        0,
+        "digest alone cannot authorize the wrong display geometry"
+    );
+    Ok(())
+}
+
+#[test]
 fn duplicated_slots_are_checked_once_and_conflicts_are_rejected() -> io::Result<()> {
     let root = tempfile::tempdir()?;
     let (cfg, _) = crate::startup_at(&Env::empty(), root.path()).expect("config");

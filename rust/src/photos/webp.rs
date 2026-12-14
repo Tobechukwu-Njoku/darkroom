@@ -1,6 +1,6 @@
 //! Original completion checks chunk boundaries and coded frame headers.
 //! Derivatives additionally require a decoded, static image without EXIF.
-use image::{ImageDecoder, codecs::webp::WebPDecoder};
+use image_webp::{WebPDecoder, vp8::Vp8Decoder};
 use std::{fs::File, io::Cursor, os::unix::fs::FileExt};
 
 fn dimensions(tag: &[u8], len: u32, body: &[u8]) -> Option<(u32, u32)> {
@@ -73,17 +73,36 @@ fn chunks(file: &File, start: u64, end: u64, budget: &mut usize, outer: bool) ->
     frame.then_some(())
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn valid(bytes: &[u8], expected: (u32, u32)) -> bool {
+    #[cfg(test)]
+    CHECKS.set(CHECKS.get() + 1);
     if !matches!(expected, (1..=2400, 1..=2400)) || frame(bytes) != Some(expected) {
         return false;
     }
-    let Ok(decoder) = WebPDecoder::new(Cursor::new(bytes)) else {
+    let Ok(mut decoder) = WebPDecoder::new(Cursor::new(bytes)) else {
         return false;
     };
-    if decoder.has_animation() || decoder.dimensions() != expected {
+    if decoder.is_animated() || decoder.dimensions() != expected {
         return false;
     }
-    let Ok(length) = usize::try_from(decoder.total_bytes()) else {
+    // A single lossy chunk needs the same complete VP8 decode but no
+    // upsampling or RGB output buffer. Extended images may also carry alpha.
+    if &bytes[12..16] == b"VP8 " {
+        let len = u32::from_le_bytes(bytes[16..20].try_into().expect("checked chunk")) as usize;
+        if bytes.len() - 20 == len + len % 2 {
+            return Vp8Decoder::decode_frame(&bytes[20..20 + len]).is_ok_and(|frame| {
+                frame.keyframe
+                    && frame.for_display
+                    && (u32::from(frame.width), u32::from(frame.height)) == expected
+            });
+        }
+    }
+    let Some(length) = decoder.output_buffer_size() else {
         return false;
     };
     decoder.read_image(&mut vec![0; length]).is_ok()

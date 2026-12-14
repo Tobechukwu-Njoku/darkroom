@@ -226,13 +226,20 @@ mod tests {
             "https://outside.invalid/images/1.jpg",
             "//outside.invalid/images/1.jpg",
             "./%2569mages/film/1.jpg",
-            "./images%2Ffilm/1.jpg",
+            "./images%252Ffilm/1.jpg",
+            "./images-old%2Ffilm/1.jpg",
+            "./assets%2Fimages/1.jpg",
             "./images/%2e%2e/server.js",
             "assets/placeholders/tile-3.svg",
         ] {
             assert_eq!(local_path(src), ImageRoute::Other, "{src}");
         }
         for src in [
+            "./images%2Ffilm/1.jpg",
+            "./%69mages%2ffilm/1.jpg",
+            "./images%5Cfilm/1.jpg",
+            "./%69mages%5cfilm/1.jpg",
+            "./images%2F%FF/1.jpg",
             "./images/film%2F1.jpg",
             "./images/film%5C1.jpg",
             "./images/.private/1.jpg",

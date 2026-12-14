@@ -42,8 +42,17 @@ pub(crate) fn image_route(path: &str) -> ImageRoute {
         return ImageRoute::Other;
     };
     let mut components = path.splitn(2, '/');
-    let route = components.next().unwrap_or_default();
-    if percent_decode_str(route).decode_utf8().as_deref() != Ok("images") {
+    let route: std::borrow::Cow<'_, [u8]> =
+        percent_decode_str(components.next().unwrap_or_default()).into();
+    // An escaped route separator cannot introduce a path component. Keep
+    // these malformed local URLs out of curated tiles and preloads too.
+    if let Some((prefix, tail)) = route.split_at_checked(b"images".len())
+        && prefix.eq_ignore_ascii_case(b"images")
+        && matches!(tail.first(), Some(b'/' | b'\\' | 0))
+    {
+        return ImageRoute::Rejected;
+    }
+    if route.as_ref() != b"images" {
         return ImageRoute::Other;
     }
     components

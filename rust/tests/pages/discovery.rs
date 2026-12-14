@@ -606,6 +606,60 @@ async fn untrusted_manifest_cannot_select_or_prune_an_unrelated_file() -> std::i
 }
 
 #[tokio::test]
+async fn escaped_image_route_boundaries_cannot_take_the_preload() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("valid.jpg"), JPEG)?;
+    fs::create_dir(root.path().join("config"))?;
+    for auto in [false, true] {
+        let mut photos = Vec::new();
+        for prefix in ["images", "%69mages", "Images", "%49MAGES"] {
+            for separator in ["%2F", "%2f", "%5C", "%5c"] {
+                photos.push(json!({"src":format!("./{prefix}{separator}featured/hero%20image.gif"),"w":2,"h":1}));
+            }
+        }
+        photos.push(json!({"src":"images/featured/valid.jpg","w":1,"h":1}));
+        fs::write(
+            root.path().join("config/content.json"),
+            serde_json::to_vec(&json!({
+                "autoScanFolders":auto,
+                "categories":[
+                    {"id":"featured","title":"Featured","layout":"film","photos":photos},
+                    {"id":"film","title":"Film","layout":"film","photos":[
+                        {"src":"assets/placeholders/tile-3.svg","placeholder":true,"w":2,"h":1,"alt":"Bundled"},
+                        {"src":"images-old%2Ffeatured/other.jpg","w":2,"h":1,"alt":"Other"}
+                    ]}
+                ]
+            }))?,
+        )?;
+        let (_, state) = site(root.path());
+        let app = router_with(state);
+        for invalid in &photos[..photos.len() - 1] {
+            let src = invalid["src"].as_str().expect("path");
+            assert_eq!(get(&app, &src[1..]).await.code, 404);
+        }
+        let page = get(&app, "/").await;
+        let html = page.text();
+        assert_eq!(
+            html.matches("<figure").count(),
+            1,
+            "withhold malformed image routes, scan={auto}"
+        );
+        assert!(html.contains(r#"rel="preload" as="image" href="/images/featured/valid.jpg?v="#));
+        assert_eq!(html.matches("/images/featured/valid.jpg?v=").count(), 2);
+        let other = get(&app, "/film").await;
+        assert!(other.text().contains(r#"alt="Bundled""#));
+        assert!(
+            other
+                .text()
+                .contains(r#"src="/images-old%2Ffeatured/other.jpg""#)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn backslashes_in_curated_image_routes_cannot_displace_the_preload() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/featured");
