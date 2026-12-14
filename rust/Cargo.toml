@@ -19,6 +19,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # real insertion modes and foreign-content rules. `markup5ever_rcdom` is html5ever's own minimal DOM.
 html5ever = "0.40.1"
 markup5ever_rcdom = "0.40.1"
+# Validates the speculation-rules block's body (§7): a block whose JSON does not parse is ignored by the
+# browser, which is a prerendering regression rather than a script, but still a silent one.
+serde_json = "1"
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
 

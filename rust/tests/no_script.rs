@@ -7,39 +7,33 @@
 //! swallows the `<script>` after it, and conversely a legitimate `content: "<script>"` CSS rule looks like
 //! a tag — one false pass and one false failure, on markup §6.1 puts on every page from PR 3 onward.
 //!
-//! The check has two halves, because `html5ever` does not hand back source spans:
+//! The rules, all from the parsed tree:
 //!
-//! 1. **Structure**, from the parsed tree — what a browser would actually run:
-//!    - a `script` element anywhere, in HTML *or* in foreign content, unless it is the one allowed
-//!      speculation-rules block (§7): HTML namespace, exactly one attribute, `type="speculationrules"`;
-//!    - `<iframe>`, `<frame>`, `<object>`, `<embed>`, `<applet>` — each can load a document that runs script;
-//!    - any `on…` attribute;
-//!    - any attribute whose decoded value is a `javascript:` or `vbscript:` URL, after stripping the
-//!      characters browsers ignore in a URL scheme. Free-text attributes (`alt`, `title`, …) are exempt,
-//!      since captions are user-supplied prose; `<meta content>` is checked anywhere in the value, for
-//!      `refresh` redirects.
-//! 2. **The exact opener**, from the raw source, counting only what the parser did *not* read as text or
-//!    comment content (the walk records that content, and the counts are subtracted). Two rules, both of
-//!    which must equal the number of script elements in the tree, which may be at most one:
-//!    - occurrences of the literal `<script type="speculationrules">`, which keeps the character-for-character
-//!      requirement without source spans: any other spelling (single quotes, extra space, an added or
-//!      duplicated attribute, different case) leaves a script element with no matching literal, as does
-//!      anything the parser normalised away;
-//!    - occurrences of a case-insensitive `<script`, which catches a script the parser did *not* leave in the
-//!      finished tree — a construct that rearranges the document, such as a trailing `<frameset>`, cannot make
-//!      a script vanish from the count.
+//! - **At most one `script` element**, in any namespace. If one is present it is a violation unless *all* of:
+//!   it is in the HTML namespace, its only attribute is `type`, that value is `speculationrules` compared
+//!   ASCII-case-insensitively (which is how HTML compares attribute values), and its text content parses as
+//!   JSON. That is the Speculation Rules block §7 asks for, and nothing else. The namespace condition is not
+//!   needed for safety — an SVG `script` with that type would not run — but we emit none, so it is checked.
+//! - `<iframe>`, `<frame>`, `<object>`, `<embed>`, `<applet>` — each can load a document that runs script.
+//! - Any `on…` attribute.
+//! - Any attribute whose decoded value is a `javascript:` or `vbscript:` URL, after stripping the characters
+//!   browsers ignore in a URL scheme. Free-text attributes (`alt`, `title`, …) are exempt, since captions are
+//!   user-supplied prose; `<meta content>` is checked anywhere in the value, for `refresh` redirects.
+//! - Constructs no template will ever emit are violations in their own right, so CI fails loudly instead of
+//!   analysing markup whose parse depends on state the check does not model: `<frameset>`, `<frame>`,
+//!   `<noscript>`, and any `shadowrootmode` attribute (a declarative shadow root, whose children the parser
+//!   moves into a tree of its own).
 //!
-//!    Subtracting what the parser called text is what lets a legitimate `content: "<script>"` CSS rule pass
-//!    (§6.1 inlines a stylesheet into every page) while rejecting the same literal used as cover: an opener
-//!    spelled wrongly in markup and spelled exactly inside a comment no longer balances the count. Text
-//!    decodes entities, so it can hold more occurrences than the source does; the subtraction saturates, which
-//!    can only make a count fall short of `scripts` and fail, never pass something.
+//! **The spelling of the opener is deliberately not checked.** Two earlier rounds compared counts of the
+//! literal `<script type="speculationrules">` in the raw bytes against the tree, because the source has no
+//! spans; each round produced a fresh bypass, the last one by balancing the counts with the literal in an
+//! unrelated attribute and an entity-encoded mention in a paragraph. The requirement was self-imposed — §7
+//! asks for one Speculation Rules block, and `<script type='speculationrules'>` is the same block — so the
+//! element itself is checked instead and the counting is gone. The one thing counting could still have caught
+//! is a script the parser does not leave in the finished tree; `<frameset>` is the only construct in the
+//! insertion-mode rules that removes an inserted element, and it is rejected outright.
 //!
-//! Constructs we will never emit are rejected outright rather than analysed, so CI fails loudly if one ever
-//! appears: `<frameset>` and `<frame>`, and any `shadowrootmode` attribute (a declarative shadow root, whose
-//! children the parser moves into a tree of its own). `<template>` contents hang off the element rather than
-//! being children, and are walked explicitly. `<noscript>` is parsed with scripting disabled, so its contents
-//! are markup here and are checked - the reading a browser with script off uses, and the stricter of the two.
+//! `<template>` contents hang off the element rather than being children, and are walked explicitly.
 //!
 //! Input must be valid UTF-8: the server emits nothing else, and a browser honours a UTF-16 BOM where a
 //! lossy decode would turn an empty classic script into unreadable text. Anything else is an error, not
@@ -48,18 +42,25 @@
 use std::path::{Path, PathBuf};
 
 use axum::{body::Body, http::Request};
-use html5ever::{ParseOpts, parse_document, tendril::TendrilSink, tree_builder::TreeBuilderOpts};
+use html5ever::{
+    Attribute, ParseOpts, QualName, parse_document, tendril::TendrilSink,
+    tree_builder::TreeBuilderOpts,
+};
 use http_body_util::BodyExt;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use tower::ServiceExt;
 
-const ALLOWED_SCRIPT: &str = r#"<script type="speculationrules">"#;
+const ALLOWED_SCRIPT_TYPE: &str = "speculationrules";
 const FRAME_TAGS: &[&str] = &["iframe", "frame", "object", "embed", "applet"];
-/// Never emitted by any template, and each one changes how the rest of the document is parsed, so it is a
-/// violation in its own right rather than something to analyse: `<frameset>` discards the body it follows
-/// (taking any `<script>` in it out of the finished tree, though the browser prepared that script at its
-/// closing tag), and `<frame>` loads a document of its own.
-const NEVER_SERVED_TAGS: &[&str] = &["frameset", "frame"];
+/// Never emitted by any template, and each one is parsed by rules this check does not model, so it is a
+/// violation in its own right rather than something to analyse. `<frameset>` discards the body it follows,
+/// taking any `<script>` in it out of the finished tree although the browser prepared that script at its
+/// closing tag; `<frame>` loads a document of its own; and `<noscript>` parses *differently depending on
+/// whether scripting is enabled*, in both directions — with scripting on, `<!--` inside it is raw text, so
+/// `</noscript>` closes the element and what follows is live markup, and with scripting off the same bytes
+/// are a comment. Neither reading is uniformly stricter, and a site that ships no JavaScript has no use for
+/// a `<noscript>`, so it is simply refused.
+const NEVER_SERVED_TAGS: &[&str] = &["frameset", "frame", "noscript"];
 const FREE_TEXT_ATTRS: &[&str] = &[
     "alt",
     "title",
@@ -71,21 +72,12 @@ const FREE_TEXT_ATTRS: &[&str] = &[
     "value",
 ];
 
-/// What the walk found: violations, how many script elements the tree holds, and every byte of the document
-/// the parser decided is *not* markup (text and comment content), which the source-level rules subtract.
-#[derive(Default)]
-struct Scan {
-    found: Vec<String>,
-    scripts: usize,
-    inert: String,
-}
-
 /// Every reason `src` would run script, empty when it is clean.
 fn violations(src: &str) -> Vec<String> {
-    // `scripting_enabled: false` makes `<noscript>` content parse as markup rather than raw text, which is
-    // how a browser with scripting off reads it. We serve no script, so that is the browser we match, and it
-    // is the stricter of the two readings: a handler inside `<noscript>` becomes a real attribute here and is
-    // caught, instead of vanishing into a text node.
+    // `scripting_enabled` governs nothing else in the tree builder: it only decides whether `<noscript>`
+    // content is raw text or markup, and a `<noscript>` is a violation either way now. Left at `false`, the
+    // reading a browser with script off uses, because it keeps the element's children in the tree and so
+    // reports what is inside as well as the element itself.
     let opts = ParseOpts {
         tree_builder: TreeBuilderOpts {
             scripting_enabled: false,
@@ -94,62 +86,59 @@ fn violations(src: &str) -> Vec<String> {
         ..ParseOpts::default()
     };
     let dom = parse_document(RcDom::default(), opts).one(src);
-    let mut scan = Scan::default();
-    walk(&dom.document, &mut scan);
-    let Scan {
-        mut found,
-        scripts,
-        inert,
-    } = scan;
+    let mut found = Vec::new();
+    let mut scripts = 0_usize;
+    walk(&dom.document, &mut found, &mut scripts);
 
     if scripts > 1 {
         found.push(format!("{scripts} script elements, at most one is allowed"));
     }
-
-    // The opener rule, against the raw bytes, with the parser deciding what counts. Occurrences inside text
-    // and comment content are subtracted, so a `<script` the parser read as CSS or as a comment neither
-    // satisfies the rule (the round-2 bypass: a real single-quoted opener balanced by the exact spelling in a
-    // comment elsewhere) nor trips it (a legitimate `content: "<script>"` rule, which §6.1 inlines on every
-    // page). Entity-encoded text decodes to more than the source holds, hence the saturating subtraction;
-    // that can only make the counts smaller than `scripts` and so fail, never pass something.
-    let tag_shaped = outside_inert(&src.to_lowercase(), &inert.to_lowercase(), "<script");
-    let exact = outside_inert(src, &inert, ALLOWED_SCRIPT);
-    if tag_shaped != scripts {
-        found.push(format!(
-            "{tag_shaped} tag-shaped `<script` outside text and comments but {scripts} script element(s) in the tree"
-        ));
-    }
-    if exact != scripts {
-        found.push(format!(
-            "{scripts} script element(s) in the tree but {exact} literal `{ALLOWED_SCRIPT}` outside text and comments"
-        ));
-    }
     found
 }
 
-/// How often `needle` occurs in `src` beyond the occurrences the parser put in text or comment content.
-fn outside_inert(src: &str, inert: &str, needle: &str) -> usize {
-    src.matches(needle)
-        .count()
-        .saturating_sub(inert.matches(needle).count())
+/// Why this `script` element is not the one allowed Speculation Rules block, or `None` when it is.
+fn script_violation(node: &Handle, name: &QualName, attrs: &[Attribute]) -> Option<String> {
+    if name.ns != html5ever::ns!(html) {
+        return Some(format!("<script> in {}", ns_label(&name.ns)));
+    }
+    let [attr] = attrs else {
+        return Some(format!(
+            "<script> with {} attributes, the only one allowed is `type`",
+            attrs.len()
+        ));
+    };
+    if &*attr.name.local != "type" || !attr.value.eq_ignore_ascii_case(ALLOWED_SCRIPT_TYPE) {
+        return Some(format!(
+            "<script {}=\"{}\">, the only one allowed is type=\"{ALLOWED_SCRIPT_TYPE}\"",
+            attr.name.local, attr.value
+        ));
+    }
+    // §7's block is JSON. A classic script would be rejected by the type above, so this is about the body
+    // being what it claims: a speculation-rules block whose JSON does not parse is silently ignored by the
+    // browser, which is a prerendering regression CI should catch.
+    let body = text_of(node);
+    if serde_json::from_str::<serde_json::Value>(&body).is_err() {
+        return Some(format!(
+            "<script type=\"{ALLOWED_SCRIPT_TYPE}\"> body is not JSON: {body:?}"
+        ));
+    }
+    None
+}
+
+/// The text directly inside an element.
+fn text_of(node: &Handle) -> String {
+    node.children
+        .borrow()
+        .iter()
+        .filter_map(|child| match &child.data {
+            NodeData::Text { contents } => Some(contents.borrow().to_string()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// One node of the parsed tree and its descendants, including a `<template>`'s contents.
-fn walk(node: &Handle, scan: &mut Scan) {
-    match &node.data {
-        // Text and comment content is not markup: record it so the source-level opener rules can discount
-        // the `<script` occurrences the parser placed there. `\n` keeps two nodes from joining into one.
-        NodeData::Text { contents } => {
-            scan.inert.push_str(&contents.borrow());
-            scan.inert.push('\n');
-        }
-        NodeData::Comment { contents } => {
-            scan.inert.push_str(contents);
-            scan.inert.push('\n');
-        }
-        _ => {}
-    }
-
+fn walk(node: &Handle, found: &mut Vec<String>, scripts: &mut usize) {
     if let NodeData::Element {
         name,
         attrs,
@@ -157,18 +146,13 @@ fn walk(node: &Handle, scan: &mut Scan) {
         ..
     } = &node.data
     {
-        let found = &mut scan.found;
         let local: &str = &name.local;
         let attrs = attrs.borrow();
 
         if local == "script" {
-            scan.scripts += 1;
-            let allowed = name.ns == html5ever::ns!(html)
-                && attrs.len() == 1
-                && &*attrs[0].name.local == "type"
-                && &*attrs[0].value == "speculationrules";
-            if !allowed {
-                found.push(format!("disallowed <script> in {}", ns_label(&name.ns)));
+            *scripts += 1;
+            if let Some(why) = script_violation(node, name, &attrs) {
+                found.push(why);
             }
         }
         if FRAME_TAGS.contains(&local) {
@@ -206,12 +190,12 @@ fn walk(node: &Handle, scan: &mut Scan) {
         // a blind spot. Its contents are inert without script and we emit no `<template>`, but walking them
         // costs one line.
         if let Some(contents) = template_contents.borrow().as_ref() {
-            walk(contents, scan);
+            walk(contents, found, scripts);
         }
     }
 
     for child in node.children.borrow().iter() {
-        walk(child, scan);
+        walk(child, found, scripts);
     }
 }
 
