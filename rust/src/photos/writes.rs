@@ -34,6 +34,7 @@ enum State {
 pub(crate) struct Writes {
     paths: Mutex<HashMap<String, State>>,
     retry: AtomicBool,
+    cache_busy: AtomicBool,
 }
 
 impl Writes {
@@ -132,8 +133,22 @@ impl Writes {
         false
     }
 
-    pub(crate) fn next_poll(&self) -> Duration {
-        if self.retry.swap(false, Ordering::Relaxed) {
+    pub(super) fn retry_cache(&self) {
+        self.cache_busy.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn next_poll(&self, contention: &mut usize) -> Duration {
+        // Unlocking a directory emits no filesystem event. Keep short holds
+        // responsive, but limit sustained contention to one retry per second.
+        const BACKOFF_MS: [u64; 9] = [25, 50, 75, 100, 100, 100, 200, 400, 800];
+        let pending = self.retry.swap(false, Ordering::Relaxed);
+        if self.cache_busy.swap(false, Ordering::Relaxed) {
+            let delay = BACKOFF_MS.get(*contention).copied().unwrap_or(1000);
+            *contention = (*contention + 1).min(BACKOFF_MS.len());
+            return Duration::from_millis(delay);
+        }
+        *contention = 0;
+        if pending {
             QUIET
         } else {
             Duration::from_secs(30)
@@ -144,6 +159,19 @@ impl Writes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lock_retry_backs_off_and_resets_after_success() {
+        let writes = Writes::default();
+        let mut contention = 0;
+        for ms in [25, 50, 75, 100, 100, 100, 200, 400, 800, 1000, 1000] {
+            writes.retry_cache();
+            assert_eq!(writes.next_poll(&mut contention), Duration::from_millis(ms));
+        }
+        assert_eq!(writes.next_poll(&mut contention), Duration::from_secs(30));
+        writes.retry_cache();
+        assert_eq!(writes.next_poll(&mut contention), Duration::from_millis(25));
+    }
 
     #[test]
     fn orphaned_data_requires_a_stable_complete_image() -> std::io::Result<()> {
@@ -180,7 +208,7 @@ mod tests {
         assert!(writes.observe(Path::new(""), Ok(data)));
         let complete = Stamp::read(&file)?;
         assert!(!writes.ready(name, complete, false, &file));
-        assert_eq!(writes.next_poll(), QUIET);
+        assert_eq!(writes.next_poll(&mut 0), QUIET);
         age(&mut writes);
         assert!(writes.ready(name, complete, false, &file));
         Ok(())
@@ -193,7 +221,7 @@ mod tests {
         let name = "film/drop.jpg";
         let stamp = Stamp::read(&file)?;
         assert!(!writes.ready(name, stamp, false, &file));
-        assert_eq!(writes.next_poll(), QUIET);
+        assert_eq!(writes.next_poll(&mut 0), QUIET);
         let age = |w: &mut Writes, s| {
             w.paths.get_mut().expect("events").insert(
                 name.to_owned(),

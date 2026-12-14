@@ -186,7 +186,7 @@ impl Library {
             library.directories.insert(folder, entries);
         }
         if !incomplete.contains("")
-            && let Err(error) = library.reconcile()
+            && let Err(error) = library.reconcile(writes)
         {
             // discover retained only variants verified for the same source.
             // Serving also checks each open variant against its verified stamp.
@@ -203,14 +203,24 @@ impl Library {
                 .any(|(i, _)| self.incomplete.contains(&path[..i]))
     }
 
-    fn reconcile(&mut self) -> io::Result<()> {
+    fn reconcile(&mut self, writes: Option<&super::Writes>) -> io::Result<()> {
         std::fs::create_dir_all(&self.cache)?;
         let cache = files::root(&self.cache)?;
         // All producers take this same exclusive directory lock before reading
         // the latest index, through atomic replacement and cleanup. Locking the
         // manifest inode itself would lose exclusion on rename. Never wait on
-        // the producer here: a notification or the poll retries a busy cache.
-        cache.try_lock()?;
+        // the producer here. Keep serving verified matches, publish healthy
+        // changes and schedule another scan even if no further events arrive.
+        match cache.try_lock() {
+            Ok(()) => (),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if let Some(writes) = writes {
+                    writes.retry_cache();
+                }
+                return Ok(());
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+        }
         let (stamp, stored) = read_index(&cache)?;
         let mut next = self.photos.clone();
         for (path, photo) in &mut next {
@@ -399,22 +409,18 @@ fn verify(
     }
     let mut reader = BufReader::new(&file);
     let kind = imagesize::reader_type(&mut reader).map_err(invalid_header)?;
-    if variant.format == "avif" && !super::avif::has_payload(&file, stamp.size)? {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    let dimensions = kind.reader_size(&mut reader).map_err(invalid_header)?;
-    if kind == imagesize::ImageType::Webp && metadata::exif_chunk(&mut reader, kind)?.is_some() {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    if !matches!(
-        (kind, variant.format.as_str()),
-        (imagesize::ImageType::Webp, "webp")
-            | (
-                imagesize::ImageType::Heif(imagesize::Compression::Av1),
-                "avif"
-            )
-    ) || (dimensions.width, dimensions.height) != (size.0 as usize, size.1 as usize)
-    {
+    let compatible = match (kind, variant.format.as_str()) {
+        (imagesize::ImageType::Webp, "webp") => {
+            let dimensions = kind.reader_size(&mut reader).map_err(invalid_header)?;
+            (dimensions.width, dimensions.height) == (size.0 as usize, size.1 as usize)
+                && metadata::exif_chunk(&mut reader, kind)?.is_none()
+        }
+        (imagesize::ImageType::Heif(imagesize::Compression::Av1), "avif") => {
+            super::avif::geometry(&mut reader, true)? == Some((size.0, size.1, 1))
+        }
+        _ => false,
+    };
+    if !compatible {
         return Err(io::ErrorKind::InvalidData.into());
     }
     file.rewind()?;

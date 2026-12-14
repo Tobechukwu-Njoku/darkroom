@@ -1,10 +1,18 @@
-//! Check the self-contained, file-relative AVIF layout used for cache
-//! derivatives. An ispe property alone says nothing about payload availability.
-use std::{fs::File, io, ops::Range, os::unix::fs::FileExt};
+//! Read the primary item's display properties. Derivatives also require
+//! self-contained file-relative extents within the media payload.
+use super::metadata::Dimensions;
+use std::{
+    io::{self, Read, Seek, SeekFrom},
+    ops::Range,
+};
 
 const MAX_META: u64 = 4 * 1024 * 1024;
 
-pub(super) fn has_payload(file: &File, size: u64) -> io::Result<bool> {
+pub(super) fn geometry(
+    reader: &mut (impl Read + Seek),
+    require_payload: bool,
+) -> io::Result<Option<Dimensions>> {
+    let size = reader.seek(SeekFrom::End(0))?;
     let mut offset = 0;
     let mut metadata = None;
     let mut media = None;
@@ -14,10 +22,11 @@ pub(super) fn has_payload(file: &File, size: u64) -> io::Result<bool> {
             break;
         }
         if size - offset < 8 {
-            return Ok(false);
+            return Ok(None);
         }
         let mut header = [0; 8];
-        file.read_exact_at(&mut header, offset)?;
+        reader.seek(SeekFrom::Start(offset))?;
+        reader.read_exact(&mut header)?;
         let mut length = u64::from(u32::from_be_bytes(
             header[..4].try_into().expect("box size"),
         ));
@@ -26,31 +35,32 @@ pub(super) fn has_payload(file: &File, size: u64) -> io::Result<bool> {
             0 => length = size - offset,
             1 => {
                 let mut large = [0; 8];
-                file.read_exact_at(&mut large, start)?;
+                reader.read_exact(&mut large)?;
                 length = u64::from_be_bytes(large);
                 start += 8;
             }
             _ => (),
         }
         if length < start - offset || length > size - offset {
-            return Ok(false);
+            return Ok(None);
         }
         offset += length;
         match &header[4..] {
             b"meta" if metadata.is_none() && offset - start <= MAX_META => {
                 let mut data = vec![0; usize::try_from(offset - start).expect("bounded metadata")];
-                file.read_exact_at(&mut data, start)?;
+                reader.read_exact(&mut data)?;
                 metadata = Some(data);
             }
+            b"mdat" if !require_payload => (),
             b"mdat" if media.is_none() => media = Some(start..offset),
-            b"meta" | b"mdat" => return Ok(false),
+            b"meta" | b"mdat" => return Ok(None),
             _ => (),
         }
     }
-    Ok(match (metadata, media) {
-        (Some(meta), Some(range)) if offset == size => primary(&meta, &range).is_some(),
-        _ => false,
-    })
+    if offset != size || (require_payload && media.is_none()) {
+        return Ok(None);
+    }
+    Ok(metadata.and_then(|meta| primary(&meta, media.as_ref())))
 }
 
 fn number(data: &mut &[u8], width: usize) -> Option<u64> {
@@ -58,14 +68,19 @@ fn number(data: &mut &[u8], width: usize) -> Option<u64> {
     Some(bytes.iter().fold(0, |n, &b| (n << 8) | u64::from(b)))
 }
 
-fn primary(mut meta: &[u8], media: &Range<u64>) -> Option<()> {
+fn next_box<'a>(input: &mut &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
+    let len = usize::try_from(number(input, 4)?).ok()?;
+    let tag = input.split_off(..4)?;
+    Some((tag, input.split_off(..len.checked_sub(8)?)?))
+}
+
+fn primary(mut meta: &[u8], media: Option<&Range<u64>>) -> Option<Dimensions> {
     meta.split_off(..4)?; // FullBox version and flags
     let mut id = None;
     let mut locations = None;
+    let mut properties = None;
     while !meta.is_empty() {
-        let len = usize::try_from(number(&mut meta, 4)?).ok()?;
-        let tag = meta.split_off(..4)?;
-        let mut data = meta.split_off(..len.checked_sub(8)?)?;
+        let (tag, mut data) = next_box(&mut meta)?;
         match tag {
             b"pitm" if id.is_none() => {
                 let size = match data.split_off(..4)?[0] {
@@ -76,12 +91,19 @@ fn primary(mut meta: &[u8], media: &Range<u64>) -> Option<()> {
                 id = Some(number(&mut data, size)?);
             }
             b"iloc" if locations.is_none() => locations = Some(data),
-            b"pitm" | b"iloc" => return None,
+            b"iprp" if properties.is_none() => properties = Some(data),
+            b"pitm" | b"iloc" | b"iprp" => return None,
             _ => (),
         }
     }
-    let mut data = locations?;
     let id = id?;
+    if let Some(media) = media {
+        extents(locations?, id, media)?;
+    }
+    display(properties?, id)
+}
+
+fn extents(mut data: &[u8], id: u64, media: &Range<u64>) -> Option<()> {
     let version = data.split_off(..4)?[0];
     let id_size = match version {
         0 | 1 => 2,
@@ -138,4 +160,153 @@ fn primary(mut meta: &[u8], media: &Range<u64>) -> Option<()> {
         }
     }
     (found && data.is_empty()).then_some(())
+}
+
+// ipma indexes are one-based positions in ipco. The high bit says
+// "essential" and is not part of the index. Only retain the primary entry.
+fn associations(mut data: &[u8], id: u64, selected: &mut Option<Vec<usize>>) -> Option<()> {
+    let full = data.split_off(..4)?;
+    let id_size = match full[0] {
+        0 => 2,
+        1 => 4,
+        _ => return None,
+    };
+    let (width, mask) = match &full[1..] {
+        [0, 0, 0] => (1, 0x7f),
+        [0, 0, 1] => (2, 0x7fff),
+        _ => return None,
+    };
+    for _ in 0..number(&mut data, 4)? {
+        let item = number(&mut data, id_size)?;
+        let count = usize::from(data.split_off_first().copied()?);
+        let mut entries = data.split_off(..count * width)?;
+        if item != id {
+            continue;
+        }
+        if selected.is_some() {
+            return None;
+        }
+        let mut indexes = Vec::with_capacity(count);
+        while !entries.is_empty() {
+            let index = usize::try_from(number(&mut entries, width)? & mask).ok()?;
+            if index != 0 {
+                indexes.push(index);
+            }
+        }
+        indexes.sort_unstable();
+        *selected = Some(indexes);
+    }
+    data.is_empty().then_some(())
+}
+
+fn display(mut properties: &[u8], id: u64) -> Option<Dimensions> {
+    let mut container = None;
+    let mut selected = None;
+    while !properties.is_empty() {
+        let (tag, data) = next_box(&mut properties)?;
+        match tag {
+            b"ipco" if container.is_none() => container = Some(data),
+            b"ipco" => return None,
+            b"ipma" => associations(data, id, &mut selected)?,
+            _ => (),
+        }
+    }
+    let mut boxes = container?;
+    let mut position = 0;
+    let mut size = None;
+    let mut aperture = None;
+    let mut rotation = None;
+    // At most 255 associations refer to at most 32,767 property positions.
+    // Walk once, ignoring unrelated thumbnails and auxiliary images.
+    for index in selected? {
+        if index <= position {
+            return None;
+        }
+        while position + 1 < index {
+            next_box(&mut boxes)?;
+            position += 1;
+        }
+        let (tag, data) = next_box(&mut boxes)?;
+        position = index;
+        match tag {
+            b"ispe" if size.is_none() && data.len() == 12 => {
+                size = Some((
+                    u32::from_be_bytes(data[4..8].try_into().ok()?),
+                    u32::from_be_bytes(data[8..].try_into().ok()?),
+                ));
+            }
+            b"clap" if aperture.is_none() && data.len() == 32 => aperture = Some(data),
+            b"irot" if rotation.is_none() && matches!(data, [0..=3]) => rotation = Some(data[0]),
+            b"ispe" | b"clap" | b"irot" => return None,
+            _ => (),
+        }
+    }
+    let (mut w, mut h) = size?;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    if let Some(crop) = aperture {
+        w = cropped(w, &crop[..8], &crop[16..24])?;
+        h = cropped(h, &crop[8..16], &crop[24..])?;
+    }
+    // irot counts counter-clockwise quarter turns. Record the equivalent
+    // EXIF orientation alongside the already oriented display dimensions.
+    let turns = rotation.unwrap_or(0);
+    if turns % 2 == 1 {
+        std::mem::swap(&mut w, &mut h);
+    }
+    Some((w, h, [1, 8, 3, 6][usize::from(turns)]))
+}
+
+// Clean aperture uses rational lengths and signed offsets relative to
+// centre. Check both edges in exact arithmetic before accepting a crop.
+fn cropped(full: u32, length: &[u8], offset: &[u8]) -> Option<u32> {
+    let n = u32::from_be_bytes(length[..4].try_into().ok()?);
+    let d = u32::from_be_bytes(length[4..].try_into().ok()?);
+    let pixels = n.checked_div(d)?;
+    if pixels == 0 || n % d != 0 || pixels > full {
+        return None;
+    }
+    let shift = i128::from(i32::from_be_bytes(offset[..4].try_into().ok()?));
+    let denom = i128::from(u32::from_be_bytes(offset[4..].try_into().ok()?));
+    let margin = i128::from(full - pixels) * denom;
+    let edge = margin + 2 * shift;
+    (denom > 0 && edge >= 0 && edge <= 2 * margin && edge % (2 * denom) == 0).then_some(pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn reject_invalid_apertures_and_missing_associations() -> io::Result<()> {
+        let crop = include_bytes!("../../tests/fixtures/crop.avif");
+        let locate = |tag: &[u8]| crop.windows(4).position(|w| w == tag).expect("fixture box");
+        let clap = locate(b"clap");
+        let ipma = locate(b"ipma");
+        for (at, value) in [
+            (clap + 11, 0),    // zero width denominator
+            (clap + 23, 0xf7), // horizontal offset -9 moves the left edge off canvas
+            (clap + 27, 0),    // zero offset denominator
+            (ipma + 13, 2),    // only another item owns the properties
+            (ipma + 14, 255),  // truncated association list
+            (ipma + 18, 0xff), // property index out of bounds
+        ] {
+            let mut bytes = crop.to_vec();
+            bytes[at] = value;
+            assert_eq!(geometry(&mut Cursor::new(bytes), true)?, None, "byte {at}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn wide_associations_ignore_other_items_and_essential_bit() {
+        let mut indexes = None;
+        let table = [
+            1, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 2, 1, 0, 1, 0, 1, 0, 1, 2, 0x80, 2, 0, 129,
+        ];
+        assert_eq!(associations(&table, 65537, &mut indexes), Some(()));
+        assert_eq!(indexes, Some(vec![2, 129]));
+    }
 }

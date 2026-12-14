@@ -248,6 +248,7 @@ impl AppState {
             watcher
         });
         let inputs = Arc::new(cfg);
+        let mut contention = 0;
         loop {
             let cfg = inputs.clone();
             let current = self.clone();
@@ -268,7 +269,7 @@ impl AppState {
                 // The 250 ms publication target includes scanning, rendering and
                 // compression. Spend only the first 20 ms collecting a burst.
                 () = wake.notified() => tokio::time::sleep(Duration::from_millis(20)).await,
-                () = tokio::time::sleep(writes.next_poll()) => {}
+                () = tokio::time::sleep(writes.next_poll(&mut contention)) => {}
             }
         }
     }

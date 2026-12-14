@@ -31,7 +31,10 @@ pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
         )) + 8
             == size
     } else {
-        &head[4..8] == b"ftyp" && super::avif::has_payload(file, size).unwrap_or(false)
+        let mut source = file;
+        &head[4..8] == b"ftyp"
+            && matches!(super::avif::geometry(&mut source, true), Ok(Some(_)))
+            && source.rewind().is_ok()
     }
 }
 
@@ -100,6 +103,9 @@ pub(super) fn dimensions(input: impl Read + Seek) -> io::Result<Option<Dimension
 fn parse(input: impl Read + Seek) -> Option<Dimensions> {
     let mut reader = BufReader::new(input);
     let kind = imagesize::reader_type(&mut reader).ok()?;
+    if matches!(kind, ImageType::Heif(_)) {
+        return super::avif::geometry(&mut reader, false).ok().flatten();
+    }
     let (mut w, mut h, orientation) = if kind == ImageType::Jpeg {
         reader.seek(SeekFrom::Start(2)).ok()?;
         jpeg(reader.take(HEADER_LIMIT)).ok()?
@@ -184,7 +190,6 @@ pub(super) fn exif_chunk(
     let start = match kind {
         ImageType::Png => 8,
         ImageType::Webp => 12,
-        // imagesize already honours the AVIF container's irot.
         _ => return Ok(None),
     };
     let end = reader.seek(SeekFrom::End(0))?;
