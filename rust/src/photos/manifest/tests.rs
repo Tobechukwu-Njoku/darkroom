@@ -265,3 +265,64 @@ fn fit_inside_respects_both_limits_without_upscaling() {
         assert_eq!(photo.fit(w), expected);
     }
 }
+
+#[test]
+fn transient_metadata_io_preserves_warm_entries_until_a_successful_retry() -> io::Result<()> {
+    struct FailOnce<'a> {
+        file: &'a File,
+        failed: &'a mut bool,
+        during_exif: bool,
+    }
+    impl Read for FailOnce<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if !self.during_exif && !std::mem::replace(self.failed, true) {
+                return Err(io::Error::other("transient header read"));
+            }
+            self.file.read(buf)
+        }
+    }
+    impl Seek for FailOnce<'_> {
+        fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+            if self.during_exif
+                && pos == io::SeekFrom::End(0)
+                && !std::mem::replace(self.failed, true)
+            {
+                return Err(io::Error::other("transient EXIF seek"));
+            }
+            self.file.seek(pos)
+        }
+    }
+    for during_exif in [false, true] {
+        let root = tempfile::tempdir()?;
+        let (cfg, warm, variant) = warm(root.path())?;
+        let original = warm.photos[PATH].source;
+        disk::write(cfg.photos_dir.join("healthy.png"), TALL)?;
+        let mut failed = false;
+        // Restart with a populated disk index and no in-memory shortcuts.
+        let mut probe = |file: &File| {
+            if Stamp::read(file)? == original {
+                metadata::dimensions(FailOnce {
+                    file,
+                    failed: &mut failed,
+                    during_exif,
+                })
+            } else {
+                metadata::dimensions(file)
+            }
+        };
+        let partial = Library::scan_with(&cfg, None, None, &mut probe)?;
+        assert!(partial.uncertain(PATH));
+        assert!(!partial.photos.contains_key(PATH));
+        assert!(partial.photos.contains_key("healthy.png"));
+        let saved = read_index(&files::root(&cfg.cache_dir)?)?.1;
+        assert_eq!(saved[PATH].source, original);
+        assert_eq!(saved[PATH].width, 1800);
+        assert_eq!(saved[PATH].variants.len(), 1);
+        assert!(saved.contains_key("healthy.png"));
+        assert_eq!(disk::read(variant)?, SMALL);
+        let recovered = Library::scan_with(&cfg, Some(&partial), None, &mut probe)?;
+        assert!(failed);
+        assert_eq!(recovered.photos[PATH], warm.photos[PATH]);
+    }
+    Ok(())
+}

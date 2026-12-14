@@ -1,4 +1,5 @@
 //! Photographs shared by the content model, rendered site and legacy routes.
+mod avif;
 mod files;
 mod manifest;
 mod metadata;

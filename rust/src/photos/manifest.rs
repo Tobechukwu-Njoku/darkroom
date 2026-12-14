@@ -102,6 +102,7 @@ pub(crate) struct Library {
     pub(super) cache: PathBuf,
     pub(super) photos: Index,
     pub(super) directories: BTreeMap<String, Vec<(String, bool)>>,
+    incomplete: BTreeSet<String>,
 }
 
 impl Library {
@@ -109,6 +110,15 @@ impl Library {
         cfg: &Config,
         previous: Option<&Self>,
         writes: Option<&super::Writes>,
+    ) -> io::Result<Self> {
+        Self::scan_with(cfg, previous, writes, |file| metadata::dimensions(file))
+    }
+
+    fn scan_with(
+        cfg: &Config,
+        previous: Option<&Self>,
+        writes: Option<&super::Writes>,
+        mut probe: impl FnMut(&File) -> io::Result<Option<metadata::Dimensions>>,
     ) -> io::Result<Self> {
         let mut library = Self {
             root: cfg.photos_dir.clone(),
@@ -127,11 +137,12 @@ impl Library {
                         | io::ErrorKind::PermissionDenied
                 ) =>
             {
+                library.incomplete.insert(String::new());
                 return Ok(library);
             }
             Err(e) => return Err(e),
         };
-        let mut incomplete = BTreeSet::new();
+        let incomplete = &mut library.incomplete;
         let mut pending = vec![String::new()];
         while let Some(folder) = pending.pop() {
             let dir = if folder.is_empty() {
@@ -162,7 +173,7 @@ impl Library {
                     pending.push(path);
                 } else if is_image(name) {
                     let old = previous.and_then(|p| p.photos.get(&path));
-                    match discover(&dir, name, &path, old, writes) {
+                    match discover(&dir, name, &path, old, writes, &mut probe) {
                         Ok(photo) => {
                             library.photos.insert(path, photo);
                         }
@@ -175,7 +186,7 @@ impl Library {
             library.directories.insert(folder, entries);
         }
         if !incomplete.contains("")
-            && let Err(error) = library.reconcile(&incomplete)
+            && let Err(error) = library.reconcile()
         {
             // discover retained only variants verified for the same source.
             // Serving also checks each open variant against its verified stamp.
@@ -184,7 +195,15 @@ impl Library {
         Ok(library)
     }
 
-    fn reconcile(&mut self, incomplete: &BTreeSet<String>) -> io::Result<()> {
+    pub(super) fn uncertain(&self, path: &str) -> bool {
+        self.incomplete.contains("")
+            || self.incomplete.contains(path)
+            || path
+                .match_indices('/')
+                .any(|(i, _)| self.incomplete.contains(&path[..i]))
+    }
+
+    fn reconcile(&mut self) -> io::Result<()> {
         std::fs::create_dir_all(&self.cache)?;
         let cache = files::root(&self.cache)?;
         // All producers take this same exclusive directory lock before reading
@@ -210,7 +229,7 @@ impl Library {
             }
             // Exclude uncertain sources from public discovery, but carry their
             // records forward on disk when independent galleries change.
-            if uncertain(path, incomplete) || !self.confirmed(path) {
+            if self.uncertain(path) || !self.confirmed(path) {
                 next.insert(path.clone(), old.clone());
             } else {
                 obsolete.push(source_key(path, old.source));
@@ -258,30 +277,24 @@ impl Library {
     }
 }
 
-fn uncertain(path: &str, incomplete: &BTreeSet<String>) -> bool {
-    incomplete.contains(path)
-        || path
-            .match_indices('/')
-            .any(|(i, _)| incomplete.contains(&path[..i]))
-}
-
 fn discover(
     dir: &File,
     name: &str,
     path: &str,
     previous: Option<&Photo>,
     writes: Option<&super::Writes>,
+    probe: &mut impl FnMut(&File) -> io::Result<Option<metadata::Dimensions>>,
 ) -> io::Result<Photo> {
     let file = files::open(dir, name, false)?;
     let source = Stamp::read(&file)?;
     let old = previous.filter(|p| p.source == source);
-    if writes.is_some_and(|w| !w.ready(path, source, old.is_some())) {
+    if writes.is_some_and(|w| !w.ready(path, source, old.is_some(), &file)) {
         return Err(io::ErrorKind::WouldBlock.into());
     }
     if let Some(old) = old {
         return Ok(old.clone());
     }
-    let (width, height, orientation) = metadata::dimensions(&file).unwrap_or((0, 0, 1));
+    let (width, height, orientation) = probe(&file)?.unwrap_or((0, 0, 1));
     if Stamp::read(&file)? != source {
         return Err(io::ErrorKind::WouldBlock.into());
     }
@@ -386,6 +399,9 @@ fn verify(
     }
     let mut reader = BufReader::new(&file);
     let kind = imagesize::reader_type(&mut reader).map_err(invalid_header)?;
+    if variant.format == "avif" && !super::avif::has_payload(&file, stamp.size)? {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     let dimensions = kind.reader_size(&mut reader).map_err(invalid_header)?;
     if kind == imagesize::ImageType::Webp && metadata::exif_chunk(&mut reader, kind)?.is_some() {
         return Err(io::ErrorKind::InvalidData.into());

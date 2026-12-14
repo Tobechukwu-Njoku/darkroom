@@ -283,7 +283,8 @@ async fn drop_replace_remove_refreshes_every_encoding_and_portrait() -> std::io:
 }
 
 #[tokio::test]
-async fn a_webp_with_matching_raw_size_but_rotated_pixels_falls_back() -> std::io::Result<()> {
+async fn rotated_webp_and_truncated_avif_fall_back_even_with_matching_hashes() -> std::io::Result<()>
+{
     let root = tempfile::tempdir()?;
     let path = "featured/wide.jpeg";
     fs::create_dir_all(root.path().join("photos/featured"))?;
@@ -292,13 +293,35 @@ async fn a_webp_with_matching_raw_size_but_rotated_pixels_falls_back() -> std::i
     let mut manifest = index(&cfg);
     let photo = &mut manifest[path];
     let key = hash(&serde_json::to_vec(&("v3", path, &photo["source"]))?);
-    let file = format!("v3-{key}-1600.webp");
     let data = include_bytes!("../fixtures/rotated.webp");
-    let raw = imagesize::blob_size(data).expect("raw WebP dimensions");
-    assert_eq!((raw.width, raw.height), (32, 16));
-    fs::write(cfg.cache_dir.join(&file), data)?;
-    photo["variants"] =
-        json!([{"file":file,"hash":hash(data),"bytes":data.len(),"w":1600,"format":"webp"}]);
+    let avif = include_bytes!("../fixtures/wide.avif");
+    let before_media = avif
+        .windows(4)
+        .position(|p| p == b"mdat")
+        .expect("media box")
+        - 4;
+    let mut outside = avif.to_vec();
+    let iloc = avif
+        .windows(4)
+        .position(|p| p == b"iloc")
+        .expect("item location");
+    // The fixture has a four-byte base offset. Move the primary item one
+    // byte past the end while keeping a complete mdat and valid dimensions.
+    outside[iloc + 20] += 1;
+    for (w, format, bytes) in [
+        (1600, "webp", data.as_slice()),
+        (1600, "avif", &avif[..before_media]),
+        (2000, "avif", &avif[..avif.len() - 1]),
+        (2400, "avif", &outside[..]),
+    ] {
+        let raw = imagesize::blob_size(bytes).expect("raw dimensions");
+        assert_eq!((raw.width, raw.height), (32, 16));
+        let file = format!("v3-{key}-{w}.{format}");
+        fs::write(cfg.cache_dir.join(&file), bytes)?;
+        photo["variants"].as_array_mut().expect("ladder").push(
+            json!({"file":file,"hash":hash(bytes),"bytes":bytes.len(),"w":w,"format":format}),
+        );
+    }
     fs::write(
         cfg.cache_dir.join("manifest.json"),
         serde_json::to_vec(&manifest)?,
@@ -572,5 +595,94 @@ async fn an_open_copy_cannot_become_the_preload_while_another_drop_publishes() -
     );
     task.abort();
     let _ = task.await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn moving_an_open_copy_out_cannot_block_a_replacement_gallery() -> std::io::Result<()> {
+    use std::io::Write;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let task = tokio::spawn(state.watch(cfg));
+    fs::write(dir.join("ready.txt"), "ready")?;
+    wait_for(&app, "/images/featured/", "ready.txt").await;
+    let mut copy = fs::File::create(dir.join("1.jpg"))?;
+    copy.write_all(&JPEG[..JPEG.len() - 8])?;
+    wait_for(&app, "/images/featured/", "1.jpg").await;
+    assert!(!get(&app, "/").await.text().contains("1.jpg"));
+    let replacement = root.path().join("replacement");
+    fs::create_dir(&replacement)?;
+    fs::write(replacement.join("1.jpg"), oriented(6))?;
+    fs::rename(&dir, root.path().join("offline"))?;
+    fs::rename(replacement, &dir)?;
+    wait_for(&app, "/", "1.jpg?v=").await;
+    assert_eq!(get(&app, "/images/featured/1.jpg").await.body, oriented(6));
+    drop(copy);
+    task.abort();
+    let _ = task.await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn curated_overwrite_is_withheld_until_close_even_with_scan_disabled() -> std::io::Result<()>
+{
+    use std::io::Write;
+    for auto in [true, false] {
+        let root = tempfile::tempdir()?;
+        let dir = root.path().join("photos/featured");
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("1 me.jpg");
+        fs::write(&path, JPEG)?;
+        fs::create_dir(root.path().join("config"))?;
+        fs::write(
+            root.path().join("config/content.json"),
+            serde_json::to_vec(&json!({
+                "autoScanFolders":auto,
+                "categories":[{"id":"featured","title":"Featured","layout":"film","photos":[
+                    {"src":"images/featured/1%20me.jpg","alt":"Custom","caption":"Keep this","w":32,"h":16}
+                ]}]
+            }))?,
+        )?;
+        let (cfg, state) = site(root.path());
+        let app = router_with(state.clone());
+        let task = tokio::spawn(state.watch(cfg));
+        fs::write(dir.join("ready.txt"), "ready")?;
+        wait_for(&app, "/images/featured/", "ready.txt").await;
+        let initial = get(&app, "/").await;
+        assert_eq!(initial.text().matches("1%20me.jpg?v=").count(), 2);
+        let bytes = oriented(6);
+        let (start, end) = bytes.split_at(bytes.len() - 8);
+        let mut writer = fs::File::create(path)?;
+        writer.write_all(start)?;
+        fs::write(dir.join("sibling.jpg"), JPEG)?;
+        wait_for(&app, "/images/featured/", "sibling.jpg").await;
+        tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+        let partial = get(&app, "/").await;
+        assert!(!partial.text().contains("1%20me.jpg"));
+        assert_eq!(partial.text().contains("sibling.jpg"), auto);
+        assert_eq!(get(&app, "/images/featured/1%20me.jpg").await.body, start);
+        writer.write_all(end)?;
+        drop(writer);
+        wait_for(&app, "/", "1%20me.jpg?v=").await;
+        let complete = get(&app, "/").await;
+        assert_ne!(initial.tag(), complete.tag());
+        assert_eq!(complete.text().matches("1%20me.jpg?v=").count(), 2);
+        assert!(
+            complete
+                .text()
+                .contains("<figcaption>Keep this</figcaption>")
+        );
+        assert!(
+            complete
+                .text()
+                .contains(r#"alt="Custom" width="16" height="32""#)
+        );
+        assert_eq!(get(&app, "/images/featured/1%20me.jpg").await.body, bytes);
+        task.abort();
+        let _ = task.await;
+    }
     Ok(())
 }

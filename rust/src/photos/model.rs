@@ -92,6 +92,14 @@ impl Library {
         {
             let id = category["id"].as_str().expect("validated id").to_owned();
             let photos = category["photos"].as_array_mut().expect("validated photos");
+            // A curated URL must not bypass the write gate on the rendered
+            // copy, even if the editor has disabled automatic additions.
+            photos.retain(|photo| {
+                !photo["src"]
+                    .as_str()
+                    .and_then(local_path)
+                    .is_some_and(|path| self.uncertain(&path))
+            });
             let mut configured = HashSet::new();
             for photo in photos.iter_mut() {
                 if let Some(path) = self.version(&mut photo["src"]) {

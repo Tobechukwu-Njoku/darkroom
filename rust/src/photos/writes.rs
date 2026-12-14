@@ -23,7 +23,11 @@ pub(crate) const QUIET: Duration = Duration::from_secs(1);
 enum State {
     Writing,
     Complete,
-    Sample(Stamp, Instant),
+    Sample {
+        stamp: Stamp,
+        since: Instant,
+        writing: bool,
+    },
 }
 
 #[derive(Default, Debug)]
@@ -50,53 +54,82 @@ impl Writes {
             let Some(name) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
                 continue;
             };
+            // A directory move can strand the entire subtree without close
+            // events. Clear both prefixes, with component boundaries.
             if event.kind.is_remove()
-                || matches!(
-                    event.kind,
-                    EventKind::Modify(ModifyKind::Name(RenameMode::From))
-                )
+                || event.kind.is_create()
+                || matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)))
             {
-                paths.remove(name);
-            } else if is_image(name) {
+                paths.retain(|key, _| !Path::new(key).starts_with(name));
+            }
+            if is_image(name) {
                 if event.kind == close
                     || matches!(
                         event.kind,
                         EventKind::Modify(ModifyKind::Name(RenameMode::To))
                     )
+                    || (matches!(
+                        event.kind,
+                        EventKind::Modify(ModifyKind::Name(RenameMode::Both))
+                    ) && event.paths.last() == Some(path))
                 {
                     paths.insert(name.to_owned(), State::Complete);
                 } else if matches!(event.kind, EventKind::Modify(ModifyKind::Data(_))) {
                     paths.insert(name.to_owned(), State::Writing);
-                } else if event.kind.is_create() {
-                    paths.remove(name);
                 }
             }
         }
         true
     }
 
-    pub(super) fn ready(&self, path: &str, stamp: Stamp, known: bool) -> bool {
+    pub(super) fn ready(
+        &self,
+        path: &str,
+        stamp: Stamp,
+        known: bool,
+        file: &std::fs::File,
+    ) -> bool {
         let mut paths = self.paths.lock().expect("write events");
-        match paths.get(path) {
-            Some(State::Writing) => return false,
-            Some(State::Complete) => (),
-            _ if known => (),
-            Some(State::Sample(previous, since)) if *previous == stamp => {
-                if since.elapsed() < QUIET {
-                    self.retry.store(true, Ordering::Relaxed);
-                    return false;
+        let state = paths.get(path);
+        if known || matches!(state, Some(State::Complete)) {
+            paths.remove(path);
+            return true;
+        }
+        let writing = match state {
+            Some(State::Writing) => true,
+            Some(State::Sample {
+                stamp: previous,
+                since,
+                writing,
+            }) if stamp == *previous => {
+                if since.elapsed() >= QUIET {
+                    // truncate(2) can send MODIFY alone. A stable stamp is
+                    // insufficient when a writer paused after the header.
+                    // Keep the sample until publication or a later event.
+                    let check = *writing;
+                    drop(paths);
+                    return !check || super::metadata::complete(file, stamp.size);
                 }
-            }
-            _ => {
-                // No completion signal (e.g. a bind mount or a new watch).
-                // Require two observations at least one quiet interval apart.
-                paths.insert(path.to_owned(), State::Sample(stamp, Instant::now()));
                 self.retry.store(true, Ordering::Relaxed);
                 return false;
             }
-        }
-        paths.remove(path);
-        true
+            Some(State::Sample {
+                stamp: previous,
+                writing,
+                ..
+            }) => *writing && stamp.same_file(*previous),
+            _ => false,
+        };
+        paths.insert(
+            path.to_owned(),
+            State::Sample {
+                stamp,
+                since: Instant::now(),
+                writing,
+            },
+        );
+        self.retry.store(true, Ordering::Relaxed);
+        false
     }
 
     pub(crate) fn next_poll(&self) -> Duration {
@@ -113,26 +146,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn orphaned_data_requires_a_stable_complete_image() -> std::io::Result<()> {
+        use std::io::Write;
+        let jpeg = include_bytes!("../../tests/fixtures/wide.jpeg");
+        let mut upload = tempfile::NamedTempFile::new()?;
+        let file = upload.reopen()?;
+        let name = "film/drop.jpg";
+        let mut writes = Writes::default();
+        let data = notify::Event::new(EventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(Path::new(name).into());
+        let age = |writes: &mut Writes| {
+            let Some(State::Sample {
+                since,
+                writing: true,
+                ..
+            }) = writes.paths.get_mut().expect("events").get_mut(name)
+            else {
+                panic!("write sample")
+            };
+            *since = Instant::now().checked_sub(QUIET).expect("clock");
+        };
+        upload.write_all(&jpeg[..jpeg.len() - 8])?;
+        assert!(writes.observe(Path::new(""), Ok(data.clone())));
+        let partial = Stamp::read(&file)?;
+        assert!(!writes.ready(name, partial, false, &file));
+        age(&mut writes);
+        assert!(!writes.ready(name, partial, false, &file));
+        upload.write_all(&jpeg[jpeg.len() - 8..])?;
+        upload.write_all(b"trailing bytes")?;
+        upload.as_file().set_len(jpeg.len() as u64 + 3)?;
+        assert!(writes.observe(Path::new(""), Ok(data)));
+        let complete = Stamp::read(&file)?;
+        assert!(!writes.ready(name, complete, false, &file));
+        assert_eq!(writes.next_poll(), QUIET);
+        age(&mut writes);
+        assert!(writes.ready(name, complete, false, &file));
+        Ok(())
+    }
+
+    #[test]
     fn polling_requires_a_second_observation_and_restarts_on_change() -> std::io::Result<()> {
         let mut writes = Writes::default();
         let file = tempfile::tempfile()?;
         let name = "film/drop.jpg";
         let stamp = Stamp::read(&file)?;
-        assert!(!writes.ready(name, stamp, false));
+        assert!(!writes.ready(name, stamp, false, &file));
         assert_eq!(writes.next_poll(), QUIET);
         let age = |w: &mut Writes, s| {
             w.paths.get_mut().expect("events").insert(
                 name.to_owned(),
-                State::Sample(s, Instant::now().checked_sub(QUIET).expect("clock")),
+                State::Sample {
+                    stamp: s,
+                    since: Instant::now().checked_sub(QUIET).expect("clock"),
+                    writing: false,
+                },
             );
         };
         age(&mut writes, stamp);
         file.set_len(123)?;
         let changed = Stamp::read(&file)?;
-        assert!(!writes.ready(name, changed, false));
-        assert!(!writes.ready(name, changed, false));
+        assert!(!writes.ready(name, changed, false, &file));
+        assert!(!writes.ready(name, changed, false, &file));
         age(&mut writes, changed);
-        assert!(writes.ready(name, changed, false));
+        assert!(writes.ready(name, changed, false, &file));
         Ok(())
     }
 }

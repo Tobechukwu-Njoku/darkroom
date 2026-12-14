@@ -1,17 +1,104 @@
 //! Header-only dimensions. JPEG's full image decoder buffers the entire input,
 //! so read only the markers before the first scan and pass TIFF data to image.
-use std::{
-    fs::File,
-    io::{self, BufReader, Read, Seek, SeekFrom},
-};
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 
 use image::metadata::Orientation;
 use imagesize::ImageType;
 
 const HEADER_LIMIT: u64 = 4 * 1024 * 1024;
 
-pub(super) fn dimensions(file: &File) -> Option<(u32, u32, u8)> {
+// A data-only event can be a standalone truncate or a paused copy. Check
+// terminal markers or declared lengths without disturbing the probe offset.
+pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
+    use std::os::unix::fs::FileExt;
+    let mut head = [0; 12];
+    let mut tail = [0; 12];
+    if size < 12
+        || file.read_exact_at(&mut head, 0).is_err()
+        || file.read_exact_at(&mut tail, size - 12).is_err()
+    {
+        return false;
+    }
+    if head.starts_with(&[255, 216]) {
+        tail.ends_with(&[255, 217]) || jpeg_trailer(file, size).unwrap_or(false)
+    } else if head.starts_with(b"\x89PNG") {
+        tail == *b"\0\0\0\0IEND\xaeB\x60\x82"
+    } else if head.starts_with(b"GIF") {
+        tail.ends_with(b";")
+    } else if head.starts_with(b"RIFF") && &head[8..] == b"WEBP" {
+        u64::from(u32::from_le_bytes(
+            head[4..8].try_into().expect("RIFF length"),
+        )) + 8
+            == size
+    } else {
+        &head[4..8] == b"ftyp" && super::avif::has_payload(file, size).unwrap_or(false)
+    }
+}
+
+// A standalone truncate may leave some padding after EOI. Only look for
+// that marker after SOS, never inside an embedded EXIF thumbnail.
+fn jpeg_trailer(file: &std::fs::File, size: u64) -> io::Result<bool> {
+    use std::os::unix::fs::FileExt;
     let mut reader = BufReader::new(file);
+    reader.seek(SeekFrom::Start(2))?;
+    jpeg(reader.by_ref().take(HEADER_LIMIT))?;
+    let scan = reader.stream_position()?;
+    reader.rewind()?;
+    let length = usize::try_from(size.saturating_sub(scan).min(65536)).expect("bounded trailer");
+    let mut bytes = vec![0; length];
+    file.read_exact_at(&mut bytes, size - length as u64)?;
+    Ok(bytes.windows(2).any(|p| p == [255, 217]))
+}
+
+pub(super) type Dimensions = (u32, u32, u8);
+
+// Some format probes treat a failed read as an absent optional tag, even
+// returning plausible dimensions. Capture failures below the parser so only
+// malformed bytes (including a normal EOF) can yield a cacheable fallback.
+struct Checked<R> {
+    input: R,
+    failure: Option<io::Error>,
+}
+
+impl<R> Checked<R> {
+    fn checked<T>(&mut self, mut operation: impl FnMut(&mut R) -> io::Result<T>) -> io::Result<T> {
+        loop {
+            match operation(&mut self.input) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    let kind = e.kind();
+                    self.failure.get_or_insert(e);
+                    return Err(kind.into());
+                }
+                Ok(value) => return Ok(value),
+            }
+        }
+    }
+}
+
+impl<R: Read> Read for Checked<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.checked(|input| input.read(bytes))
+    }
+}
+
+impl<R: Seek> Seek for Checked<R> {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        self.checked(|input| input.seek(position))
+    }
+}
+
+pub(super) fn dimensions(input: impl Read + Seek) -> io::Result<Option<Dimensions>> {
+    let mut checked = Checked {
+        input,
+        failure: None,
+    };
+    let result = parse(&mut checked);
+    checked.failure.map_or(Ok(result), Err)
+}
+
+fn parse(input: impl Read + Seek) -> Option<Dimensions> {
+    let mut reader = BufReader::new(input);
     let kind = imagesize::reader_type(&mut reader).ok()?;
     let (mut w, mut h, orientation) = if kind == ImageType::Jpeg {
         reader.seek(SeekFrom::Start(2)).ok()?;
@@ -149,7 +236,7 @@ mod tests {
         }
         file.write_all(&jpeg[2..])?;
         file.rewind()?;
-        assert_eq!(dimensions(&file), None);
+        assert_eq!(dimensions(&file)?, None);
         assert!(file.stream_position()? < file.metadata()?.len());
         Ok(())
     }
