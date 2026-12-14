@@ -99,10 +99,7 @@ async fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::Check => {
-            if let Err(error) = darkroom::check_favicon(&cfg) {
-                tracing::error!("{error}");
-                return ExitCode::FAILURE;
-            }
+            darkroom::check_favicon(&cfg);
             let galleries = content.model["categories"].as_array().map_or(0, Vec::len);
             tracing::info!(
                 "configuration is usable: {} galler{} and {} social link(s)",

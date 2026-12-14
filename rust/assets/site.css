@@ -248,6 +248,7 @@ body { isolation: isolate; overflow-wrap: anywhere; }
   border-radius: var(--radius-lg);
   text-align: center;
 }
+.site-footer a { color: var(--text-2); }
 .panel a, .site-footer a { text-decoration: underline; text-underline-offset: 4px; }
 .portrait { width: 160px; margin: 2rem auto; border-radius: var(--radius-md); }
 .bio { white-space: pre-line; }

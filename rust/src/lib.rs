@@ -44,8 +44,7 @@ pub fn default_state() -> AppState {
     AppState::prepare(
         content::build(&cfg, &NoPhotos),
         time::OffsetDateTime::now_utc().year(),
-        axum::body::Bytes::from_static(favicon::BUNDLED),
-        false,
+        None,
     )
     .expect("valid embedded site")
 }

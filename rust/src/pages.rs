@@ -112,40 +112,39 @@ impl Pages {
 #[derive(Debug, Clone)]
 pub struct AppState {
     pages: Arc<ArcSwap<Pages>>,
+    icons: Arc<favicon::Loader>,
     hsts: bool,
 }
 
 impl AppState {
     /// # Errors
-    /// Returns an error if the favicon or pre-compression failed.
+    /// Returns an error if pre-compression failed. A bad icon only emits a warning.
     pub fn new(cfg: &Config, content: Content, year: i32) -> io::Result<Self> {
-        Self::prepare(
-            content,
-            year,
-            favicon::load(cfg, None)?,
-            cfg.http.hsts_enabled,
-        )
+        Self::prepare(content, year, Some(cfg))
     }
 
-    pub(crate) fn prepare(
-        content: Content,
-        year: i32,
-        icon: Bytes,
-        hsts: bool,
-    ) -> io::Result<Self> {
+    pub(crate) fn prepare(content: Content, year: i32, cfg: Option<&Config>) -> io::Result<Self> {
+        let icons = Arc::new(favicon::Loader::default());
+        let mut icon = Bytes::from_static(favicon::BUNDLED);
+        if let Some(cfg) = cfg {
+            icon = icons.load(&cfg.config_dir.join("favicon.png"), &icon);
+        }
         Ok(Self {
+            icons,
             pages: Arc::new(ArcSwap::from_pointee(Pages::render(content, year, icon)?)),
-            hsts,
+            hsts: cfg.is_some_and(|cfg| cfg.http.hsts_enabled),
         })
     }
 
     /// Called serially on a blocking worker. A failed rebuild leaves the last good site intact.
     ///
     /// # Errors
-    /// Returns an error if the favicon or pre-compression failed.
+    /// Returns an error if pre-compression failed. A bad icon only emits a warning.
     pub fn refresh(&self, cfg: &Config, content: Content, year: i32) -> io::Result<()> {
         let current = self.pages.load();
-        let icon = favicon::load(cfg, Some(&current.icon))?;
+        let icon = self
+            .icons
+            .load(&cfg.config_dir.join("favicon.png"), &current.icon);
         if current.year != year || current.model != content.model || current.icon != icon {
             self.pages
                 .store(Arc::new(Pages::render(content, year, icon)?));

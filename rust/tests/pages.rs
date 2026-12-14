@@ -264,6 +264,7 @@ async fn shell_and_gallery_contents_are_in_the_document() {
         "aria-hidden=\"true\"",
         ":focus-visible",
         "prefers-reduced-motion",
+        ".site-footer a { color: var(--text-2); }",
         "<style>",
         "font-display: swap",
         "crossorigin",
@@ -545,7 +546,7 @@ fn png_icon(pixel: [u8; 3]) -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn invalid_icon_edits_preserve_the_entire_generation_until_a_valid_replacement() {
+async fn invalid_icons_preserve_only_the_icon_until_a_valid_replacement() {
     let root = tempfile::tempdir().expect("root");
     let env = Env::empty();
     let (cfg, model) = startup_at(&env, root.path()).expect("startup");
@@ -578,13 +579,13 @@ async fn invalid_icon_edits_preserve_the_entire_generation_until_a_valid_replace
         &trailing,
     ] {
         std::fs::write(&path, invalid).expect("incomplete edit");
-        let err = state
+        state
             .refresh(&cfg, changed.clone(), 2027)
-            .expect_err("reject bad icon");
-        assert!(err.to_string().contains("favicon.png"));
-        let still = get(&app, "/").await;
-        assert_eq!(still.tag(), page.tag());
-        assert_eq!(still.body, page.body);
+            .expect("valid page update");
+        let updated = get(&app, "/").await;
+        assert_ne!(updated.tag(), page.tag());
+        assert!(updated.text().contains("Next site"));
+        assert!(updated.text().contains("© 2027"));
         for alias in aliases {
             let served = get(&app, alias).await;
             assert_eq!(served.body, first);
@@ -593,13 +594,24 @@ async fn invalid_icon_edits_preserve_the_entire_generation_until_a_valid_replace
             assert_eq!(cached.code, 304);
         }
     }
+    std::fs::remove_file(&path).expect("replace broken file");
+    std::fs::create_dir(&path).expect("unreadable icon");
+    state
+        .refresh(&cfg, changed.clone(), 2028)
+        .expect("year rollover");
+    let rollover = get(&app, "/").await;
+    assert!(rollover.text().contains("© 2028"));
+    for alias in aliases {
+        let served = get(&app, alias).await;
+        assert_eq!(served.tag(), icon.tag());
+        assert_eq!(served.body, first);
+    }
+    std::fs::remove_dir(&path).expect("remove directory");
     std::fs::write(&path, &next).expect("complete edit");
     state
-        .refresh(&cfg, changed.clone(), 2027)
+        .refresh(&cfg, changed.clone(), 2028)
         .expect("recovery");
-    let updated = get(&app, "/").await;
-    assert_ne!(updated.tag(), page.tag());
-    assert!(updated.text().contains("Next site"));
+    assert_eq!(get(&app, "/").await.tag(), rollover.tag());
     for alias in aliases {
         let served = request(&app, "GET", alias, &[("if-none-match", icon.tag())]).await;
         assert_eq!(served.code, 200);
@@ -611,12 +623,34 @@ async fn invalid_icon_edits_preserve_the_entire_generation_until_a_valid_replace
     }
     std::fs::remove_file(&path).expect("remove override");
     state
-        .refresh(&cfg, changed, 2027)
+        .refresh(&cfg, changed, 2028)
         .expect("restore bundled PNG");
     for alias in aliases {
         assert_eq!(
             get(&app, alias).await.body.as_ref(),
             include_bytes!("../../assets/icon.png")
         );
+    }
+}
+
+#[tokio::test]
+async fn broken_optional_icon_at_startup_uses_bundled_bytes_for_both_aliases() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, content) = startup_at(&Env::empty(), root.path()).expect("startup");
+    let path = cfg.config_dir.join("favicon.png");
+    std::fs::create_dir_all(&path).expect("directory in place of file");
+    for directory in [true, false] {
+        if !directory {
+            std::fs::remove_dir(&path).expect("replace directory");
+            std::fs::write(&path, []).expect("empty icon");
+        }
+        let app = router_with(AppState::new(&cfg, content.clone(), 2026).expect("site"));
+        let original = get(&router(), "/favicon.png").await;
+        for alias in ["/favicon.png", "/favicon.ico"] {
+            let served = get(&app, alias).await;
+            assert_eq!(served.code, 200);
+            assert_eq!(served.tag(), original.tag());
+            assert_eq!(served.body, original.body);
+        }
     }
 }

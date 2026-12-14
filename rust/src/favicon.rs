@@ -4,8 +4,10 @@ use std::{
     fs::File,
     io::{self, Cursor, Read},
     path::Path,
+    sync::Arc,
 };
 
+use arc_swap::ArcSwapOption;
 use axum::body::Bytes;
 
 use crate::config::Config;
@@ -15,21 +17,62 @@ const MAX_FILE: u64 = 4 * 1024 * 1024;
 const MAX_SIDE: u32 = 4096;
 const MAX_DECODED: usize = 16 * 1024 * 1024;
 
-/// Check the mounted icon using the same limits as startup.
-///
-/// # Errors
-/// Returns an error if an existing override is unreadable or invalid.
-pub fn check_favicon(cfg: &Config) -> io::Result<()> {
-    load(cfg, None).map(|_| ())
+/// An icon is optional. Report a broken override without rejecting a usable configuration.
+pub fn check_favicon(cfg: &Config) {
+    Loader::default().load(
+        &cfg.config_dir.join("favicon.png"),
+        &Bytes::from_static(BUNDLED),
+    );
 }
 
-pub(crate) fn load(cfg: &Config, current: Option<&Bytes>) -> io::Result<Bytes> {
-    let path = cfg.config_dir.join("favicon.png");
-    read_icon(&path, current)
-        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+#[derive(Debug)]
+struct Failure {
+    message: String,
+    rejected: Option<Bytes>,
 }
 
-fn read_icon(path: &Path, current: Option<&Bytes>) -> io::Result<Bytes> {
+/// Only the serial refresh worker uses this after startup. Remember at most one rejected
+/// input, so a file left half-written costs neither a decode nor a warning every poll.
+#[derive(Debug, Default)]
+pub(crate) struct Loader {
+    failure: ArcSwapOption<Failure>,
+}
+
+impl Loader {
+    pub(crate) fn load(&self, path: &Path, current: &Bytes) -> Bytes {
+        let previous = self.failure.load();
+        let mut rejected = None;
+        let error = match read_icon(path) {
+            Ok(bytes) if previous.as_ref().and_then(|f| f.rejected.as_ref()) == Some(&bytes) => {
+                return current.clone();
+            }
+            Ok(bytes) if bytes == *current => {
+                self.failure.store(None);
+                return current.clone();
+            }
+            Ok(bytes) => match validate(&bytes) {
+                Ok(()) => {
+                    self.failure.store(None);
+                    return bytes;
+                }
+                Err(error) => {
+                    rejected = Some(bytes);
+                    error.to_string()
+                }
+            },
+            Err(error) => error.to_string(),
+        };
+        let message = format!("cannot use {}: {error}", path.display());
+        if previous.as_ref().is_none_or(|f| f.message != message) {
+            tracing::warn!("{message}; keeping the last valid favicon or bundled default");
+        }
+        self.failure
+            .store(Some(Arc::new(Failure { message, rejected })));
+        current.clone()
+    }
+}
+
+fn read_icon(path: &Path) -> io::Result<Bytes> {
     // Only a missing entry means "use the default". A dangling symlink is an error.
     let metadata = match path.symlink_metadata() {
         Ok(entry) if entry.is_symlink() => path.metadata()?,
@@ -54,10 +97,6 @@ fn read_icon(path: &Path, current: Option<&Bytes>) -> io::Result<Bytes> {
             "PNG exceeds 4 MiB",
         ));
     }
-    if let Some(cached) = current.filter(|icon| icon.as_ref() == bytes) {
-        return Ok(cached.clone());
-    }
-    validate(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     Ok(bytes.into())
 }
 
@@ -106,9 +145,31 @@ mod tests {
         let dir = tempfile::tempdir().expect("config");
         let path = dir.path().join("favicon.png");
         std::fs::write(&path, BUNDLED).expect("mount");
-        let current = read_icon(&path, None).expect("first decode");
-        let same = read_icon(&path, Some(&current)).expect("unchanged");
+        let loader = Loader::default();
+        let current = loader.load(&path, &Bytes::new());
+        assert_eq!(current.as_ref(), BUNDLED);
+        let same = loader.load(&path, &current);
         assert_eq!(current.as_ptr(), same.as_ptr());
+    }
+
+    #[test]
+    fn a_rejected_snapshot_is_remembered_only_until_recovery() {
+        let dir = tempfile::tempdir().expect("config");
+        let path = dir.path().join("favicon.png");
+        let old = Bytes::from_static(BUNDLED);
+        let loader = Loader::default();
+        std::fs::write(&path, &BUNDLED[..8]).expect("partial PNG");
+        assert_eq!(loader.load(&path, &old), old);
+        let first = loader.failure.load_full().expect("failure recorded");
+        assert!(first.message.contains(&path.display().to_string()));
+        assert_eq!(loader.load(&path, &old), old);
+        assert!(Arc::ptr_eq(
+            &first,
+            &loader.failure.load_full().expect("same failure")
+        ));
+        std::fs::write(&path, BUNDLED).expect("finish PNG");
+        assert_eq!(loader.load(&path, &old), old);
+        assert!(loader.failure.load().is_none());
     }
 
     #[test]
@@ -119,7 +180,7 @@ mod tests {
             .expect("create")
             .set_len(MAX_FILE + 1)
             .expect("large file");
-        let err = read_icon(&path, None).expect_err("file too large");
+        let err = read_icon(&path).expect_err("file too large");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert!(err.to_string().contains("4 MiB"));
 
