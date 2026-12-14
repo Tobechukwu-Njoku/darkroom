@@ -24,6 +24,28 @@ fn oriented(n: u8) -> Vec<u8> {
     bytes
 }
 
+fn with_thumbnail() -> Vec<u8> {
+    let mut bytes = oriented(6);
+    // Point IFD0 at an IFD1 containing JPEGInterchangeFormat and length.
+    bytes.truncate(34);
+    bytes.extend(26_u32.to_le_bytes());
+    bytes.extend(2_u16.to_le_bytes());
+    for (tag, value) in [
+        (0x201_u16, 56_u32),
+        (0x202, u32::try_from(JPEG.len()).expect("tiny JPEG")),
+    ] {
+        bytes.extend(tag.to_le_bytes());
+        bytes.extend([4, 0, 1, 0, 0, 0]);
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0; 4]);
+    bytes.extend(JPEG);
+    let len = u16::try_from(bytes.len() - 4).expect("small APP1");
+    bytes[4..6].copy_from_slice(&len.to_be_bytes());
+    bytes.extend(&JPEG[2..]);
+    bytes
+}
+
 fn site(root: &Path) -> (Config, AppState) {
     let (cfg, model) = startup_at(&Env::empty(), root).expect("startup");
     let state = AppState::new(&cfg, model, 2026).expect("generation");
@@ -684,19 +706,50 @@ async fn curated_overwrite_is_withheld_until_close_even_with_scan_disabled() -> 
             serde_json::to_vec(&json!({
                 "autoScanFolders":auto,
                 "categories":[{"id":"featured","title":"Featured","layout":"film","photos":[
-                    {"src":"images/featured/1%20me.jpg","alt":"Custom","caption":"Keep this","w":32,"h":16}
+                    {"src":"./images/featured/1%20me.jpg","alt":"Custom","caption":"Keep this","w":99,"h":77}
                 ]}]
             }))?,
         )?;
         let (cfg, state) = site(root.path());
+        let name = "featured/1 me.jpg";
+        let mut manifest = index(&cfg);
+        let photo = &mut manifest[name];
+        let key = hash(&serde_json::to_vec(&("v3", name, &photo["source"]))?);
+        let file = format!("v3-{key}-1600.webp");
+        let data = include_bytes!("../fixtures/lossy.webp");
+        fs::write(cfg.cache_dir.join(&file), data)?;
+        photo["variants"] =
+            json!([{"file":file,"hash":hash(data),"bytes":data.len(),"format":"webp","w":1600}]);
+        fs::write(
+            cfg.cache_dir.join("manifest.json"),
+            serde_json::to_vec(&manifest)?,
+        )?;
+        refresh(root.path(), &state);
         let app = router_with(state.clone());
-        let task = tokio::spawn(state.watch(cfg));
+        let task = tokio::spawn(state.watch(cfg.clone()));
         fs::write(dir.join("ready.txt"), "ready")?;
         wait_for(&app, "/images/featured/", "ready.txt").await;
         let initial = get(&app, "/").await;
-        assert_eq!(initial.text().matches("1%20me.jpg?v=").count(), 2);
-        let bytes = oriented(6);
-        let (start, end) = bytes.split_at(bytes.len() - 8);
+        assert_eq!(
+            initial
+                .text()
+                .matches(r#""/images/featured/1%20me.jpg?v="#)
+                .count(),
+            2
+        );
+        assert!(
+            initial
+                .text()
+                .contains(r#"alt="Custom" width="32" height="16""#)
+        );
+        assert_eq!(initial.text().matches("<figure").count(), 1);
+        assert_eq!(
+            get(&app, "/images/featured/1%20me.jpg").await.body.as_ref(),
+            data
+        );
+        let bytes = with_thumbnail();
+        let (start, end) = bytes.split_at(bytes.len() - JPEG.len() + 2);
+        assert!(start.ends_with(&[255, 217]));
         let mut writer = fs::File::create(path)?;
         writer.write_all(start)?;
         fs::write(dir.join("sibling.jpg"), JPEG)?;
@@ -704,6 +757,8 @@ async fn curated_overwrite_is_withheld_until_close_even_with_scan_disabled() -> 
         tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
         let partial = get(&app, "/").await;
         assert!(!partial.text().contains("1%20me.jpg"));
+        assert_eq!(index(&cfg)[name], manifest[name]);
+        assert_eq!(fs::read(cfg.cache_dir.join(&file))?, data);
         assert_eq!(partial.text().contains("sibling.jpg"), auto);
         assert_eq!(get(&app, "/images/featured/1%20me.jpg").await.body, start);
         writer.write_all(end)?;
@@ -711,7 +766,18 @@ async fn curated_overwrite_is_withheld_until_close_even_with_scan_disabled() -> 
         wait_for(&app, "/", "1%20me.jpg?v=").await;
         let complete = get(&app, "/").await;
         assert_ne!(initial.tag(), complete.tag());
-        assert_eq!(complete.text().matches("1%20me.jpg?v=").count(), 2);
+        assert_eq!(
+            complete
+                .text()
+                .matches(r#""/images/featured/1%20me.jpg?v="#)
+                .count(),
+            2
+        );
+        assert_eq!(
+            complete.text().matches("<figure").count(),
+            if auto { 2 } else { 1 }
+        );
+        assert!(!cfg.cache_dir.join(&file).exists());
         assert!(
             complete
                 .text()

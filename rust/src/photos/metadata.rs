@@ -1,11 +1,14 @@
 //! Header-only dimensions. JPEG's full image decoder buffers the entire input,
 //! so read only the markers before the first scan and pass TIFF data to image.
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 
 use image::metadata::Orientation;
 use imagesize::ImageType;
 
 const HEADER_LIMIT: u64 = 4 * 1024 * 1024;
+// Bound work independently of file length and the EXIF allocation. Large
+// individual IDAT and RIFF bodies are skipped with a seek.
+pub(super) const MAX_CHUNKS: usize = 4096;
 
 // A data-only event can be a standalone truncate or a paused copy. Check
 // terminal markers or declared lengths without disturbing the probe offset.
@@ -20,7 +23,7 @@ pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
         return false;
     }
     if head.starts_with(&[255, 216]) {
-        tail.ends_with(&[255, 217]) || jpeg_trailer(file, size).unwrap_or(false)
+        jpeg_complete(file).unwrap_or(false)
     } else if head.starts_with(b"\x89PNG") {
         tail == *b"\0\0\0\0IEND\xaeB\x60\x82"
     } else if head.starts_with(b"GIF") {
@@ -38,19 +41,46 @@ pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
     }
 }
 
-// A standalone truncate may leave some padding after EOI. Only look for
-// that marker after SOS, never inside an embedded EXIF thumbnail.
-fn jpeg_trailer(file: &std::fs::File, size: u64) -> io::Result<bool> {
-    use std::os::unix::fs::FileExt;
+// This exceptional check is only for a stable data event without close.
+// An APP1 thumbnail can itself end at EOF. Consume the outer scan header
+// first, then skip escaped bytes and length-delimited segments between scans.
+fn jpeg_complete(file: &std::fs::File) -> io::Result<bool> {
     let mut reader = BufReader::new(file);
     reader.seek(SeekFrom::Start(2))?;
     jpeg(reader.by_ref().take(HEADER_LIMIT))?;
-    let scan = reader.stream_position()?;
-    reader.rewind()?;
-    let length = usize::try_from(size.saturating_sub(scan).min(65536)).expect("bounded trailer");
-    let mut bytes = vec![0; length];
-    file.read_exact_at(&mut bytes, size - length as u64)?;
-    Ok(bytes.windows(2).any(|p| p == [255, 217]))
+    let mut scan = reader.by_ref().take(64 * 1024 * 1024);
+    loop {
+        let bytes = scan.fill_buf()?;
+        if bytes.is_empty() {
+            return Ok(false);
+        }
+        let Some(pos) = bytes.iter().position(|&b| b == 0xff) else {
+            let n = bytes.len();
+            scan.consume(n);
+            continue;
+        };
+        scan.consume(pos + 1);
+        let mut marker = [0xff];
+        while marker[0] == 0xff {
+            scan.read_exact(&mut marker)?;
+        }
+        match marker[0] {
+            0xd9 => {
+                reader.rewind()?;
+                return Ok(true);
+            }
+            0 | 1 | 0xd0..=0xd7 => {}
+            0xd8 => return Ok(false),
+            _ => {
+                let mut len = [0; 2];
+                scan.read_exact(&mut len)?;
+                let Some(payload) = u16::from_be_bytes(len).checked_sub(2) else {
+                    return Ok(false);
+                };
+                io::copy(&mut scan.by_ref().take(u64::from(payload)), &mut io::sink())?;
+            }
+        }
+    }
 }
 
 pub(super) type Dimensions = (u32, u32, u8);
@@ -101,7 +131,8 @@ pub(super) fn dimensions(input: impl Read + Seek) -> io::Result<Option<Dimension
 }
 
 fn parse(input: impl Read + Seek) -> Option<Dimensions> {
-    let mut reader = BufReader::new(input);
+    // Limit read-ahead when large chunks force a seek on every header.
+    let mut reader = BufReader::with_capacity(1024, input);
     let kind = imagesize::reader_type(&mut reader).ok()?;
     if matches!(kind, ImageType::Heif(_)) {
         return super::avif::geometry(&mut reader, false).ok().flatten();
@@ -111,15 +142,16 @@ fn parse(input: impl Read + Seek) -> Option<Dimensions> {
         jpeg(reader.take(HEADER_LIMIT)).ok()?
     } else {
         let size = kind.reader_size(&mut reader).ok()?;
-        let orientation = exif_chunk(&mut reader, kind)
-            .ok()
-            .flatten()
-            .filter(|&len| u64::from(len) <= HEADER_LIMIT)
-            .and_then(|len| {
-                let mut chunk = vec![0; len as usize];
-                reader.read_exact(&mut chunk).ok()?;
-                orientation(&chunk)
-            });
+        let orientation = if let Some(len) = exif_chunk(&mut reader, kind).ok()? {
+            if u64::from(len) > HEADER_LIMIT {
+                return None;
+            }
+            let mut chunk = vec![0; len as usize];
+            reader.read_exact(&mut chunk).ok()?;
+            orientation(&chunk)
+        } else {
+            None
+        };
         (
             u32::try_from(size.width).ok()?,
             u32::try_from(size.height).ok()?,
@@ -156,9 +188,8 @@ fn jpeg(mut reader: impl Read) -> io::Result<(u32, u32, Option<Orientation>)> {
             reader.read_exact(&mut byte)?;
         }
         match byte[0] {
-            0xda | 0xd9 => return Ok((size.0, size.1, rotation)),
             0x01 | 0xd0..=0xd7 => continue, // stand-alone markers
-            0 | 0xd8 => return Err(io::ErrorKind::InvalidData.into()),
+            0 | 0xd8 | 0xd9 => return Err(io::ErrorKind::InvalidData.into()),
             _ => (),
         }
         let mut len = [0; 2];
@@ -169,10 +200,24 @@ fn jpeg(mut reader: impl Read) -> io::Result<(u32, u32, Option<Orientation>)> {
         segment.resize(usize::from(len), 0);
         reader.read_exact(&mut segment)?;
         match byte[0] {
-            0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf if segment.len() >= 5 => {
+            0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf
+                if segment.len() >= 6
+                    && segment[5] > 0
+                    && segment.len() == 6 + 3 * usize::from(segment[5]) =>
+            {
                 let h = u16::from_be_bytes([segment[1], segment[2]]);
                 let w = u16::from_be_bytes([segment[3], segment[4]]);
                 size = (u32::from(w), u32::from(h));
+            }
+            0xda => {
+                if size.0 == 0
+                    || size.1 == 0
+                    || !matches!(segment.first(), Some(1..=4))
+                    || segment.len() != 4 + 2 * usize::from(segment[0])
+                {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                return Ok((size.0, size.1, rotation));
             }
             0xe1 if rotation.is_none() => rotation = orientation(&segment),
             _ => (),
@@ -180,13 +225,8 @@ fn jpeg(mut reader: impl Read) -> io::Result<(u32, u32, Option<Orientation>)> {
     }
 }
 
-// Locate the EXIF payload without allocating from an untrusted chunk size.
-// The encoder must strip metadata, including mirror-only EXIF transforms
-// which cannot be detected by comparing dimensions.
-pub(super) fn exif_chunk(
-    reader: &mut (impl Read + Seek),
-    kind: ImageType,
-) -> io::Result<Option<u32>> {
+// Failure to finish the search must not be treated as orientation 1.
+fn exif_chunk(reader: &mut (impl Read + Seek), kind: ImageType) -> io::Result<Option<u32>> {
     let start = match kind {
         ImageType::Png => 8,
         ImageType::Webp => 12,
@@ -195,7 +235,10 @@ pub(super) fn exif_chunk(
     let end = reader.seek(SeekFrom::End(0))?;
     reader.seek(SeekFrom::Start(start))?;
     let mut offset = start;
-    while offset < end {
+    for _ in 0..MAX_CHUNKS {
+        if offset == end {
+            return Ok(None);
+        }
         let (mut size, mut tag) = ([0; 4], [0; 4]);
         let (len, padding) = if kind == ImageType::Png {
             reader.read_exact(&mut size)?;
@@ -210,23 +253,139 @@ pub(super) fn exif_chunk(
             let len = u32::from_le_bytes(size);
             (len, len % 2)
         };
-        if &tag == b"EXIF" || &tag == b"eXIf" {
-            return Ok(Some(len));
-        }
         let skip = u64::from(len) + u64::from(padding);
         offset += 8 + skip;
         if offset > end {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
+        if &tag == b"EXIF" || &tag == b"eXIf" {
+            return Ok(Some(len));
+        }
         reader.seek_relative(i64::from(len) + i64::from(padding))?;
     }
-    Ok(None)
+    if offset == end {
+        Ok(None)
+    } else {
+        Err(io::ErrorKind::InvalidData.into())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
+
+    struct Counting<R> {
+        inner: R,
+        bytes: usize,
+        seeks: usize,
+    }
+    impl<R: Read> Read for Counting<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.inner.read(buf)?;
+            self.bytes += n;
+            Ok(n)
+        }
+    }
+    impl<R: Seek> Seek for Counting<R> {
+        fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+            self.seeks += 1;
+            self.inner.seek(position)
+        }
+    }
+
+    #[test]
+    fn chunk_budget_stops_before_distant_exif_but_skips_large_bodies() -> io::Result<()> {
+        const LARGE: u32 = 64 * 1024 * 1024;
+        for (image, at, png) in [
+            (
+                include_bytes!("../../tests/fixtures/rotated.png").as_slice(),
+                33,
+                true,
+            ),
+            (
+                include_bytes!("../../tests/fixtures/rotated.webp").as_slice(),
+                30,
+                false,
+            ),
+        ] {
+            let (prefix, rest) = image.split_at(at);
+            let mut file = tempfile::tempfile()?;
+            file.write_all(prefix)?;
+            if png {
+                file.write_all(&LARGE.to_be_bytes())?;
+                file.write_all(b"ruSt")?;
+                file.seek_relative(i64::from(LARGE))?;
+                // CRC32 of the private ancillary type and 64 MiB of zeros.
+                file.write_all(&0x5fb5_6e82_u32.to_be_bytes())?;
+            } else {
+                file.write_all(b"JUNK")?;
+                file.write_all(&LARGE.to_le_bytes())?;
+                file.seek_relative(i64::from(LARGE))?;
+            }
+            file.write_all(rest)?;
+            if !png {
+                file.seek(SeekFrom::Start(4))?;
+                file.write_all(
+                    &(LARGE + u32::try_from(image.len()).expect("small")).to_le_bytes(),
+                )?;
+            }
+            file.rewind()?;
+            let mut sparse = Counting {
+                inner: file,
+                bytes: 0,
+                seeks: 0,
+            };
+            assert_eq!(dimensions(&mut sparse)?, Some((16, 32, 6)));
+            assert!(
+                sparse.bytes <= 16 * 1024 && sparse.seeks <= 12,
+                "{} bytes, {} seeks",
+                sparse.bytes,
+                sparse.seeks
+            );
+
+            // Pad the same originals with many tiny chunks ahead of EXIF.
+            let mut bytes = prefix.to_vec();
+            let chunk = if png {
+                b"\0\0\0\0ruSt\0\0\0\0".as_slice()
+            } else {
+                b"JUNK\0\0\0\0".as_slice()
+            };
+            bytes.extend(chunk.repeat(4 * MAX_CHUNKS));
+            bytes.extend(rest);
+            if !png {
+                let len = u32::try_from(bytes.len() - 8).expect("small");
+                bytes[4..8].copy_from_slice(&len.to_le_bytes());
+            }
+            let mut crowded = Counting {
+                inner: io::Cursor::new(bytes),
+                bytes: 0,
+                seeks: 0,
+            };
+            assert_eq!(dimensions(&mut crowded)?, None);
+            assert!(crowded.bytes <= MAX_CHUNKS * 12 + 8192 && crowded.seeks <= MAX_CHUNKS + 8);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_outer_eoi_requires_a_complete_outer_scan_header() -> io::Result<()> {
+        let jpeg = include_bytes!("../../tests/fixtures/wide.jpeg");
+        let sos = jpeg.windows(2).position(|p| p == [255, 218]).expect("SOS");
+        for input in [
+            [&jpeg[..sos], &[255, 217]].concat(),
+            [&jpeg[..sos + 2], &[0, 2, 255, 217]].concat(),
+            [&jpeg[..jpeg.len() - 2], &[255, 225, 0, 4, 255, 217]].concat(),
+        ] {
+            for padding in [b"".as_slice(), b"padding"] {
+                let mut file = tempfile::tempfile()?;
+                file.write_all(&input)?;
+                file.write_all(padding)?;
+                assert!(!complete(&file, file.metadata()?.len()));
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn jpeg_header_budget_stops_before_distant_sof() -> io::Result<()> {

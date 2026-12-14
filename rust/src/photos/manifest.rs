@@ -407,20 +407,29 @@ fn verify(
     {
         return Ok(stamp);
     }
+    if variant.format == "webp" {
+        // Read, hash and validate one bounded snapshot. Never pass mutable
+        // file-backed input to a decoder after inspecting its dimensions.
+        let length = usize::try_from(stamp.size)
+            .ok()
+            .filter(|n| *n <= 32 * 1024 * 1024)
+            .ok_or(io::ErrorKind::InvalidData)?;
+        let mut bytes = vec![0; length];
+        file.read_exact(&mut bytes)?;
+        if digest(&bytes) != variant.hash
+            || !super::webp::valid(&bytes, size)
+            || Stamp::read(&file)? != stamp
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        return Ok(stamp);
+    }
     let mut reader = BufReader::new(&file);
     let kind = imagesize::reader_type(&mut reader).map_err(invalid_header)?;
-    let compatible = match (kind, variant.format.as_str()) {
-        (imagesize::ImageType::Webp, "webp") => {
-            let dimensions = kind.reader_size(&mut reader).map_err(invalid_header)?;
-            (dimensions.width, dimensions.height) == (size.0 as usize, size.1 as usize)
-                && metadata::exif_chunk(&mut reader, kind)?.is_none()
-        }
-        (imagesize::ImageType::Heif(imagesize::Compression::Av1), "avif") => {
-            super::avif::geometry(&mut reader, true)? == Some((size.0, size.1, 1))
-        }
-        _ => false,
-    };
-    if !compatible {
+    if variant.format != "avif"
+        || kind != imagesize::ImageType::Heif(imagesize::Compression::Av1)
+        || super::avif::geometry(&mut reader, true)? != Some((size.0, size.1, 1))
+    {
         return Err(io::ErrorKind::InvalidData.into());
     }
     file.rewind()?;

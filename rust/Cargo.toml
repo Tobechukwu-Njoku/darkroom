@@ -13,7 +13,7 @@ arc-swap = "1"
 brotli = "8"
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false }
-image = { version = "0.25.10", default-features = false }
+image = { version = "0.25.10", default-features = false, features = ["webp"] }
 imagesize = { version = "0.14", default-features = false, features = ["gif", "jpeg", "png", "webp", "heif"] }
 maud = "0.28"
 notify = { version = "8.2", default-features = false }

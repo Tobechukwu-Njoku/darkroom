@@ -326,3 +326,130 @@ fn transient_metadata_io_preserves_warm_entries_until_a_successful_retry() -> io
     }
     Ok(())
 }
+
+#[test]
+fn only_associated_avif_mirrors_change_orientation_and_prevent_admission() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (cfg, _, _) = warm(root.path())?;
+    let name = "wide.avif";
+    disk::write(cfg.photos_dir.join(name), AVIF)?;
+    let mut library = Library::scan(&cfg, None, None)?;
+    let fixture = include_bytes!("../../../tests/fixtures/turn.avif");
+    let first = fixture
+        .windows(4)
+        .position(|tag| tag == b"irot")
+        .expect("associated transform");
+    for (w, axis, position, orientation) in [
+        (400, 0, first, 4),
+        (800, 1, first, 2),
+        (1200, 0, first + 9, 1),
+    ] {
+        let mut bytes = fixture.to_vec();
+        bytes[first + 4] = 0;
+        bytes[position..position + 4].copy_from_slice(b"imir");
+        bytes[position + 4] = axis;
+        assert_eq!(
+            metadata::dimensions(io::Cursor::new(&bytes))?,
+            Some((32, 16, orientation))
+        );
+        put(&cfg.cache_dir, &mut library.photos, name, w, "avif", &bytes)?;
+    }
+    disk::write(
+        cfg.cache_dir.join(INDEX),
+        serde_json::to_vec(&library.photos)?,
+    )?;
+    let checked = Library::scan(&cfg, None, None)?;
+    let variants = &checked.photos[name].variants;
+    assert_eq!(variants.len(), 1);
+    assert_eq!(variants[0].w, 1200);
+    Ok(())
+}
+
+#[test]
+fn webp_admission_requires_a_complete_static_payload() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (cfg, _, _) = warm(root.path())?;
+    let name = "wide.avif";
+    disk::write(cfg.photos_dir.join(name), AVIF)?;
+    let mut library = Library::scan(&cfg, None, None)?;
+    let lossy = include_bytes!("../../../tests/fixtures/lossy.webp");
+    let lossless = include_bytes!("../../../tests/fixtures/lossless.webp");
+    let mut header = b"RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0\x1f\0\0\x0f\0\0".to_vec();
+    let mut extended = header.clone();
+    extended.extend(&lossy[12..]);
+    let len = u32::try_from(extended.len() - 8).expect("small RIFF");
+    extended[4..8].copy_from_slice(&len.to_le_bytes());
+    let truncated = extended[..header.len()].to_vec();
+    for (w, bytes) in [
+        (400, &header[..]),
+        (800, &truncated),
+        (1200, &lossy[..lossy.len() - 2]),
+        (1600, &lossy[..]),
+        (2000, &lossless[..]),
+        (2400, &extended),
+    ] {
+        assert_eq!(
+            imagesize::blob_size(bytes).expect("raw dimensions").width,
+            32
+        );
+        put(&cfg.cache_dir, &mut library.photos, name, w, "webp", bytes)?;
+    }
+    disk::write(
+        cfg.cache_dir.join(INDEX),
+        serde_json::to_vec(&library.photos)?,
+    )?;
+    let checked = Library::scan(&cfg, None, None)?;
+    assert_eq!(
+        checked.photos[name]
+            .variants
+            .iter()
+            .map(|v| v.w)
+            .collect::<Vec<_>>(),
+        [1600, 2000, 2400]
+    );
+    // Even rewriting both lengths cannot complete a cut-off bitstream.
+    for data in [&lossy[..], &lossless[..]] {
+        let mut short = data[..32].to_vec();
+        short[4..8].copy_from_slice(&24_u32.to_le_bytes());
+        short[16..20].copy_from_slice(&12_u32.to_le_bytes());
+        assert!(!super::super::webp::valid(&short, (32, 16)));
+    }
+    header.extend_from_slice(&lossy[12..]);
+    assert!(!super::super::webp::valid(&header, (32, 16)));
+    Ok(())
+}
+
+#[test]
+fn exhausted_orientation_search_cannot_authorize_cached_geometry() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (cfg, _, _) = warm(root.path())?;
+    let name = "crowded.webp";
+    let source = include_bytes!("../../../tests/fixtures/rotated.webp");
+    let mut bytes = source[..30].to_vec();
+    bytes.extend(b"JUNK\0\0\0\0".repeat(metadata::MAX_CHUNKS));
+    bytes.extend(&source[30..]);
+    let len = u32::try_from(bytes.len() - 8).expect("small");
+    bytes[4..8].copy_from_slice(&len.to_le_bytes());
+    disk::write(cfg.photos_dir.join(name), bytes)?;
+    let mut library = Library::scan(&cfg, None, None)?;
+    let photo = library.photos.get_mut(name).expect("direct source");
+    assert_eq!(photo.width, 0);
+    // The cached entry claims raw geometry for this very source stamp.
+    photo.width = 32;
+    photo.height = 16;
+    put(
+        &cfg.cache_dir,
+        &mut library.photos,
+        name,
+        400,
+        "webp",
+        include_bytes!("../../../tests/fixtures/lossy.webp"),
+    )?;
+    disk::write(
+        cfg.cache_dir.join(INDEX),
+        serde_json::to_vec(&library.photos)?,
+    )?;
+    let checked = Library::scan(&cfg, None, None)?;
+    assert_eq!(checked.photos[name].variants.len(), 0);
+    Ok(())
+}

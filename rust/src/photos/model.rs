@@ -16,11 +16,11 @@ pub(crate) fn encoded(path: &str) -> String {
 }
 
 fn local_path(src: &str) -> Option<String> {
-    let path = src
-        .strip_prefix('/')
-        .unwrap_or(src)
-        .strip_prefix("images/")?;
-    decode_path(path.split(['?', '#']).next()?)
+    // Resolve dot segments exactly as the browser does for the root-relative
+    // path emitted by the template. Never accept a new scheme or authority.
+    let path = super::image_path(src)?;
+    let url = url::Url::parse(&format!("https://local.invalid/{path}")).ok()?;
+    decode_path(url.path().strip_prefix("/images/")?)
 }
 
 impl Photos for Library {
@@ -142,10 +142,9 @@ impl Library {
                 about["w"] = json!(photo.width);
                 about["h"] = json!(photo.height);
             }
-        } else if about["photo"]
-            .as_str()
-            .is_some_and(|s| s.trim_start_matches('/').starts_with("images/"))
-        {
+        } else if about["photo"].as_str().is_some_and(|s| {
+            local_path(s).is_some() || s.trim_start_matches('/').starts_with("images/")
+        }) {
             about["photo"] = json!(crate::placeholders::PROFILE_TILE);
         }
     }
@@ -155,9 +154,11 @@ impl Library {
         let path = local_path(url)?;
         let photo = self.photos.get(&path)?;
         let (url, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
-        let sep = if url.contains('?') { '&' } else { '?' };
+        let query = &url[url.find('?').unwrap_or(url.len())..];
+        let sep = if query.is_empty() { '?' } else { '&' };
         *src = json!(format!(
-            "{url}{sep}v={}{fragment}",
+            "images/{}{query}{sep}v={}{fragment}",
+            encoded(&path),
             &photo.revision(&path)[..32]
         ));
         Some(path)
@@ -195,6 +196,29 @@ fn annotate(tile: &mut Value, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolve_browser_paths_without_decoding_separators_or_accepting_schemes() {
+        for src in [
+            "./images/film/1%20me.jpg?w=400#view",
+            "/./images/film/1 me.jpg",
+            "images/film/./1%20me.jpg",
+            "images/other/../film/1%20me.jpg",
+            "./%2e/images/film/1%20me.jpg",
+        ] {
+            assert_eq!(local_path(src).as_deref(), Some("film/1 me.jpg"), "{src}");
+        }
+        for src in [
+            "https://outside.invalid/images/1.jpg",
+            "//outside.invalid/images/1.jpg",
+            "./images/film%2F1.jpg",
+            "./images/film%5C1.jpg",
+            "./images/%2e%2e/server.js",
+            "./images/.private/1.jpg",
+        ] {
+            assert_eq!(local_path(src), None, "{src}");
+        }
+    }
 
     #[test]
     fn curated_geometry_keeps_editorial_fields() -> io::Result<()> {

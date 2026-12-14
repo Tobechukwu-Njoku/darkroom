@@ -5,6 +5,7 @@ mod manifest;
 mod metadata;
 mod model;
 mod serving;
+mod webp;
 mod writes;
 pub(crate) use manifest::Library;
 pub(crate) use model::encoded;
@@ -22,6 +23,12 @@ use icu_locale::{Locale, LocaleCanonicalizer};
 static DEFAULT_COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
     numeric_collator(None).expect("bundled ICU collation data includes the root locale")
 });
+
+pub(crate) fn image_path(src: &str) -> Option<&str> {
+    let path = src.trim_start_matches('/');
+    (!path.is_empty() && !path.contains(|c: char| c == '\\' || c.is_control() || c == ':'))
+        .then_some(path)
+}
 
 fn numeric_collator(locale: Option<Locale>) -> Option<CollatorBorrowed<'static>> {
     let mut preferences = locale.map_or_else(CollatorPreferences::default, Into::into);

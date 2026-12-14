@@ -216,6 +216,7 @@ fn display(mut properties: &[u8], id: u64) -> Option<Dimensions> {
     let mut size = None;
     let mut aperture = None;
     let mut rotation = None;
+    let mut mirror = None;
     // At most 255 associations refer to at most 32,767 property positions.
     // Walk once, ignoring unrelated thumbnails and auxiliary images.
     for index in selected? {
@@ -237,7 +238,8 @@ fn display(mut properties: &[u8], id: u64) -> Option<Dimensions> {
             }
             b"clap" if aperture.is_none() && data.len() == 32 => aperture = Some(data),
             b"irot" if rotation.is_none() && matches!(data, [0..=3]) => rotation = Some(data[0]),
-            b"ispe" | b"clap" | b"irot" => return None,
+            b"imir" if mirror.is_none() && matches!(data, [0..=1]) => mirror = Some(data[0]),
+            b"ispe" | b"clap" | b"irot" | b"imir" => return None,
             _ => (),
         }
     }
@@ -255,7 +257,14 @@ fn display(mut properties: &[u8], id: u64) -> Option<Dimensions> {
     if turns % 2 == 1 {
         std::mem::swap(&mut w, &mut h);
     }
-    Some((w, h, [1, 8, 3, 6][usize::from(turns)]))
+    // AVIF applies imir after rotation. Axis 0 swaps top and bottom, axis
+    // 1 swaps left and right. Only identity is admissible for a derivative.
+    let orientations = match mirror {
+        None => [1, 8, 3, 6],
+        Some(0) => [4, 5, 2, 7],
+        Some(_) => [2, 7, 4, 5],
+    };
+    Some((w, h, orientations[usize::from(turns)]))
 }
 
 // Clean aperture uses rational lengths and signed offsets relative to

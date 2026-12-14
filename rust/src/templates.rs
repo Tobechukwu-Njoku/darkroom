@@ -23,10 +23,9 @@ fn image_url(src: &str) -> String {
     if let Some(tile) = placeholders::by_path(src) {
         return tile_path(tile);
     }
-    let path = src.trim_start_matches('/');
-    if path.is_empty() || path.contains(|c: char| c == '\\' || c.is_control() || c == ':') {
+    let Some(path) = crate::photos::image_path(src) else {
         return image_url(placeholders::PROFILE_TILE);
-    }
+    };
     format!("/{path}")
 }
 
