@@ -50,8 +50,26 @@ impl Library {
     pub(crate) fn listings(
         &self,
         routes: &mut HashMap<String, Resource>,
-        previous: Option<&HashMap<String, Resource>>,
+        previous: Option<(&Self, &HashMap<String, Resource>)>,
     ) -> io::Result<()> {
+        // A ladder change cannot affect the listing. Reuse its complete
+        // representations only when all inputs to the JSON still match.
+        if let Some((old, cache)) = previous
+            && self.directories == old.directories
+            && self
+                .photos
+                .iter()
+                .map(|(path, p)| (path, p.landscape()))
+                .eq(old.photos.iter().map(|(path, p)| (path, p.landscape())))
+        {
+            routes.extend(
+                cache
+                    .iter()
+                    .filter(|(path, _)| path.starts_with("/images/"))
+                    .map(|(path, res)| (path.clone(), res.clone())),
+            );
+            return Ok(());
+        }
         for (folder, entries) in &self.directories {
             let files = entries
                 .iter()
@@ -77,7 +95,7 @@ impl Library {
             let json = serde_json::to_string(&files)?.replace('<', "\\u003c");
             let path = format!("/images/{}", encoded(folder));
             let listing = Resource::refresh_text(
-                previous.and_then(|old| old.get(&path)),
+                previous.and_then(|(_, cache)| cache.get(&path)),
                 "application/json",
                 "no-store",
                 json.into(),
@@ -123,11 +141,10 @@ impl Library {
                     continue;
                 }
                 let mut tile = json!({
-                    "src": format!("images/{}", encoded(&path)),
+                    "src": format!("images/{}?v={}", encoded(&path), &photo.revision(&path)[..32]),
                     "w": photo.width,
                     "h": photo.height,
                 });
-                self.version(&mut tile["src"]);
                 annotate(&mut tile, &name);
                 found.push(tile);
             }

@@ -1,4 +1,4 @@
-//! Original completion checks chunk boundaries and coded frame headers.
+//! Original completion checks chunk boundaries and coded frame payloads.
 //! Derivatives additionally require a decoded, static image without EXIF.
 use image_webp::{WebPDecoder, vp8::Vp8Decoder};
 use std::{fs::File, io::Cursor, os::unix::fs::FileExt};
@@ -55,7 +55,40 @@ fn chunks(file: &File, start: u64, end: u64, budget: &mut usize, outer: bool) ->
                 let mut prefix = [0; 10];
                 file.read_exact_at(&mut prefix[..len.min(10) as usize], body)
                     .ok()?;
-                dimensions(tag, len, &prefix)?;
+                let size = dimensions(tag, len, &prefix)?;
+                // A preallocated file can have plausible dimensions before
+                // any compressed data arrives (even a single VP8L signature).
+                // Look for payload at the end of this frame, excluding RIFF
+                // padding, headers and VP8's first partition. Encoders can
+                // finish with zero bytes. Longer zero tails are ambiguous
+                // without a close or move event, so defer those originals.
+                let (data, window) = if tag == b"VP8L" {
+                    (5, 2)
+                } else {
+                    let bits = u32::from_le_bytes([prefix[0], prefix[1], prefix[2], 0]);
+                    (10 + (bits >> 5), 3)
+                };
+                let count = (len - data).min(window);
+                let mut tail = [0; 3];
+                file.read_exact_at(&mut tail[..count as usize], limit - u64::from(count))
+                    .ok()?;
+                if tail == [0; 3] {
+                    return None;
+                }
+                if outer && tag == b"VP8L" && len <= 64 * 1024 && size.0 <= 256 && size.1 <= 256 {
+                    // For small lossless frames even the final byte can
+                    // distinguish a complete pixel from an unfinished one.
+                    // Isolate the frame so metadata and canvas size cannot
+                    // influence this check. Never decode animation frames.
+                    let mut bytes = vec![0; 20 + (len + len % 2) as usize];
+                    bytes[..12].copy_from_slice(b"RIFF\0\0\0\0WEBP");
+                    bytes[4..8].copy_from_slice(&(12 + len + len % 2).to_le_bytes());
+                    bytes[12..20].copy_from_slice(&header);
+                    file.read_exact_at(&mut bytes[20..], body).ok()?;
+                    if !valid(&bytes, size) {
+                        return None;
+                    }
+                }
                 frame = true;
             }
             b"ANIM" if animation && !control && len == 6 => control = true,

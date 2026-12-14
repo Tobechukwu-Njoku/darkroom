@@ -65,7 +65,10 @@ impl Pages {
     ) -> io::Result<Self> {
         let mut routes = HashMap::new();
         let cached = |path: &str| previous.and_then(|old| old.routes.get(path));
-        photos.listings(&mut routes, previous.map(|old| &old.routes))?;
+        photos.listings(
+            &mut routes,
+            previous.map(|old| (old.photos.as_ref(), &old.routes)),
+        )?;
         let site = Site::new(&content.model, year);
         let page = |path: &str, html: maud::Html| {
             Resource::refresh_text(cached(path), HTML, "no-cache", html.into_string().into())

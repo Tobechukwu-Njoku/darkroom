@@ -467,6 +467,32 @@ mod tests {
     }
 
     #[test]
+    fn presized_webp_prefixes_need_frame_data_beyond_dimensions() -> io::Result<()> {
+        let lossless = include_bytes!("../../tests/fixtures/lossless.webp").as_slice();
+        let lossy = include_bytes!("../../tests/fixtures/lossy.webp").as_slice();
+        // A genuine 1×1 lossless red pixel has four zero dimension bytes.
+        let pixel = [
+            82, 73, 70, 70, 28, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 15, 0, 0, 0, 47, 0, 0, 0,
+            0, 7, 16, 253, 143, 254, 7, 34, 162, 255, 1, 0,
+        ];
+        for bytes in [lossless, lossy, &pixel] {
+            let size = bytes.len() as u64;
+            let mut file = tempfile::tempfile()?;
+            file.set_len(size)?;
+            let mut premature = Vec::new();
+            for (prefix, byte) in bytes.iter().enumerate() {
+                if bytes[prefix..].iter().any(|&b| b != 0) && complete(&file, size) {
+                    premature.push(prefix);
+                }
+                file.write_all(&[*byte])?;
+            }
+            assert!(premature.is_empty(), "published prefixes {premature:?}");
+            assert!(complete(&file, size));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn webp_completion_checks_frame_headers_and_allows_extended_originals() -> io::Result<()> {
         let lossless = include_bytes!("../../tests/fixtures/lossless.webp").as_slice();
         let lossy = include_bytes!("../../tests/fixtures/lossy.webp").as_slice();

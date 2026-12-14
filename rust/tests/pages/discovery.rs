@@ -247,7 +247,7 @@ async fn drop_replace_remove_refreshes_every_encoding_and_portrait() -> std::io:
     let file = dir.join("2-pier--FULL.jpg");
     let path = "/images/featured/2-pier--FULL.jpg";
     let mut previous = get(&app, "/").await;
-    for n in [1, 2, 0] {
+    for n in [1, 2, 6, 0] {
         let mut tags = vec![];
         for encoding in ["identity", "br", "gzip"] {
             tags.push((
@@ -294,6 +294,9 @@ async fn drop_replace_remove_refreshes_every_encoding_and_portrait() -> std::io:
         } else {
             assert_eq!(response.code, 200);
             assert_eq!(response.body, oriented(n));
+            let listing: serde_json::Value =
+                serde_json::from_slice(&get(&app, "/images/featured/").await.body)?;
+            assert_eq!(listing[0]["isLandscape"], n != 6);
             assert_eq!(page.text().matches(path).count(), 2);
             assert!(page.text().contains("alt=\"2 pier\""));
             assert!(
@@ -1084,7 +1087,10 @@ async fn presized_webp_during_curated_overwrite_keeps_warm_cache() -> std::io::R
     let original = include_bytes!("../fixtures/lossy.webp");
     let replacement = include_bytes!("../fixtures/lossless.webp");
     assert_eq!(replacement.len(), 38);
-    check_curated_overwrite("webp", original, replacement, 20, true, (32, 16)).await
+    for pause in [20, 21, 22] {
+        check_curated_overwrite("webp", original, replacement, pause, true, (32, 16)).await?;
+    }
+    Ok(())
 }
 
 async fn check_curated_overwrite(

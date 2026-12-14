@@ -56,6 +56,76 @@ fn warm(root: &Path) -> io::Result<(Config, Library, PathBuf)> {
 }
 
 #[test]
+fn staged_decode_never_grants_serving_authority() -> io::Result<()> {
+    use crate::photos::{Writes, webp::CHECKS};
+    use notify::{
+        Event, EventKind,
+        event::{AccessKind, AccessMode},
+    };
+    let root = tempfile::tempdir()?;
+    let (cfg, warm, _) = warm(root.path())?;
+    let cache = files::root(&cfg.cache_dir)?;
+    let mut both = read_index(&cache)?.1;
+    let path = put(&cfg.cache_dir, &mut both, PATH, 2000, "webp", LARGE)?;
+    let writes = Writes::default();
+    let close = |file| {
+        let event =
+            Event::new(EventKind::Access(AccessKind::Close(AccessMode::Write))).add_path(file);
+        assert!(writes.observe(&cfg.photos_dir, Ok(event)));
+    };
+    CHECKS.set(0);
+    let other = cfg
+        .cache_dir
+        .join(format!("v3-{}-2000.webp", "0".repeat(64)));
+    disk::write(&other, LARGE)?;
+    close(other);
+    assert_eq!(Library::scan(&cfg, Some(&warm), Some(&writes))?, warm);
+    let outside = root.path().join(path.file_name().expect("cache name"));
+    disk::write(&outside, LARGE)?;
+    close(outside.clone());
+    let ignored = Library::scan(&cfg, Some(&warm), Some(&writes))?;
+    assert_eq!(ignored, warm);
+    assert_eq!(CHECKS.get(), 0);
+    let second = put(&cfg.cache_dir, &mut both.clone(), PATH, 2400, "webp", LARGE)?;
+    std::fs::remove_file(&second)?;
+    std::os::unix::fs::symlink(&outside, &second)?;
+    close(second.clone());
+    assert_eq!(Library::scan(&cfg, Some(&warm), Some(&writes))?, warm);
+    assert_eq!(CHECKS.get(), 0, "never follow a staged symlink");
+    std::fs::remove_file(&second)?;
+    disk::write(&second, LARGE)?;
+    close(second);
+    close(path.clone());
+    let staged = Library::scan(&cfg, Some(&warm), Some(&writes))?;
+    assert_eq!(staged.photos, warm.photos);
+    assert_eq!(read_index(&cache)?.1[PATH].variants.len(), 1);
+    assert_eq!(
+        CHECKS.get(),
+        1,
+        "validate one closed, owned WebP while the manifest is unchanged"
+    );
+    CHECKS.set(0);
+    disk::write(cfg.cache_dir.join(INDEX), serde_json::to_vec(&both)?)?;
+    let published = Library::scan(&cfg, Some(&staged), Some(&writes))?;
+    assert_eq!(published.photos[PATH].variants.len(), 2);
+    assert_eq!(
+        CHECKS.get(),
+        0,
+        "first manifest addition repeated the staged decode"
+    );
+
+    let mut damaged = LARGE.to_vec();
+    damaged[100] ^= 1;
+    disk::write(&path, damaged)?;
+    let rejected = Library::scan(&cfg, Some(&staged), Some(&writes))?;
+    assert_eq!(
+        rejected.photos, warm.photos,
+        "fresh hash required after staging"
+    );
+    Ok(())
+}
+
+#[test]
 fn readded_webp_rechecks_bytes_and_geometry_without_redecoding() -> io::Result<()> {
     use crate::photos::webp::CHECKS;
     let root = tempfile::tempdir()?;

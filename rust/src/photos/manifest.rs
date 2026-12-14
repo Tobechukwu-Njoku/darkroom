@@ -107,7 +107,56 @@ impl Library {
         previous: Option<&Self>,
         writes: Option<&super::Writes>,
     ) -> io::Result<Self> {
-        Self::scan_with(cfg, previous, writes, |file| metadata::dimensions(file))
+        let candidate = writes.and_then(super::Writes::take_candidate);
+        let mut library =
+            Self::scan_with(cfg, previous, writes, |file| metadata::dimensions(file))?;
+        // A producer may finish a derivative well before it commits the
+        // manifest. Only spend spare work on a no-change scan, outside the
+        // producer lock. A lost hint costs a normal decode on admission.
+        if let Some(path) = candidate
+            && path.parent() == Some(library.cache.as_path())
+            && let Some(name) = path.file_name().and_then(|s| s.to_str())
+            && Some(&library) == previous
+        {
+            library.precheck(name);
+        }
+        Ok(library)
+    }
+
+    fn precheck(&mut self, name: &str) {
+        let Some((key, width)) = name
+            .strip_prefix("v3-")
+            .and_then(|s| s.strip_suffix(".webp"))
+            .and_then(|s| s.split_once('-'))
+        else {
+            return;
+        };
+        let Some(w) = width.parse::<u32>().ok().filter(|w| LADDER.contains(w)) else {
+            return;
+        };
+        if key.len() != 64 || width != w.to_string() {
+            return;
+        }
+        let Some((_, photo)) = self
+            .photos
+            .iter()
+            .find(|(path, p)| p.width > 0 && source_key(path, p.source) == key)
+        else {
+            return;
+        };
+        if photo.variants.iter().any(|v| v.file == name) {
+            return;
+        }
+        let Ok(mut file) = files::root(&self.cache).and_then(|dir| files::open(&dir, name, false))
+        else {
+            return;
+        };
+        let Ok(stamp) = Stamp::read(&file) else {
+            return;
+        };
+        // The history holds only content and dimensions. Even a successful
+        // precheck grants no authority to serve this file or change the page.
+        let _ = check_webp(&mut file, stamp, photo.fit(w), None, &mut self.decoded);
     }
 
     fn scan_with(
@@ -459,31 +508,7 @@ fn verify(
         return Ok(stamp);
     }
     if variant.format == "webp" {
-        // Read, hash and validate one bounded snapshot. Never pass mutable
-        // file-backed input to a decoder after inspecting its dimensions.
-        let length = usize::try_from(stamp.size)
-            .ok()
-            .filter(|n| *n <= 32 * 1024 * 1024)
-            .ok_or(io::ErrorKind::InvalidData)?;
-        let mut bytes = vec![0; length];
-        file.read_exact(&mut bytes)?;
-        let check = DecodedWebp {
-            hash: Sha256::digest(&bytes).into(),
-            size,
-        };
-        let known = decoded.contains(&check);
-        if hex(&check.hash) != variant.hash
-            || (!known && !super::webp::valid(&bytes, size))
-            || Stamp::read(&file)? != stamp
-        {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        if !known {
-            if decoded.len() == 256 {
-                decoded.pop_front();
-            }
-            decoded.push_back(check);
-        }
+        check_webp(&mut file, stamp, size, Some(&variant.hash), decoded)?;
         return Ok(stamp);
     }
     let mut reader = BufReader::new(&file);
@@ -509,6 +534,41 @@ fn verify(
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(stamp)
+}
+
+fn check_webp(
+    file: &mut File,
+    stamp: Stamp,
+    size: (u32, u32),
+    expected: Option<&str>,
+    decoded: &mut VecDeque<DecodedWebp>,
+) -> io::Result<()> {
+    // Read, hash and validate one bounded snapshot. Never pass mutable
+    // file-backed input to a decoder after inspecting its dimensions.
+    let length = usize::try_from(stamp.size)
+        .ok()
+        .filter(|n| *n <= 32 * 1024 * 1024)
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let mut bytes = vec![0; length];
+    file.read_exact(&mut bytes)?;
+    let check = DecodedWebp {
+        hash: Sha256::digest(&bytes).into(),
+        size,
+    };
+    let known = decoded.contains(&check);
+    if expected.is_some_and(|hash| hex(&check.hash) != hash)
+        || (!known && !super::webp::valid(&bytes, size))
+        || Stamp::read(file)? != stamp
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    if !known {
+        if decoded.len() == 256 {
+            decoded.pop_front();
+        }
+        decoded.push_back(check);
+    }
+    Ok(())
 }
 
 fn persist(cache: &File, bytes: &[u8], original: Option<Stamp>) -> io::Result<()> {

@@ -2,7 +2,7 @@
 //! The inotify callback only records events. File I/O stays on the scan worker.
 use std::{
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -30,6 +30,9 @@ pub(crate) struct Writes {
     paths: Mutex<HashMap<String, State>>,
     retry: AtomicBool,
     cache_busy: AtomicBool,
+    // At most one optional precheck per coalesced batch. This is never a
+    // source of manifest entries or a substitute for reconciliation.
+    candidate: Mutex<Option<PathBuf>>,
 }
 
 impl Writes {
@@ -47,6 +50,19 @@ impl Writes {
             paths.clear();
         }
         for path in &event.paths {
+            let finished = event.kind == close
+                || (matches!(
+                    event.kind,
+                    EventKind::Modify(ModifyKind::Name(RenameMode::To | RenameMode::Both))
+                ) && event.paths.last() == Some(path));
+            if finished
+                && path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.starts_with("v3-") && s.strip_suffix(".webp").is_some())
+            {
+                *self.candidate.lock().expect("cache candidate") = Some(path.clone());
+            }
             let Some(name) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
                 continue;
             };
@@ -59,16 +75,7 @@ impl Writes {
                 paths.retain(|key, _| !Path::new(key).starts_with(name));
             }
             if is_image(name) {
-                if event.kind == close
-                    || matches!(
-                        event.kind,
-                        EventKind::Modify(ModifyKind::Name(RenameMode::To))
-                    )
-                    || (matches!(
-                        event.kind,
-                        EventKind::Modify(ModifyKind::Name(RenameMode::Both))
-                    ) && event.paths.last() == Some(path))
-                {
+                if finished {
                     paths.insert(name.to_owned(), State::Complete);
                 } else if matches!(event.kind, EventKind::Modify(ModifyKind::Data(_))) {
                     paths.remove(name);
@@ -76,6 +83,10 @@ impl Writes {
             }
         }
         true
+    }
+
+    pub(super) fn take_candidate(&self) -> Option<PathBuf> {
+        self.candidate.lock().expect("cache candidate").take()
     }
 
     pub(super) fn ready(
