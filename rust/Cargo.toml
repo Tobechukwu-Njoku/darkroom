@@ -11,6 +11,13 @@ publish = false
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal"] }
 tracing = "0.1.44"
+# The content model, and the no-script check's validation of the speculation-rules block's body (§7).
+# `preserve_order` keeps object key order as inserted, which is what makes the content model
+# serialise byte-identically to Node's `JSON.stringify(model, null, 2)` (checklist item 15).
+serde_json = { version = "1", features = ["preserve_order"] }
+# WHATWG URL parsing, so a social link is validated and normalised exactly as `new URL(raw).href`
+# does in the Node server (checklist item 11).
+url = { version = "2.5.9", default-features = false }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"] }
 
 [dev-dependencies]
@@ -19,11 +26,10 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # real insertion modes and foreign-content rules. `markup5ever_rcdom` is html5ever's own minimal DOM.
 html5ever = "0.40.1"
 markup5ever_rcdom = "0.40.1"
-# Validates the speculation-rules block's body (§7): a block whose JSON does not parse is ignored by the
-# browser, which is a prerendering regression rather than a script, but still a silent one.
-serde_json = "1"
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
+# Temporary CONFIG_DIR trees for the content.json override tests.
+tempfile = "3"
 
 [lints.rust]
 unsafe_code = "forbid"

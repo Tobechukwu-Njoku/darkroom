@@ -86,6 +86,21 @@ photos/
 | `TRUST_PROXY` | `false` | Set `true` behind Traefik, Pangolin, nginx or Caddy so rate limiting sees visitors' real addresses |
 | `PORT` | `8080` | Port inside the container |
 
+### Settings the Rust server adds
+
+The rewrite in `rust/` reads these as well; the published image ignores them. They are listed
+here so that this table, `.env.example`, `unraid/Darkroom.xml` and the code describe one set of
+settings — `rust/tests/docs_sync.rs` fails when they drift apart.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `HSTS_ENABLED` | `false` | Sends `Strict-Transport-Security`. Leave it off unless every site is HTTPS-only: a wrong `max-age` sticks in browsers |
+| `EARLY_HINTS` | `false` | Sends `103 Early Hints` for the stylesheet and the font |
+| `ENCODE_CONCURRENCY` | `2` | How many photos are encoded at once in the background |
+| `TRUST_PROXY_HOPS` | `1` | How many proxies to skip from the right of `X-Forwarded-For` |
+| `TRUSTED_PROXIES` | loopback, RFC 1918, `fc00::/7` | The peers whose forwarded headers are believed at all, as a CIDR list. Empty trusts none, which makes `TRUST_PROXY` do nothing |
+| `PUID`, `PGID` | *(unset)* | Run as this user and group; applied only when the container starts as root |
+
 Gallery IDs are `featured`, `fauna`, `people`, `landscape`, `urban` and `film`; each has its
 own layout.
 

@@ -1,0 +1,540 @@
+//! The content model: what `server.js` builds in `buildContent()` and serves from `/content.js`.
+//!
+//! This is the contract both servers have to agree on, so it is built to serialise **byte for
+//! byte** like `JSON.stringify(model, null, 2)` (checklist item 15, and `ci/content-diff.sh`
+//! compares the two live). Three things make that work:
+//!
+//! - the model is a [`serde_json::Value`] with `preserve_order`, so key order is insertion order
+//!   exactly as JavaScript object literals give it;
+//! - each category is the **value out of `defaults.json`**, with `title` and `tagline` replaced in
+//!   place, because `{...def, title, tagline}` keeps a key's original position and the photo
+//!   objects carry per-photo keys (`caption`, `full`, `isolate`, `feature`) in a fixed order;
+//! - `serde_json::to_string_pretty` indents with two spaces and prints integers plainly, which is
+//!   what `JSON.stringify(…, null, 2)` does for this model.
+//!
+//! The model has no photos in it for a gallery that has its own: the Node page replaces the
+//! placeholders by scanning folders in the browser, and the rewrite replaces them while rendering.
+//! `autoScanFolders` is kept in the JSON so the two serialisations match.
+
+use std::sync::LazyLock;
+
+use serde_json::{Map, Value, json};
+
+use crate::config::{Config, SOCIAL_TYPES, social_url};
+use crate::photos::Photos;
+
+/// `defaults.json`, embedded. The one copy both the galleries and their placeholder photos come
+/// from, so a gallery renamed here needs no code change.
+pub const DEFAULTS_JSON: &str = include_str!("../../defaults.json");
+
+static DEFAULTS: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(DEFAULTS_JSON).expect("defaults.json is embedded and must parse")
+});
+
+/// The gallery ids `defaults.json` defines, in its own order.
+///
+/// # Panics
+///
+/// Never in a built binary: `defaults.json` is embedded, and a shape without `categories[].id`
+/// would fail every test in this module.
+#[must_use]
+pub fn default_gallery_ids() -> Vec<&'static str> {
+    DEFAULTS["categories"]
+        .as_array()
+        .expect("defaults.json categories")
+        .iter()
+        .map(|c| c["id"].as_str().expect("gallery id"))
+        .collect()
+}
+
+/// Something worth saying out loud at startup. Returned rather than logged so a test can count
+/// them — checklist item 16 asks for *exactly one* warning, which a log line cannot assert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Diagnostic {
+    /// `GALLERIES` named no gallery that exists, so every gallery is shown instead. Node emits
+    /// `categories: []` here and the page goes blank; this is the fix for checklist item 13.
+    NoKnownGalleries(String),
+    /// Nothing has photos and `SHOW_PLACEHOLDERS` is off, so placeholders are shown anyway.
+    /// Node's own fallback, with Node's own wording.
+    AllGalleriesEmpty,
+    /// A `content.js` is still mounted. Design §5.1: warn once, naming the path, and ignore it.
+    LegacyContentJs(String),
+    /// `$CONFIG_DIR/content.json` replaced part of the model.
+    ContentJsonApplied(String),
+}
+
+impl Diagnostic {
+    /// Whether this is a warning or merely worth recording. Checklist item 16 counts `WARN`
+    /// lines, so an override that was *used as intended* must not be one.
+    #[must_use]
+    pub fn is_warning(&self) -> bool {
+        !matches!(self, Self::ContentJsonApplied(_))
+    }
+}
+
+impl std::fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoKnownGalleries(raw) => write!(
+                f,
+                "GALLERIES={raw:?} names no gallery that exists: showing every gallery so the site still renders"
+            ),
+            Self::AllGalleriesEmpty => f.write_str(
+                "No photos found and SHOW_PLACEHOLDERS is off: showing placeholders so the site still renders.",
+            ),
+            Self::LegacyContentJs(path) => write!(
+                f,
+                "{path} is no longer read; port it to config/content.json (see README)"
+            ),
+            Self::ContentJsonApplied(path) => write!(f, "{path} overrides the generated content"),
+        }
+    }
+}
+
+/// Why the server refuses to start.
+#[derive(Debug)]
+pub enum ContentError {
+    /// `content.json` could not be read.
+    Unreadable {
+        /// The file.
+        path: String,
+        /// The I/O error.
+        source: std::io::Error,
+    },
+    /// `content.json` is not valid JSON.
+    Malformed {
+        /// The file.
+        path: String,
+        /// The parse error, with its line and column.
+        source: serde_json::Error,
+    },
+    /// `content.json` parsed, but its top level is not an object.
+    NotAnObject {
+        /// The file.
+        path: String,
+    },
+}
+
+impl std::fmt::Display for ContentError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable { path, source } => write!(f, "cannot read {path}: {source}"),
+            Self::Malformed { path, source } => write!(f, "{path} is not valid JSON: {source}"),
+            Self::NotAnObject { path } => {
+                write!(
+                    f,
+                    "{path} must hold a JSON object, like the model it replaces"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for ContentError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Unreadable { source, .. } => Some(source),
+            Self::Malformed { source, .. } => Some(source),
+            Self::NotAnObject { .. } => None,
+        }
+    }
+}
+
+/// The content model and whatever the server should say about how it was built.
+#[derive(Debug, Clone)]
+pub struct Content {
+    /// The model itself.
+    pub model: Value,
+    /// Warnings to log once, at startup.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Content {
+    /// `window.PORTFOLIO = <model>;\n` — the body `/content.js` serves today, which is what the
+    /// live differ compares. The route is retired once pages are rendered server-side.
+    ///
+    /// # Panics
+    ///
+    /// Never: the model is built from values that serialise infallibly.
+    #[must_use]
+    pub fn to_content_js(&self) -> String {
+        let json = serde_json::to_string_pretty(&self.model).expect("a JSON model serialises");
+        format!("window.PORTFOLIO = {json};\n")
+    }
+}
+
+/// Builds the model from the environment, then lets `$CONFIG_DIR/content.json` override it.
+///
+/// A `content.json` that is present but unreadable, unparseable or not an object stops the server:
+/// design §5.1 chose a loud failure at startup over today's silently broken page in the browser.
+/// Keys it does set replace the generated value for that key outright; keys it leaves out keep
+/// theirs, so a file holding only `{"name": "…"}` is a rename and nothing else.
+///
+/// # Errors
+///
+/// [`ContentError`] when `content.json` exists and cannot be used.
+pub fn load(cfg: &Config, photos: &dyn Photos) -> Result<Content, ContentError> {
+    let mut content = build(cfg, photos);
+
+    let legacy = cfg.legacy_content_js();
+    if legacy.exists() {
+        content
+            .diagnostics
+            .push(Diagnostic::LegacyContentJs(legacy.display().to_string()));
+    }
+
+    let override_path = cfg.content_json();
+    if override_path.exists() {
+        let path = override_path.display().to_string();
+        let text =
+            std::fs::read_to_string(&override_path).map_err(|source| ContentError::Unreadable {
+                path: path.clone(),
+                source,
+            })?;
+        let parsed: Value =
+            serde_json::from_str(&text).map_err(|source| ContentError::Malformed {
+                path: path.clone(),
+                source,
+            })?;
+        let Value::Object(fields) = parsed else {
+            return Err(ContentError::NotAnObject { path });
+        };
+        let Value::Object(model) = &mut content.model else {
+            unreachable!("the generated model is always an object")
+        };
+        for (key, value) in fields {
+            model.insert(key, value);
+        }
+        content
+            .diagnostics
+            .push(Diagnostic::ContentJsonApplied(path));
+    }
+
+    Ok(content)
+}
+
+/// The model `buildContent()` builds, with no override applied.
+#[must_use]
+pub fn build(cfg: &Config, photos: &dyn Photos) -> Content {
+    let mut diagnostics = Vec::new();
+    let known = default_gallery_ids();
+
+    let ids: Vec<String> = if cfg.galleries.none_known() {
+        // Checklist item 13: Node leaves `categories` empty here and the page never renders.
+        diagnostics.push(Diagnostic::NoKnownGalleries(cfg.galleries_raw_display()));
+        known.iter().map(|id| (*id).to_owned()).collect()
+    } else {
+        cfg.galleries.ids().to_vec()
+    };
+
+    let by_id: Vec<(&str, &Value)> =
+        DEFAULTS["categories"]
+            .as_array()
+            .map_or_else(Vec::new, |cats| {
+                cats.iter()
+                    .filter_map(|c| Some((c["id"].as_str()?, c)))
+                    .collect()
+            });
+
+    let galleries: Vec<(Value, bool)> = ids
+        .iter()
+        .filter_map(|id| {
+            let def = by_id.iter().find(|(known, _)| known == id)?.1;
+            let mut category = def.clone();
+            if let Value::Object(fields) = &mut category {
+                let over = cfg.gallery_override(id);
+                if let Some(title) = over.and_then(|o| o.title.clone()) {
+                    fields.insert("title".to_owned(), Value::String(title));
+                }
+                if let Some(tagline) = over.and_then(|o| o.tagline.clone()) {
+                    fields.insert("tagline".to_owned(), Value::String(tagline));
+                }
+            }
+            let has_photos = !photos.images_in(id).is_empty();
+            Some((category, has_photos))
+        })
+        .collect();
+
+    let mut categories: Vec<Value> = galleries
+        .iter()
+        .filter(|(_, has_photos)| cfg.show_placeholders || *has_photos)
+        .map(|(c, _)| c.clone())
+        .collect();
+    if categories.is_empty() {
+        diagnostics.push(Diagnostic::AllGalleriesEmpty);
+        categories = galleries.into_iter().map(|(c, _)| c).collect();
+    }
+
+    let mut about = Map::new();
+    about.insert("photo".to_owned(), json!(about_photo(cfg, photos)));
+    about.insert("bio".to_owned(), json!(cfg.about_bio));
+    about.insert("location".to_owned(), json!(cfg.about_location));
+
+    let socials: Vec<Value> = SOCIAL_TYPES
+        .iter()
+        .filter_map(|kind| {
+            let raw = cfg.social(kind);
+            let url = social_url(kind, raw)?;
+            Some(json!({ "type": kind, "url": url }))
+        })
+        .collect();
+
+    let mut model = Map::new();
+    model.insert("name".to_owned(), json!(cfg.site_name));
+    model.insert("slogan".to_owned(), json!(cfg.site_slogan));
+    model.insert("about".to_owned(), Value::Object(about));
+    model.insert("socials".to_owned(), Value::Array(socials));
+    model.insert("contact".to_owned(), json!({ "endpoint": "api/contact" }));
+    model.insert("markPlaceholders".to_owned(), json!(cfg.mark_placeholders));
+    model.insert("autoScanFolders".to_owned(), json!(true));
+    model.insert("categories".to_owned(), Value::Array(categories));
+
+    Content {
+        model: Value::Object(model),
+        diagnostics,
+    }
+}
+
+/// `ABOUT_PHOTO` → first image in `about/` → the local placeholder tile.
+///
+/// The path is encoded one segment at a time with `encodeURIComponent`, so a `/` stays a
+/// separator and everything else in a file name — spaces, `#`, `?`, non-ASCII — is escaped.
+fn about_photo(cfg: &Config, photos: &dyn Photos) -> String {
+    let first_about = photos.images_in("about").first().cloned();
+    let profile = if cfg.about_photo.is_empty() {
+        first_about.map_or_else(String::new, |name| format!("about/{name}"))
+    } else {
+        cfg.about_photo.clone()
+    };
+    if profile.is_empty() {
+        return crate::placeholders::PROFILE_TILE.to_owned();
+    }
+    let encoded: Vec<String> = profile.split('/').map(encode_uri_component).collect();
+    format!("images/{}", encoded.join("/"))
+}
+
+/// `encodeURIComponent`: everything but `A-Za-z0-9-_.!~*'()` becomes `%XX`, per UTF-8 byte.
+#[must_use]
+pub fn encode_uri_component(s: &str) -> String {
+    const UNRESERVED: &[u8] = b"-_.!~*'()";
+    let mut out = String::with_capacity(s.len());
+    for byte in s.as_bytes() {
+        if byte.is_ascii_alphanumeric() || UNRESERVED.contains(byte) {
+            out.push(char::from(*byte));
+        } else {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jsenv::Env;
+    use crate::photos::{FixedPhotos, NoPhotos};
+
+    fn build_with(pairs: &[(&str, &str)], photos: &dyn Photos) -> Content {
+        let mut env = Env::empty();
+        for (k, v) in pairs {
+            env.set(k, *v);
+        }
+        let cfg = Config::from_env(&env, &default_gallery_ids());
+        build(&cfg, photos)
+    }
+
+    fn ids(content: &Content) -> Vec<String> {
+        content.model["categories"]
+            .as_array()
+            .expect("categories")
+            .iter()
+            .map(|c| c["id"].as_str().expect("id").to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn defaults_json_has_the_shape_the_model_depends_on() {
+        assert_eq!(
+            default_gallery_ids(),
+            ["featured", "fauna", "people", "landscape", "urban", "film"]
+        );
+        let photos: Vec<&Value> = DEFAULTS["categories"]
+            .as_array()
+            .expect("categories")
+            .iter()
+            .flat_map(|c| c["photos"].as_array().expect("photos"))
+            .collect();
+        assert_eq!(photos.len(), 93, "93 placeholder photos (design §1.4)");
+        for photo in photos {
+            let src = photo["src"].as_str().expect("src");
+            assert!(
+                src.starts_with("assets/placeholders/"),
+                "every placeholder is served from this origin: {src}"
+            );
+            assert!(photo["w"].is_u64() && photo["h"].is_u64());
+        }
+    }
+
+    /// Checklist item 5, through the model.
+    #[test]
+    fn categories_follow_galleries() {
+        let c = build_with(&[("GALLERIES", "film,urban,film")], &NoPhotos);
+        assert_eq!(ids(&c), ["film", "urban", "film"]);
+    }
+
+    /// Checklist item 6, through the model.
+    #[test]
+    fn overrides_replace_title_and_tagline_in_place() {
+        let c = build_with(
+            &[("GALLERIES", "fauna"), ("GALLERY_FAUNA_TITLE", "Wildlife")],
+            &NoPhotos,
+        );
+        let fauna = &c.model["categories"][0];
+        assert_eq!(fauna["title"], json!("Wildlife"));
+        assert_ne!(fauna["tagline"], json!(""), "the default tagline is kept");
+        let keys: Vec<&String> = fauna.as_object().expect("object").keys().collect();
+        assert_eq!(
+            keys,
+            ["id", "title", "tagline", "layout", "photos"],
+            "key order is defaults.json's, which is what byte-identity needs"
+        );
+    }
+
+    /// Checklist item 7.
+    #[test]
+    fn show_placeholders_hides_empty_galleries_until_none_are_left() {
+        let some = FixedPhotos::default().with("film", &["01.jpg"]);
+        let c = build_with(&[("SHOW_PLACEHOLDERS", "false")], &some);
+        assert_eq!(ids(&c), ["film"]);
+        assert_eq!(c.diagnostics, Vec::new());
+
+        let none = build_with(&[("SHOW_PLACEHOLDERS", "off")], &NoPhotos);
+        assert_eq!(ids(&none).len(), 6, "the fallback shows every gallery");
+        assert_eq!(none.diagnostics, [Diagnostic::AllGalleriesEmpty]);
+        assert_eq!(
+            none.diagnostics[0].to_string(),
+            "No photos found and SHOW_PLACEHOLDERS is off: showing placeholders so the site still renders."
+        );
+
+        let on = build_with(&[], &NoPhotos);
+        assert_eq!(ids(&on).len(), 6);
+        assert_eq!(on.diagnostics, Vec::new());
+    }
+
+    /// Checklist item 8.
+    #[test]
+    fn mark_placeholders_toggles_in_the_model() {
+        assert_eq!(
+            build_with(&[], &NoPhotos).model["markPlaceholders"],
+            json!(true)
+        );
+        assert_eq!(
+            build_with(&[("MARK_PLACEHOLDERS", "no")], &NoPhotos).model["markPlaceholders"],
+            json!(false)
+        );
+    }
+
+    /// Checklist item 9.
+    #[test]
+    fn about_photo_follows_its_fallback_chain() {
+        let none = build_with(&[], &NoPhotos);
+        assert_eq!(
+            none.model["about"]["photo"],
+            json!("assets/placeholders/tile-3.svg"),
+            "the last fallback is a local tile, not picsum.photos"
+        );
+
+        let folder = FixedPhotos::default().with("about", &["02-me.jpg", "01-me.jpg"]);
+        let first = build_with(&[], &folder);
+        assert_eq!(
+            first.model["about"]["photo"],
+            json!("images/about/01-me.jpg")
+        );
+
+        let explicit = build_with(
+            &[("ABOUT_PHOTO", " portraits/me and the sea.jpg ")],
+            &folder,
+        );
+        assert_eq!(
+            explicit.model["about"]["photo"],
+            json!("images/portraits/me%20and%20the%20sea.jpg"),
+            "ABOUT_PHOTO wins, and each segment is encoded on its own"
+        );
+
+        let unicode = build_with(&[("ABOUT_PHOTO", "été/a#b?c.jpg")], &NoPhotos);
+        assert_eq!(
+            unicode.model["about"]["photo"],
+            json!("images/%C3%A9t%C3%A9/a%23b%3Fc.jpg")
+        );
+    }
+
+    #[test]
+    fn encode_uri_component_matches_the_javascript_one() {
+        assert_eq!(
+            encode_uri_component("a-b_c.d!e~f*g'h(i)"),
+            "a-b_c.d!e~f*g'h(i)"
+        );
+        assert_eq!(encode_uri_component("a/b c"), "a%2Fb%20c");
+        assert_eq!(encode_uri_component("é"), "%C3%A9");
+        assert_eq!(
+            encode_uri_component("#?&=+$,;:@[]"),
+            "%23%3F%26%3D%2B%24%2C%3B%3A%40%5B%5D"
+        );
+    }
+
+    /// Checklist item 11, through the model: order follows `SOCIAL_TYPES`, invalid links vanish.
+    #[test]
+    fn socials_are_filtered_and_ordered() {
+        let c = build_with(
+            &[
+                ("SOCIAL_EMAIL", "mailto:someone@example.com"),
+                ("SOCIAL_INSTAGRAM", "https://instagram.com/handle"),
+                ("SOCIAL_X", "not a url"),
+            ],
+            &NoPhotos,
+        );
+        assert_eq!(
+            c.model["socials"],
+            json!([
+                { "type": "instagram", "url": "https://instagram.com/handle" },
+                { "type": "email", "url": "mailto:someone@example.com" }
+            ])
+        );
+        assert_eq!(build_with(&[], &NoPhotos).model["socials"], json!([]));
+    }
+
+    /// Checklist item 13: the fix, and its warning.
+    #[test]
+    fn unknown_galleries_fall_back_instead_of_rendering_nothing() {
+        let c = build_with(&[("GALLERIES", "nope")], &NoPhotos);
+        assert_eq!(ids(&c).len(), 6);
+        assert_eq!(
+            c.diagnostics,
+            [Diagnostic::NoKnownGalleries("nope".to_owned())]
+        );
+    }
+
+    #[test]
+    fn the_model_serialises_like_json_stringify() {
+        let c = build_with(
+            &[
+                ("GALLERIES", "fauna"),
+                ("SITE_NAME", "Ada \"Ada\" Lovelace"),
+            ],
+            &NoPhotos,
+        );
+        let js = c.to_content_js();
+        assert!(
+            js.starts_with("window.PORTFOLIO = {\n  \"name\": \"Ada \\\"Ada\\\" Lovelace\",\n")
+        );
+        assert!(js.ends_with("};\n"));
+        assert!(
+            js.contains("\n  \"socials\": [],\n"),
+            "an empty array stays on one line"
+        );
+        assert!(js.contains("\n          \"src\": \"assets/placeholders/"));
+    }
+}

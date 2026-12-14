@@ -2,3 +2,13 @@
 # requests each from the running release build; both require a 2xx and run the no-script check
 # (tests/no_script.rs) over the response. A PR that adds a route adds it here.
 /healthz
+# Retired with the pre-rendered pages (design §5.1); it exists only so the two servers' content
+# models can be diffed live (checklist item 15, ci/content-diff.sh).
+/content.js
+# The placeholder tiles, embedded in the binary (ci/gen-placeholders.py).
+/assets/placeholders/tile-1.svg
+/assets/placeholders/tile-2.svg
+/assets/placeholders/tile-3.svg
+/assets/placeholders/tile-4.svg
+/assets/placeholders/tile-5.svg
+/assets/placeholders/tile-6.svg
