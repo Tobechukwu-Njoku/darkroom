@@ -1,0 +1,200 @@
+//! Only offer variants when the open source still matches the rendered snapshot.
+use std::{
+    fs::File,
+    io::{self, Read},
+};
+
+use axum::{
+    body::Body,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
+use percent_encoding::percent_decode_str;
+
+use super::{
+    Library,
+    files::{self, Stamp},
+    manifest::{LADDER, Photo, digest, source_key},
+};
+use crate::{jsenv::js_trim, representation::Resource};
+
+pub(crate) fn decode_path(path: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        // percent_decode_str passes malformed escapes through literally.
+        if part.split('%').skip(1).any(|tail| {
+            !tail
+                .as_bytes()
+                .get(..2)
+                .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
+        }) {
+            return None;
+        }
+        let name = percent_decode_str(part).decode_utf8().ok()?;
+        if name.starts_with('.') || name.contains(['/', '\\', '\0']) {
+            return None;
+        }
+        parts.push(name);
+    }
+    Some(parts.join("/"))
+}
+
+fn width(query: &str) -> u32 {
+    let Some((_, raw)) = url::form_urlencoded::parse(query.as_bytes()).find(|(key, _)| key == "w")
+    else {
+        return 1600;
+    };
+    let raw = js_trim(&raw);
+    let digits = raw.strip_prefix(['+', '-']).unwrap_or(raw);
+    let value = digits
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .fold(0u32, |n, b| (10 * n + u32::from(b - b'0')).min(4000));
+    if value == 0 {
+        1600
+    } else if raw.starts_with('-') {
+        100
+    } else {
+        value.max(100)
+    }
+}
+
+fn snapped(query: &str) -> u32 {
+    let w = width(query);
+    LADDER.into_iter().find(|&rung| rung >= w).unwrap_or(w)
+}
+
+fn mime(path: &str) -> &'static str {
+    match path
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        _ => "image/jpeg",
+    }
+}
+
+struct Selected {
+    file: File,
+    stamp: Stamp,
+    mime: &'static str,
+    tag: String,
+}
+
+impl Library {
+    pub(crate) fn contains(&self, path: &str) -> bool {
+        self.photos.contains_key(path)
+    }
+    fn select(&self, path: &str, query: &str) -> Option<Selected> {
+        let file = files::source(&self.root, path).ok()?;
+        let stamp = Stamp::read(&file).ok()?;
+        // A direct link can arrive before the debounce timer fires. Never
+        // serve stale derivatives or return 304 for the previous occupant.
+        let variants = self
+            .photos
+            .get(path)
+            .filter(|photo| photo.source == stamp)
+            .map_or(&[][..], |photo| photo.variants.as_slice());
+        let w = snapped(query);
+        for variant in variants.iter().filter(|v| v.w >= w) {
+            if let Ok(file) = files::source(&self.cache, &variant.file)
+                && let Ok(stamp) = Stamp::read(&file)
+                && Some(stamp) == variant.stamp
+            {
+                return Some(Selected {
+                    file,
+                    stamp,
+                    mime: mime(&variant.file),
+                    tag: variant.hash.clone(),
+                });
+            }
+        }
+        Some(Selected {
+            file,
+            stamp,
+            mime: mime(path),
+            tag: format!("{}-{w}", source_key(path, stamp)),
+        })
+    }
+
+    pub(crate) async fn serve(
+        self: std::sync::Arc<Self>,
+        path: String,
+        query: String,
+        request: &HeaderMap,
+        head: bool,
+    ) -> Option<Response> {
+        let selected = tokio::task::spawn_blocking(move || self.select(&path, &query))
+            .await
+            .ok()??;
+        let mut response = Resource::photo(selected.mime, selected.stamp.size, &selected.tag)
+            .respond(request, StatusCode::OK, head);
+        if !head && response.status() == StatusCode::OK {
+            *response.body_mut() = stream(selected.file, selected.stamp);
+        }
+        Some(response)
+    }
+}
+
+impl Photo {
+    // Cache-bust both the preload and the image when this generation changes,
+    // including a newly available representation on an otherwise unchanged source.
+    pub(super) fn revision(&self, path: &str) -> String {
+        digest(&serde_json::to_vec(&(path, self)).expect("serializable photo"))
+    }
+}
+
+// Keep original-size transfers bounded. Abort an in-place edit instead of
+// completing a mixed body under the previous strong validator.
+fn stream(file: File, stamp: Stamp) -> Body {
+    Body::from_stream(futures_util::stream::try_unfold(
+        (file, stamp.size),
+        move |(mut file, left)| async move {
+            if left == 0 {
+                return Ok::<_, io::Error>(None);
+            }
+            tokio::task::spawn_blocking(move || {
+                let mut buf = vec![0; usize::try_from(left.min(128 * 1024)).expect("bounded")];
+                file.read_exact(&mut buf)?;
+                if Stamp::read(&file)? != stamp {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                let remaining = left - buf.len() as u64;
+                Ok(Some((buf, (file, remaining))))
+            })
+            .await?
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parse_int_then_clamp_then_snap_up() {
+        for (query, parsed, rung) in [
+            ("", 1600, 1600),
+            ("w=0", 1600, 1600),
+            ("w=-0", 1600, 1600),
+            ("w=abc", 1600, 1600),
+            ("w=50", 100, 400),
+            ("w=-10", 100, 400),
+            ("w=9999", 4000, 4000),
+            ("w=400", 400, 400),
+            ("w=401", 401, 800),
+            ("w=1400", 1400, 1600),
+            ("w=2401", 2401, 2401),
+            ("w=1200.9&w=42", 1200, 1200),
+            ("w=%EF%BB%BF%2B801px", 801, 1200),
+            ("w=9999999999999999999", 4000, 4000),
+        ] {
+            assert_eq!((width(query), snapped(query)), (parsed, rung), "{query}");
+        }
+    }
+}

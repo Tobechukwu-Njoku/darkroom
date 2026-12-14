@@ -1,0 +1,192 @@
+//! Keep the Node-compatible content model intact for content-js. Apply the
+//! browser's scanFolders merge only to the rendered copy of the model.
+use std::collections::{HashMap, HashSet};
+use std::io;
+
+use serde_json::{Value, json};
+
+use super::{DEFAULT_COLLATOR, DirPhotos, Library, Photos, decode_path};
+use crate::{content::encode_uri_component, representation::Resource};
+
+pub(crate) fn encoded(path: &str) -> String {
+    path.split('/')
+        .map(encode_uri_component)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn local_path(src: &str) -> Option<String> {
+    let path = src
+        .strip_prefix('/')
+        .unwrap_or(src)
+        .strip_prefix("images/")?;
+    decode_path(path.split(['?', '#']).next()?)
+}
+
+impl Photos for Library {
+    fn images_in(&self, folder: &str) -> Vec<String> {
+        let Some(entries) = self.directories.get(folder) else {
+            return vec![];
+        };
+        let mut names: Vec<_> = entries
+            .iter()
+            .filter(|(name, _)| self.photos.contains_key(&format!("{folder}/{name}")))
+            .map(|(name, _)| name.clone())
+            .collect();
+        let order = DirPhotos::with_locale(&self.root, self.locale.as_deref());
+        let collator = order.collator.as_deref().unwrap_or(&DEFAULT_COLLATOR);
+        names.sort_by(|a, b| collator.compare(a, b));
+        names
+    }
+}
+
+impl Library {
+    pub(crate) fn listings(&self, routes: &mut HashMap<String, Resource>) -> io::Result<()> {
+        for (folder, entries) in &self.directories {
+            let files = entries
+                .iter()
+                .map(|(name, dir)| {
+                    let path = if folder.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{folder}/{name}")
+                    };
+                    let landscape = self
+                        .photos
+                        .get(&path)
+                        .is_some_and(super::manifest::Photo::landscape);
+                    json!({
+                        "name": name,
+                        "type": if *dir { "directory" } else { "file" },
+                        "isLandscape": landscape,
+                    })
+                })
+                .collect::<Vec<_>>();
+            // The script inventory also parses JSON as HTML. Keep filenames data
+            // even if someone opens the response with the wrong content type.
+            let json = serde_json::to_string(&files)?.replace('<', "\\u003c");
+            let listing = Resource::text("application/json", "no-store", json.into())?;
+            let path = format!("/images/{}", encoded(folder));
+            if !folder.is_empty() {
+                routes.insert(format!("{path}/"), listing.clone());
+            }
+            routes.insert(path, listing);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn populate(&self, model: &mut Value) {
+        let auto = model["autoScanFolders"] == true;
+        for category in model["categories"]
+            .as_array_mut()
+            .expect("validated categories")
+        {
+            let id = category["id"].as_str().expect("validated id").to_owned();
+            let photos = category["photos"].as_array_mut().expect("validated photos");
+            let mut configured = HashSet::new();
+            for photo in photos.iter_mut() {
+                if let Some(path) = self.version(&mut photo["src"]) {
+                    configured.insert(path);
+                }
+            }
+            if !auto {
+                continue;
+            }
+            let mut found = vec![];
+            for name in self.images_in(&id) {
+                let path = format!("{id}/{name}");
+                let photo = &self.photos[&path];
+                if photo.width == 0 || configured.contains(&path) {
+                    continue;
+                }
+                let mut tile = json!({
+                    "src": format!("images/{}", encoded(&path)),
+                    "w": photo.width,
+                    "h": photo.height,
+                });
+                self.version(&mut tile["src"]);
+                annotate(&mut tile, &name);
+                found.push(tile);
+            }
+            if !found.is_empty() {
+                photos.retain(|photo| photo["placeholder"] != true);
+                photos.extend(found);
+            }
+        }
+        let about = &mut model["about"];
+        if let Some(path) = self.version(&mut about["photo"]) {
+            let photo = &self.photos[&path];
+            if photo.width > 0 {
+                about["w"] = json!(photo.width);
+                about["h"] = json!(photo.height);
+            }
+        } else if about["photo"]
+            .as_str()
+            .is_some_and(|s| s.trim_start_matches('/').starts_with("images/"))
+        {
+            about["photo"] = json!(crate::placeholders::PROFILE_TILE);
+        }
+    }
+
+    fn version(&self, src: &mut Value) -> Option<String> {
+        let url = src.as_str()?;
+        let path = local_path(url)?;
+        let photo = self.photos.get(&path)?;
+        let (url, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
+        let sep = if url.contains('?') { '&' } else { '?' };
+        *src = json!(format!(
+            "{url}{sep}v={}{fragment}",
+            &photo.revision(&path)[..32]
+        ));
+        Some(path)
+    }
+}
+
+// File-name flags are ASCII words after "--". Unknown flags are also
+// removed from alt text, as in the existing scanFolders implementation.
+fn annotate(tile: &mut Value, name: &str) {
+    let mut rest = name.rsplit_once('.').map_or(name, |(base, _)| base);
+    let mut alt = String::new();
+    while let Some((prefix, suffix)) = rest.split_once("--") {
+        alt.push_str(prefix);
+        let end = suffix.bytes().take_while(u8::is_ascii_alphabetic).count();
+        if end == 0 {
+            alt.push('-');
+            rest = &rest[prefix.len() + 1..];
+        } else {
+            let flag = suffix[..end].to_ascii_lowercase();
+            if matches!(flag.as_str(), "full" | "isolate" | "feature") {
+                tile[flag] = json!(true);
+            }
+            rest = &suffix[end..];
+        }
+    }
+    alt.push_str(rest);
+    let words = alt
+        .split(['-', '_'])
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    tile["alt"] = json!(crate::jsenv::js_trim(&words));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flags_and_alt_follow_scan_folders() {
+        let mut tile = json!({});
+        annotate(
+            &mut tile,
+            "03_blue-sky--FULL--feature--isolate--unknown.jpg",
+        );
+        assert_eq!(
+            tile,
+            json!({"alt":"03 blue sky","full":true,"feature":true,"isolate":true})
+        );
+        let mut tile = json!({});
+        annotate(&mut tile, "hill--fuller--featured--isolate2.JPG");
+        assert_eq!(tile, json!({"alt":"hill2","isolate":true}));
+    }
+}

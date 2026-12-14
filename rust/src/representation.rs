@@ -49,6 +49,19 @@ pub(crate) struct Resource {
 }
 
 impl Resource {
+    pub(crate) fn photo(mime: &'static str, size: u64, tag: &str) -> Self {
+        Self {
+            mime,
+            cache: "public, max-age=86400",
+            compressed: None,
+            identity: Variant {
+                bytes: Bytes::new(),
+                tag: format!("\"{tag}\"").parse().expect("hex tag"),
+                length: HeaderValue::from(size),
+                encoding: None,
+            },
+        }
+    }
     pub(crate) fn binary(mime: &'static str, cache: &'static str, bytes: Bytes) -> Self {
         Self {
             mime,

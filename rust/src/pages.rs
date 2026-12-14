@@ -15,8 +15,11 @@ use axum::{
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Config, Content, HEALTHZ_BODY, content, favicon, jsenv::Env, photos::DirPhotos, placeholders,
-    representation::Resource, templates::Site,
+    Config, Content, HEALTHZ_BODY, content, favicon,
+    photos::{self, Library},
+    placeholders,
+    representation::Resource,
+    templates::Site,
 };
 
 const FONT: &[u8] = include_bytes!("../assets/InterVariable.woff2");
@@ -43,6 +46,7 @@ pub(crate) fn tile_path(tile: &placeholders::Tile) -> String {
 
 #[derive(Debug)]
 struct Pages {
+    photos: Arc<Library>,
     model: serde_json::Value,
     year: i32,
     icon: Bytes,
@@ -52,8 +56,9 @@ struct Pages {
 }
 
 impl Pages {
-    fn render(content: Content, year: i32, icon: Bytes) -> io::Result<Self> {
+    fn render(content: Content, year: i32, icon: Bytes, photos: Library) -> io::Result<Self> {
         let mut routes = HashMap::new();
+        photos.listings(&mut routes)?;
         let site = Site::new(&content.model, year);
         let page = |html: maud::Html| Resource::text(HTML, "no-cache", html.into_string().into());
         for (index, category) in site.galleries.iter().enumerate() {
@@ -98,6 +103,7 @@ impl Pages {
             routes.insert(format!("/{}", tile.path), resource);
         }
         Ok(Self {
+            photos: Arc::new(photos),
             model: content.model,
             year,
             icon,
@@ -118,20 +124,29 @@ pub struct AppState {
 
 impl AppState {
     /// # Errors
-    /// Returns an error if pre-compression failed. A bad icon only emits a warning.
+    /// Returns an error if discovery or pre-compression failed. A bad icon only emits a warning.
     pub fn new(cfg: &Config, content: Content, year: i32) -> io::Result<Self> {
         Self::prepare(content, year, Some(cfg))
     }
 
-    pub(crate) fn prepare(content: Content, year: i32, cfg: Option<&Config>) -> io::Result<Self> {
+    pub(crate) fn prepare(
+        mut content: Content,
+        year: i32,
+        cfg: Option<&Config>,
+    ) -> io::Result<Self> {
         let icons = Arc::new(favicon::Loader::default());
         let mut icon = Bytes::from_static(favicon::BUNDLED);
+        let mut photos = Library::default();
         if let Some(cfg) = cfg {
+            photos = Library::scan(cfg, None)?;
+            photos.populate(&mut content.model);
             icon = icons.load(&cfg.config_dir.join("favicon.png"), &icon);
         }
         Ok(Self {
             icons,
-            pages: Arc::new(ArcSwap::from_pointee(Pages::render(content, year, icon)?)),
+            pages: Arc::new(ArcSwap::from_pointee(Pages::render(
+                content, year, icon, photos,
+            )?)),
             hsts: cfg.is_some_and(|cfg| cfg.http.hsts_enabled),
         })
     }
@@ -139,37 +154,78 @@ impl AppState {
     /// Called serially on a blocking worker. A failed rebuild leaves the last good site intact.
     ///
     /// # Errors
-    /// Returns an error if pre-compression failed. A bad icon only emits a warning.
+    /// Returns an error if discovery or pre-compression failed. A bad icon only emits a warning.
     pub fn refresh(&self, cfg: &Config, content: Content, year: i32) -> io::Result<()> {
-        let current = self.pages.load();
+        self.rebuild(cfg, Some(content), year)
+    }
+
+    fn rebuild(&self, cfg: &Config, content: Option<Content>, year: i32) -> io::Result<()> {
+        let current = self.pages.load_full();
+        let photos = Library::scan(cfg, Some(&current.photos))?;
+        let mut content = match content {
+            Some(content) => content,
+            None => content::load(cfg, &photos).map_err(io::Error::other)?,
+        };
         let icon = self
             .icons
             .load(&cfg.config_dir.join("favicon.png"), &current.icon);
-        if current.year != year || current.model != content.model || current.icon != icon {
-            self.pages
-                .store(Arc::new(Pages::render(content, year, icon)?));
+        photos.populate(&mut content.model);
+        if current.year == year
+            && current.icon == icon
+            && *current.photos == photos
+            && current.model == content.model
+        {
+            return Ok(());
         }
+        self.pages
+            .store(Arc::new(Pages::render(content, year, icon, photos)?));
         Ok(())
     }
 
-    /// Poll for content, icon and UTC year changes away from request workers. A single
-    /// producer commits generations in order, even if a rebuild takes longer than a tick.
-    pub async fn watch(self, cfg: Config, env: Env) {
-        let photos = DirPhotos::with_locale(cfg.photos_dir.clone(), env.process_locale());
-        drop(env);
-        let inputs = Arc::new((cfg, photos));
+    /// One producer coalesces bursts and polls even on mounts without reliable
+    /// notifications. Reconcile once after installing watches to close the startup gap.
+    pub async fn watch(self, cfg: Config) {
+        use notify::{
+            RecursiveMode::{NonRecursive, Recursive},
+            Watcher,
+        };
+        use std::time::Duration;
+        let wake = Arc::new(tokio::sync::Notify::new());
+        let signal = wake.clone();
+        let watcher = notify::RecommendedWatcher::new(
+            move |event: notify::Result<notify::Event>| {
+                if !matches!(event,Ok(e) if e.kind.is_access()) {
+                    signal.notify_one();
+                }
+            },
+            notify::Config::default().with_follow_symlinks(false),
+        );
+        let _watcher = watcher.map(|mut watcher| {
+            for (root, mode) in [
+                (&cfg.photos_dir, Recursive),
+                (&cfg.config_dir, NonRecursive),
+                (&cfg.cache_dir, NonRecursive),
+            ] {
+                if root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                    let _ = watcher.watch(root, mode);
+                }
+            }
+            watcher
+        });
+        let inputs = Arc::new(cfg);
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-            let inputs = inputs.clone();
+            let cfg = inputs.clone();
             let current = self.clone();
             let result = tokio::task::spawn_blocking(move || {
-                let (cfg, photos) = inputs.as_ref();
-                let content = content::load(cfg, photos).map_err(io::Error::other)?;
-                current.refresh(cfg, content, time::OffsetDateTime::now_utc().year())
+                current.rebuild(&cfg, None, time::OffsetDateTime::now_utc().year())
             })
             .await;
             if let Err(e) = result.unwrap_or_else(|e| Err(io::Error::other(e))) {
                 tracing::warn!("keeping previous pages after refresh failure: {e}");
+            }
+            tokio::select! {
+                () = wake.notified() => tokio::time::sleep(Duration::from_millis(250)).await,
+                () = tokio::time::sleep(Duration::from_secs(30)) => {}
             }
         }
     }
@@ -193,15 +249,43 @@ impl AppState {
 const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 pub(crate) async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
-    // Exact lookup only. No path decoding, filesystem access or reflection of Host.
-    let pages = state.pages.load();
-    let head = request.method() == Method::HEAD;
-    let (resource, status) = match pages.routes.get(request.uri().path()) {
-        None => (&pages.missing, StatusCode::NOT_FOUND),
-        Some(resource) if head || request.method() == Method::GET => (resource, StatusCode::OK),
-        Some(_) => (&pages.wrong_method, StatusCode::METHOD_NOT_ALLOWED),
+    let (request, _) = request.into_parts();
+    let pages = state.pages.load_full();
+    let head = request.method == Method::HEAD;
+    let read = head || request.method == Method::GET;
+    let path = request.uri.path();
+    let image = path.strip_prefix("/images/").and_then(photos::decode_path);
+    let listing = image
+        .as_deref()
+        .map(|path| format!("/images/{}", photos::encoded(path)));
+    let resource = pages.routes.get(listing.as_deref().unwrap_or(path));
+    let respond = |resource: &Resource, status| resource.respond(&request.headers, status, head);
+    let missing = || respond(&pages.missing, StatusCode::NOT_FOUND);
+    let mut response = if !read
+        && (resource.is_some()
+            || image
+                .as_ref()
+                .is_some_and(|path| pages.photos.contains(path)))
+    {
+        respond(&pages.wrong_method, StatusCode::METHOD_NOT_ALLOWED)
+    } else if let Some(resource) = resource {
+        respond(resource, StatusCode::OK)
+    } else if let Some(path) = image.filter(|path| read && photos::is_image(path)) {
+        pages
+            .photos
+            .clone()
+            .serve(
+                path,
+                request.uri.query().unwrap_or_default().to_owned(),
+                &request.headers,
+                head,
+            )
+            .await
+            .unwrap_or_else(missing)
+    } else {
+        missing()
     };
-    let mut response = resource.respond(request.headers(), status, head);
+    let status = response.status();
     let headers = response.headers_mut();
     if status == StatusCode::METHOD_NOT_ALLOWED {
         headers.insert(header::ALLOW, HeaderValue::from_static("GET, HEAD"));

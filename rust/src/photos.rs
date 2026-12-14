@@ -1,8 +1,12 @@
-//! Listing the image files in one folder of `PHOTOS_DIR`.
-//!
-//! Only as much as the content model needs: whether a gallery folder holds any photo, and the
-//! first image in `about/`. Reading dimensions, EXIF orientation and the manifest is photo
-//! discovery, a later change.
+//! Photographs shared by the content model, rendered site and legacy routes.
+mod files;
+mod manifest;
+mod metadata;
+mod model;
+mod serving;
+pub(crate) use manifest::Library;
+pub(crate) use model::encoded;
+pub(crate) use serving::decode_path;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
@@ -99,17 +103,18 @@ impl DirPhotos {
 
 impl Photos for DirPhotos {
     fn images_in(&self, folder: &str) -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(self.root.join(folder)) else {
+        let Ok(entries) = files::root(&self.root)
+            .and_then(|dir| files::open(&dir, folder, true))
+            .and_then(|dir| files::entries(&dir))
+        else {
             return Vec::new();
         };
         let mut names: Vec<_> = entries
-            .filter_map(|entry| entry.ok().map(|entry| entry.file_name()))
-            .collect();
-        // Linux Node reads in byte order, decodes UTF-8 with replacement, then sorts stably.
-        names.sort_unstable();
-        let mut names: Vec<_> = names
             .into_iter()
-            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|(_, dir)| !dir)
+            // content-js mirrors Node's replacement characters. File lookups
+            // always use the separate, lossless inventory.
+            .map(|(name, _)| name.to_string_lossy().into_owned())
             .filter(|name| is_image(name))
             .collect();
         let collator = self.collator.as_deref().unwrap_or(&DEFAULT_COLLATOR);

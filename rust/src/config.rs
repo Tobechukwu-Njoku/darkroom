@@ -96,6 +96,7 @@ pub struct Config {
     pub port: u16,
     /// `PHOTOS_DIR`, resolved against the working directory.
     pub photos_dir: PathBuf,
+    pub(crate) photo_locale: Option<String>,
     /// `CONFIG_DIR`, resolved against the working directory.
     pub config_dir: PathBuf,
     /// `CACHE_DIR`, resolved against the working directory.
@@ -201,6 +202,7 @@ impl Config {
         Ok(Self {
             port: crate::parse_port(env.raw("PORT")),
             photos_dir: resolve_dir(env.get_or_empty("PHOTOS_DIR"), app_root, "photos"),
+            photo_locale: env.process_locale().map(str::to_owned),
             config_dir: resolve_dir(env.get_or_empty("CONFIG_DIR"), app_root, "config"),
             cache_dir: resolve_dir(env.get_or_empty("CACHE_DIR"), app_root, ".cache"),
             site_name: env.get("SITE_NAME", "[Your Name]").to_owned(),

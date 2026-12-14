@@ -109,7 +109,7 @@ async fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Command::Serve => match serve(cfg, content, env).await {
+        Command::Serve => match serve(cfg, content).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 tracing::error!("{e}");
@@ -122,7 +122,6 @@ async fn main() -> ExitCode {
 async fn serve(
     cfg: darkroom::config::Config,
     content: darkroom::content::Content,
-    env: darkroom::jsenv::Env,
 ) -> std::io::Result<()> {
     let port = cfg.port;
     let state = AppState::new(&cfg, content, OffsetDateTime::now_utc().year())?;
@@ -133,7 +132,7 @@ async fn serve(
 
     let app = darkroom::router_with(state.clone());
     let early_hints = cfg.http.early_hints;
-    let watcher = tokio::spawn(state.watch(cfg, env));
+    let watcher = tokio::spawn(state.watch(cfg));
     let result = if early_hints {
         axum::serve(darkroom::hints::HintListener(listener), app)
             .with_graceful_shutdown(shutdown())

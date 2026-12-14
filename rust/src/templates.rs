@@ -148,7 +148,8 @@ impl<'a> Site<'a> {
         self.page("about", "About", None, &html! {
             article.panel.glass {
                 h1.intro__title { "About" }
-                img.portrait loading="lazy" src=(image_url(text(about, "photo"))) alt="Portrait of the photographer";
+                img.portrait loading="lazy" src=(image_url(text(about, "photo"))) alt="Portrait of the photographer"
+                    style=[about["h"].as_u64().map(|_| "height:auto")] width=[about["w"].as_u64()] height=[about["h"].as_u64()];
                 h2 { (text(self.model, "name")) }
                 p { (text(about, "location")) }
                 p.bio { (text(about, "bio")) }
