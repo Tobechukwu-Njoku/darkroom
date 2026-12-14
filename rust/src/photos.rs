@@ -121,7 +121,7 @@ impl Photos for DirPhotos {
         };
         let mut names: Vec<_> = entries
             .into_iter()
-            .filter(|(_, dir)| !dir)
+            .filter(|(_, entry)| *entry != files::Entry::Directory)
             // content-js mirrors Node's replacement characters. File lookups
             // always use the separate, lossless inventory.
             .map(|(name, _)| name.to_string_lossy().into_owned())

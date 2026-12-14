@@ -74,11 +74,29 @@ pub(super) fn subdirectory(dir: &File, path: &str) -> io::Result<File> {
         .try_fold(dir.try_clone()?, |parent, part| open(&parent, part, true))
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Entry {
+    Directory,
+    Regular { dev: u64, ino: u64 },
+}
+
+impl Entry {
+    pub fn matches(self, file: &File) -> io::Result<bool> {
+        let m = file.metadata()?;
+        Ok(m.is_file()
+            && self
+                == Self::Regular {
+                    dev: m.dev(),
+                    ino: m.ino(),
+                })
+    }
+}
+
 /// Sort by the bytes on disk before any decoding, as in Node's readdir.
 pub(super) fn entries(
     dir: &File,
     mut failed: impl FnMut(&str),
-) -> io::Result<Vec<(OsString, bool)>> {
+) -> io::Result<Vec<(OsString, Entry)>> {
     let mut entries = Vec::new();
     for item in Dir::read_from(dir)? {
         let item = item?;
@@ -92,20 +110,23 @@ pub(super) fn entries(
             }
             continue;
         };
-        let directory = match FileType::from_raw_mode(stat.st_mode) {
-            FileType::Directory => true,
-            FileType::RegularFile => false,
+        let kind = match FileType::from_raw_mode(stat.st_mode) {
+            FileType::Directory => Entry::Directory,
+            FileType::RegularFile => Entry::Regular {
+                dev: stat.st_dev,
+                ino: stat.st_ino,
+            },
             _ => continue,
         };
-        entries.push((OsString::from_vec(name.to_bytes().to_owned()), directory));
+        entries.push((OsString::from_vec(name.to_bytes().to_owned()), kind));
     }
-    entries.sort_unstable();
+    entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     Ok(entries)
 }
 
 /// Only publish names that round-trip through UTF-8 and URL decoding.
 /// A lossy replacement could alias a different file in the same folder.
-pub(super) fn visible(dir: &File, failed: impl FnMut(&str)) -> io::Result<Vec<(String, bool)>> {
+pub(super) fn visible(dir: &File, failed: impl FnMut(&str)) -> io::Result<Vec<(String, Entry)>> {
     Ok(entries(dir, failed)?
         .into_iter()
         .filter_map(|(name, dir)| {

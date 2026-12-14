@@ -5,7 +5,7 @@ use std::io;
 
 use serde_json::{Value, json};
 
-use super::{DEFAULT_COLLATOR, DirPhotos, Library, Photos, image_route};
+use super::{DEFAULT_COLLATOR, DirPhotos, Library, Photos, image_route, serving::ImageRoute};
 use crate::{content::encode_uri_component, representation::Resource};
 
 pub(crate) fn encoded(path: &str) -> String {
@@ -15,12 +15,14 @@ pub(crate) fn encoded(path: &str) -> String {
         .join("/")
 }
 
-fn local_path(src: &str) -> Option<String> {
+fn local_path(src: &str) -> ImageRoute {
     // Resolve dot segments exactly as the browser does for the root-relative
     // path emitted by the template. Never accept a new scheme or authority.
-    let path = super::image_path(src)?;
-    let url = url::Url::parse(&format!("https://local.invalid/{path}")).ok()?;
-    image_route(url.path())
+    let Some(path) = super::image_path(src) else {
+        return ImageRoute::Other;
+    };
+    url::Url::parse(&format!("https://local.invalid/{path}"))
+        .map_or(ImageRoute::Rejected, |url| image_route(url.path()))
 }
 
 impl Photos for Library {
@@ -49,7 +51,7 @@ impl Library {
         for (folder, entries) in &self.directories {
             let files = entries
                 .iter()
-                .map(|(name, dir)| {
+                .map(|(name, entry)| {
                     let path = if folder.is_empty() {
                         name.clone()
                     } else {
@@ -61,7 +63,7 @@ impl Library {
                         .is_some_and(super::manifest::Photo::landscape);
                     json!({
                         "name": name,
-                        "type": if *dir { "directory" } else { "file" },
+                        "type": if *entry == super::files::Entry::Directory { "directory" } else { "file" },
                         "isLandscape": landscape,
                     })
                 })
@@ -94,21 +96,21 @@ impl Library {
             let photos = category["photos"].as_array_mut().expect("validated photos");
             // Local tiles and their preloads require a discovered, ready image
             // even when scanning for additional photos is disabled.
-            photos.retain(|photo| {
-                photo["src"]
-                    .as_str()
-                    .and_then(local_path)
-                    .is_none_or(|path| self.photos.get(&path).is_some_and(|p| p.width > 0))
-            });
             let mut configured = HashSet::new();
-            for photo in photos.iter_mut() {
-                if let Some(path) = self.version(&mut photo["src"]) {
+            photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
+                ImageRoute::Other => true,
+                ImageRoute::Rejected => false,
+                ImageRoute::Local(path) => {
                     let source = &self.photos[&path];
+                    if source.width == 0 {
+                        return false;
+                    }
                     photo["w"] = json!(source.width);
                     photo["h"] = json!(source.height);
                     configured.insert(path);
+                    true
                 }
-            }
+            });
             if !auto {
                 continue;
             }
@@ -134,32 +136,42 @@ impl Library {
             }
         }
         let about = &mut model["about"];
-        if let Some(path) = self.version(&mut about["photo"]) {
+        let portrait = self.version(&mut about["photo"]);
+        if let ImageRoute::Local(path) = portrait {
             let photo = &self.photos[&path];
             if photo.width > 0 {
                 about["w"] = json!(photo.width);
                 about["h"] = json!(photo.height);
             }
-        } else if about["photo"].as_str().is_some_and(|s| {
-            local_path(s).is_some() || s.trim_start_matches('/').starts_with("images/")
-        }) {
+        } else if portrait == ImageRoute::Rejected
+            || about["photo"]
+                .as_str()
+                .is_some_and(|s| s.trim_start_matches('/').starts_with("images/"))
+        {
             about["photo"] = json!(crate::placeholders::PROFILE_TILE);
         }
     }
 
-    fn version(&self, src: &mut Value) -> Option<String> {
-        let url = src.as_str()?;
-        let path = local_path(url)?;
-        let photo = self.photos.get(&path)?;
+    fn version(&self, src: &mut Value) -> ImageRoute {
+        let Some(url) = src.as_str() else {
+            return ImageRoute::Other;
+        };
+        let route = local_path(url);
+        let ImageRoute::Local(path) = &route else {
+            return route;
+        };
+        let Some(photo) = self.photos.get(path) else {
+            return ImageRoute::Rejected;
+        };
         let (url, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
         let query = &url[url.find('?').unwrap_or(url.len())..];
         let sep = if query.is_empty() { '?' } else { '&' };
         *src = json!(format!(
             "images/{}{query}{sep}v={}{fragment}",
-            encoded(&path),
-            &photo.revision(&path)[..32]
+            encoded(path),
+            &photo.revision(path)[..32]
         ));
-        Some(path)
+        route
     }
 }
 
@@ -205,19 +217,29 @@ mod tests {
             "images/other/../film/1%20me.jpg",
             "./%2e/images/film/1%20me.jpg",
         ] {
-            assert_eq!(local_path(src).as_deref(), Some("film/1 me.jpg"), "{src}");
+            assert_eq!(
+                local_path(src).into_path().as_deref(),
+                Some("film/1 me.jpg"),
+                "{src}"
+            );
         }
         for src in [
             "https://outside.invalid/images/1.jpg",
             "//outside.invalid/images/1.jpg",
             "./%2569mages/film/1.jpg",
             "./images%2Ffilm/1.jpg",
+            "./images/%2e%2e/server.js",
+            "assets/placeholders/tile-3.svg",
+        ] {
+            assert_eq!(local_path(src), ImageRoute::Other, "{src}");
+        }
+        for src in [
             "./images/film%2F1.jpg",
             "./images/film%5C1.jpg",
-            "./images/%2e%2e/server.js",
             "./images/.private/1.jpg",
+            "./%69mages/film/%2edraft.jpg",
         ] {
-            assert_eq!(local_path(src), None, "{src}");
+            assert_eq!(local_path(src), ImageRoute::Rejected, "{src}");
         }
     }
 

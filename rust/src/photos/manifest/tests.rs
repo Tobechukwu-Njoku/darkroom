@@ -207,6 +207,66 @@ fn replacing_a_photo_with_a_directory_prunes_only_the_former_file() -> io::Resul
         assert!(!variant.exists());
         assert_eq!(disk::read(&unrelated)?, b"unrelated");
     }
+    // No gap where a scan could mistake the child for a simple deletion.
+    let child = "film/tall.png/child.png";
+    let mut index = read_index(&cache)?.1;
+    let owned = put(&cfg.cache_dir, &mut index, child, 400, "webp", SMALL)?;
+    disk::write(cfg.cache_dir.join(INDEX), serde_json::to_vec(&index)?)?;
+    let current = Library::scan(&cfg, None, None)?;
+    assert!(current.photos[child].variants[0].stamp.is_some());
+    cache.lock()?;
+    disk::rename(&path, root.path().join("old"))?;
+    disk::write(&path, TALL)?;
+    let pending = Library::scan(&cfg, Some(&current), None)?;
+    assert!(read_index(&cache)?.1.contains_key(child) && owned.exists());
+    cache.unlock()?;
+    let restored = Library::scan(&cfg, Some(&pending), None)?;
+    let saved = read_index(&cache)?.1;
+    assert!(restored.photos.contains_key(PATH) && saved.contains_key(PATH));
+    assert!(
+        !saved.contains_key(child),
+        "retire descendants of a verified regular file"
+    );
+    assert!(!owned.exists());
+    assert_eq!(disk::read(unrelated)?, b"unrelated");
+    Ok(())
+}
+
+#[test]
+fn blocking_ancestor_must_be_a_regular_file_with_the_scanned_identity() -> io::Result<()> {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir()?;
+    let (cfg, _, variant) = warm(root.path())?;
+    let parent = cfg.photos_dir.join("film"); // no image extension
+    let old = root.path().join("old");
+    disk::rename(&parent, &old)?;
+    symlink(&old, &parent)?;
+    let cache = files::root(&cfg.cache_dir)?;
+    let linked = Library::scan(&cfg, None, None)?;
+    assert!(!linked.confirmed(PATH));
+    assert!(read_index(&cache)?.1.contains_key(PATH) && variant.exists());
+    disk::remove_file(&parent)?;
+    disk::write(&parent, b"blocking file")?;
+    assert!(
+        !linked.confirmed(PATH),
+        "ENOTDIR alone cannot authorize pruning"
+    );
+    cache.lock()?;
+    let snapshot = Library::scan(&cfg, None, None)?;
+    disk::rename(&parent, root.path().join("previous"))?;
+    disk::write(&parent, b"blocking file")?;
+    assert!(!snapshot.confirmed(PATH), "the file changed since the scan");
+    disk::set_permissions(&parent, disk::Permissions::from_mode(0o000))?;
+    cache.unlock()?;
+    let _ = Library::scan(&cfg, None, None)?;
+    assert!(read_index(&cache)?.1.contains_key(PATH) && variant.exists());
+    disk::set_permissions(&parent, disk::Permissions::from_mode(0o600))?;
+    let _ = Library::scan(&cfg, None, None)?;
+    assert!(
+        !read_index(&cache)?.1.contains_key(PATH),
+        "a cold scan must clean up blocked descendants"
+    );
+    assert!(!variant.exists());
     Ok(())
 }
 

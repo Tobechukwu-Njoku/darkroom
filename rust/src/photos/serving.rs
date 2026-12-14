@@ -18,13 +18,40 @@ use super::{
 };
 use crate::{jsenv::js_trim, representation::Resource};
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ImageRoute {
+    Other,
+    Rejected,
+    Local(String),
+}
+
+impl ImageRoute {
+    pub fn into_path(self) -> Option<String> {
+        match self {
+            Self::Local(path) => Some(path),
+            Self::Other | Self::Rejected => None,
+        }
+    }
+}
+
 /// Match the route and decode each component once. Split on literal slashes
 /// first so an escaped separator cannot change the route or directory tree.
-pub(crate) fn image_route(path: &str) -> Option<String> {
-    let (route, path) = path.strip_prefix('/')?.split_once('/')?;
-    if percent_decode_str(route).decode_utf8().ok()? != "images" {
-        return None;
+pub(crate) fn image_route(path: &str) -> ImageRoute {
+    let Some(path) = path.strip_prefix('/') else {
+        return ImageRoute::Other;
+    };
+    let mut components = path.splitn(2, '/');
+    let route = components.next().unwrap_or_default();
+    if percent_decode_str(route).decode_utf8().as_deref() != Ok("images") {
+        return ImageRoute::Other;
     }
+    components
+        .next()
+        .and_then(decode_path)
+        .map_or(ImageRoute::Rejected, ImageRoute::Local)
+}
+
+fn decode_path(path: &str) -> Option<String> {
     let mut parts = Vec::new();
     for part in path.split('/') {
         // percent_decode_str passes malformed escapes through literally.

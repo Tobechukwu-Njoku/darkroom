@@ -598,6 +598,59 @@ async fn untrusted_manifest_cannot_select_or_prune_an_unrelated_file() -> std::i
 }
 
 #[tokio::test]
+async fn rejected_image_routes_do_not_take_the_tile_or_preload() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join(".draft.jpg"), JPEG)?;
+    fs::write(dir.join("next.jpg"), JPEG)?;
+    fs::create_dir(root.path().join("config"))?;
+    for auto in [false, true] {
+        for prefix in ["images", "%69mages"] {
+            let photos = [
+                ".draft.jpg",
+                "%2edraft.jpg",
+                "bad%FF.jpg",
+                "bad%2Fpath.jpg",
+                "next.jpg",
+            ]
+            .map(
+                |name| json!({"src":format!("./{prefix}/featured/{name}"), "alt":name,"w":1,"h":1}),
+            );
+            fs::write(
+                root.path().join("config/content.json"),
+                serde_json::to_vec(&json!({
+                    "autoScanFolders":auto,
+                    "categories":[{"id":"featured","title":"Featured","layout":"film","photos":photos}]
+                }))?,
+            )?;
+            let (_, state) = site(root.path());
+            let app = router_with(state);
+            let page = get(&app, "/").await;
+            let html = page.text();
+            assert_eq!(
+                html.matches("<figure").count(),
+                1,
+                "reject invalid {prefix} routes before choosing a preload, scan={auto}"
+            );
+            assert!(!html.contains("draft") && !html.contains("bad%"));
+            assert!(
+                html.contains(r#"rel="preload" as="image" href="/images/featured/next.jpg?v="#)
+            );
+            assert!(html.contains(r#"src="/images/featured/next.jpg?v="#));
+            assert!(html.contains(r#"alt="next.jpg" width="32" height="16""#));
+            assert_eq!(
+                get(&app, &format!("/{prefix}/featured/.draft.jpg"))
+                    .await
+                    .code,
+                404
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn encoded_image_route_matches_curated_tile_preload_and_download() -> std::io::Result<()> {
     let gif = include_bytes!("../fixtures/wide.gif");
     let root = tempfile::tempdir()?;

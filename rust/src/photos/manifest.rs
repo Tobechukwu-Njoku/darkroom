@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    files::{self, Stamp},
+    files::{self, Entry, Stamp},
     is_image, metadata,
 };
 use crate::Config;
@@ -101,7 +101,7 @@ pub(crate) struct Library {
     pub(super) locale: Option<String>,
     pub(super) cache: PathBuf,
     pub(super) photos: Index,
-    pub(super) directories: BTreeMap<String, Vec<(String, bool)>>,
+    pub(super) directories: BTreeMap<String, Vec<(String, Entry)>>,
     incomplete: BTreeSet<String>,
 }
 
@@ -167,9 +167,9 @@ impl Library {
                 incomplete.insert(folder);
                 continue;
             };
-            for (name, directory) in &entries {
+            for (name, entry) in &entries {
                 let path = child(name);
-                if *directory {
+                if *entry == Entry::Directory {
                     pending.push(path);
                 } else if is_image(name) {
                     let old = previous.and_then(|p| p.photos.get(&path));
@@ -283,6 +283,24 @@ impl Library {
             return files::relative(&root, path)
                 .and_then(|file| Stamp::read(&file))
                 .is_ok_and(|s| s == photo.source);
+        }
+        // A regular file can replace a whole gallery. ENOTDIR also occurs
+        // for symlinks and races, so re-open the first blocking component
+        // and require the regular file identity from this scan.
+        if let Some((end, _)) = path
+            .match_indices('/')
+            .find(|(end, _)| !self.directories.contains_key(&path[..*end]))
+        {
+            let ancestor = &path[..end];
+            let (parent, name) = ancestor.rsplit_once('/').unwrap_or(("", ancestor));
+            if let Some(entries) = self.directories.get(parent)
+                && let Ok(i) = entries.binary_search_by(|(n, _)| n.as_str().cmp(name))
+                && let entry @ Entry::Regular { .. } = entries[i].1
+            {
+                return files::relative(&root, ancestor)
+                    .and_then(|file| entry.matches(&file))
+                    .unwrap_or(false);
+            }
         }
         match files::relative_type(&root, path) {
             Err(e) => e.kind() == io::ErrorKind::NotFound,
