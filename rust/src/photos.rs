@@ -4,9 +4,11 @@ mod manifest;
 mod metadata;
 mod model;
 mod serving;
+mod writes;
 pub(crate) use manifest::Library;
 pub(crate) use model::encoded;
 pub(crate) use serving::decode_path;
+pub(crate) use writes::Writes;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
@@ -105,7 +107,7 @@ impl Photos for DirPhotos {
     fn images_in(&self, folder: &str) -> Vec<String> {
         let Ok(entries) = files::root(&self.root)
             .and_then(|dir| files::open(&dir, folder, true))
-            .and_then(|dir| files::entries(&dir))
+            .and_then(|dir| files::entries(&dir, |_| {}))
         else {
             return Vec::new();
         };

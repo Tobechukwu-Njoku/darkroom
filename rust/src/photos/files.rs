@@ -21,7 +21,7 @@ pub(super) fn root(path: &Path) -> io::Result<File> {
     Ok(fs::open(path, READ | OFlags::DIRECTORY, Mode::empty())?.into())
 }
 
-fn valid(name: &str) -> bool {
+pub(super) fn valid(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', '\0'])
 }
 
@@ -42,10 +42,13 @@ pub(super) fn open(dir: &File, name: &str, directory: bool) -> io::Result<File> 
 }
 
 pub(super) fn source(root_dir: &Path, path: &str) -> io::Result<File> {
-    let dir = root(root_dir)?;
+    relative(&root(root_dir)?, path)
+}
+
+pub(super) fn relative(dir: &File, path: &str) -> io::Result<File> {
     match path.rsplit_once('/') {
-        Some((folder, name)) => open(&subdirectory(&dir, folder)?, name, false),
-        None => open(&dir, path, false),
+        Some((folder, name)) => open(&subdirectory(dir, folder)?, name, false),
+        None => open(dir, path, false),
     }
 }
 
@@ -55,7 +58,10 @@ pub(super) fn subdirectory(dir: &File, path: &str) -> io::Result<File> {
 }
 
 /// Sort by the bytes on disk before any decoding, as in Node's readdir.
-pub(super) fn entries(dir: &File) -> io::Result<Vec<(OsString, bool)>> {
+pub(super) fn entries(
+    dir: &File,
+    mut failed: impl FnMut(&str),
+) -> io::Result<Vec<(OsString, bool)>> {
     let mut entries = Vec::new();
     for item in Dir::read_from(dir)? {
         let item = item?;
@@ -64,6 +70,9 @@ pub(super) fn entries(dir: &File) -> io::Result<Vec<(OsString, bool)>> {
             continue;
         }
         let Ok(stat) = fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) else {
+            if let Ok(name) = name.to_str() {
+                failed(name);
+            }
             continue;
         };
         let directory = match FileType::from_raw_mode(stat.st_mode) {
@@ -79,8 +88,8 @@ pub(super) fn entries(dir: &File) -> io::Result<Vec<(OsString, bool)>> {
 
 /// Only publish names that round-trip through UTF-8 and URL decoding.
 /// A lossy replacement could alias a different file in the same folder.
-pub(super) fn visible(dir: &File) -> io::Result<Vec<(String, bool)>> {
-    Ok(entries(dir)?
+pub(super) fn visible(dir: &File, failed: impl FnMut(&str)) -> io::Result<Vec<(String, bool)>> {
+    Ok(entries(dir, failed)?
         .into_iter()
         .filter_map(|(name, dir)| {
             let name = name.into_string().ok()?;
@@ -91,6 +100,7 @@ pub(super) fn visible(dir: &File) -> io::Result<Vec<(String, bool)>> {
 
 /// Size and mtime alone miss atomic replacements and edits with restored mtimes.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Stamp {
     pub size: u64,
     mtime: (i64, i64),

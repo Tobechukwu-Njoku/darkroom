@@ -423,3 +423,58 @@ async fn invalid_bytes_in_the_legacy_model_do_not_become_file_aliases() -> std::
     assert_eq!(get(&app, "/images/about/%EF%BF%BD.jpg").await.code, 404);
     Ok(())
 }
+
+async fn wait_for(app: &axum::Router, route: &str, needle: &str) {
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while !get(app, route).await.text().contains(needle) {
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .expect("watch published change");
+}
+
+#[tokio::test]
+async fn an_open_copy_cannot_become_the_preload_while_another_drop_publishes() -> std::io::Result<()>
+{
+    use std::io::Write;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let task = tokio::spawn(state.watch(cfg.clone()));
+    // Registration and the initial rebuild both precede this listing.
+    fs::write(dir.join("ready.txt"), "ready")?;
+    wait_for(&app, "/images/featured/", "ready.txt").await;
+    let (prefix, rest) = JPEG.split_at(JPEG.len() - 8);
+    assert!(
+        imagesize::blob_size(prefix).is_ok(),
+        "the prefix alone has dimensions"
+    );
+    let mut copy = fs::File::create(dir.join("1-incoming.jpg"))?;
+    copy.write_all(prefix)?;
+    fs::write(dir.join(".tmp"), JPEG)?;
+    fs::rename(dir.join(".tmp"), dir.join("2-complete.jpg"))?;
+    wait_for(&app, "/", "2-complete.jpg").await;
+    tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+    let page = get(&app, "/").await;
+    assert!(!page.text().contains("1-incoming.jpg"));
+    assert!(index(&cfg).get("featured/1-incoming.jpg").is_none());
+    copy.write_all(rest)?;
+    drop(copy);
+    wait_for(&app, "/", "1-incoming.jpg").await;
+    let page = get(&app, "/").await;
+    assert_eq!(
+        page.text().matches("1-incoming.jpg").count(),
+        2,
+        "preload and gallery"
+    );
+    assert_eq!(
+        get(&app, "/images/featured/1-incoming.jpg").await.body,
+        JPEG
+    );
+    task.abort();
+    let _ = task.await;
+    Ok(())
+}

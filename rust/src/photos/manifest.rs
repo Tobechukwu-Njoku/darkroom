@@ -1,7 +1,7 @@
 //! One generation owns the source stamps, validated representations and listings.
 //! Disk data can suggest variants, never new source paths or arbitrary cache paths.
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{self, BufReader, Read, Seek, Write},
     path::PathBuf,
@@ -22,6 +22,7 @@ pub(super) const LADDER: [u32; 6] = [400, 800, 1200, 1600, 2000, 2400];
 const INDEX: &str = "manifest.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Variant {
     pub w: u32,
     pub format: String,
@@ -33,6 +34,7 @@ pub(super) struct Variant {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Photo {
     pub source: Stamp,
     pub width: u32,
@@ -103,155 +105,263 @@ pub(crate) struct Library {
 }
 
 impl Library {
-    pub(crate) fn scan(cfg: &Config, previous: Option<&Self>) -> io::Result<Self> {
+    pub(crate) fn scan(
+        cfg: &Config,
+        previous: Option<&Self>,
+        writes: Option<&super::Writes>,
+    ) -> io::Result<Self> {
         let mut library = Self {
             root: cfg.photos_dir.clone(),
             locale: cfg.photo_locale.clone(),
             cache: cfg.cache_dir.clone(),
             ..Self::default()
         };
-        match files::root(&library.root) {
-            Ok(root) => library.walk(&root, previous)?,
+        // A missing mount gives no information about the fate of its files.
+        let root = match files::root(&library.root) {
+            Ok(root) => root,
             Err(e)
                 if matches!(
                     e.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ) => {}
+                    io::ErrorKind::NotFound
+                        | io::ErrorKind::NotADirectory
+                        | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                return Ok(library);
+            }
             Err(e) => return Err(e),
+        };
+        let mut incomplete = BTreeSet::new();
+        let mut pending = vec![String::new()];
+        while let Some(folder) = pending.pop() {
+            let dir = if folder.is_empty() {
+                root.try_clone()
+            } else {
+                files::subdirectory(&root, &folder)
+            };
+            let Ok(dir) = dir else {
+                incomplete.insert(folder);
+                continue;
+            };
+            let child = |name: &str| {
+                if folder.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{folder}/{name}")
+                }
+            };
+            let Ok(entries) = files::visible(&dir, |name| {
+                incomplete.insert(child(name));
+            }) else {
+                incomplete.insert(folder);
+                continue;
+            };
+            for (name, directory) in &entries {
+                let path = child(name);
+                if *directory {
+                    pending.push(path);
+                } else if is_image(name) {
+                    let old = previous.and_then(|p| p.photos.get(&path));
+                    match discover(&dir, name, &path, old, writes) {
+                        Ok(photo) => {
+                            library.photos.insert(path, photo);
+                        }
+                        Err(_) => {
+                            incomplete.insert(path);
+                        }
+                    }
+                }
+            }
+            library.directories.insert(folder, entries);
         }
-        if let Err(error) = library.reconcile(previous) {
+        if !incomplete.contains("")
+            && let Err(error) = library.reconcile(&incomplete)
+        {
+            // discover retained only variants verified for the same source.
+            // Serving also checks each open variant against its verified stamp.
             tracing::warn!("cannot update photo cache: {error}");
         }
         Ok(library)
     }
 
-    fn walk(&mut self, root: &File, previous: Option<&Self>) -> io::Result<()> {
-        let mut pending = vec![String::new()];
-        while let Some(folder) = pending.pop() {
-            let dir = if folder.is_empty() {
-                root.try_clone()?
+    fn reconcile(&mut self, incomplete: &BTreeSet<String>) -> io::Result<()> {
+        std::fs::create_dir_all(&self.cache)?;
+        let cache = files::root(&self.cache)?;
+        // All producers take this same exclusive directory lock before reading
+        // the latest index, through atomic replacement and cleanup. Locking the
+        // manifest inode itself would lose exclusion on rename. Never wait on
+        // the producer here: a notification or the poll retries a busy cache.
+        cache.try_lock()?;
+        let (stamp, stored) = read_index(&cache)?;
+        let mut next = self.photos.clone();
+        for (path, photo) in &mut next {
+            photo.variants.clear();
+            if let Some(old) = stored
+                .get(path)
+                .filter(|old| old.source == photo.source && photo.width > 0)
+            {
+                photo.load_variants(path, &cache, old, &self.photos[path])?;
+            }
+        }
+        let mut obsolete = Vec::new();
+        for (path, old) in &stored {
+            if next.get(path).is_some_and(|p| p.source == old.source) {
+                continue;
+            }
+            // Exclude uncertain sources from public discovery, but carry their
+            // records forward on disk when independent galleries change.
+            if uncertain(path, incomplete) || !self.confirmed(path) {
+                next.insert(path.clone(), old.clone());
             } else {
-                match files::subdirectory(root, &folder) {
-                    Ok(dir) => dir,
-                    // A disappearing or unreadable subtree cannot block unrelated galleries.
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            io::ErrorKind::NotFound
-                                | io::ErrorKind::NotADirectory
-                                | io::ErrorKind::PermissionDenied
-                        ) =>
+                obsolete.push(source_key(path, old.source));
+            }
+        }
+        let data = serde_json::to_vec(&next)?;
+        if stamp.is_none() || serde_json::to_vec(&stored)? != data {
+            persist(&cache, &data, stamp)?;
+        }
+        for (path, photo) in &mut self.photos {
+            if let Some(record) = next
+                .remove(path)
+                .filter(|record| record.source == photo.source)
+            {
+                photo.variants = record.variants;
+            }
+        }
+        for key in obsolete {
+            // A rejected corrupt variant is no longer listed. Derive the finite
+            // set of owned names, never a pathname supplied by the manifest.
+            for w in LADDER {
+                for format in ["webp", "avif"] {
+                    let file = format!("v3-{key}-{w}.{format}");
+                    if let Err(e) = fs::unlinkat(&cache, file, AtFlags::empty())
+                        && e != rustix::io::Errno::NOENT
                     {
-                        continue;
-                    }
-                    Err(e) => return Err(e),
-                }
-            };
-            let entries = files::visible(&dir)?;
-            for (name, directory) in &entries {
-                let path = if folder.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{folder}/{name}")
-                };
-                if *directory {
-                    pending.push(path);
-                } else if is_image(name)
-                    && let Ok(file) = files::open(&dir, name, false)
-                {
-                    let stamp = Stamp::read(&file)?;
-                    let old = previous
-                        .and_then(|p| p.photos.get(&path))
-                        .filter(|p| p.source == stamp);
-                    let (width, height, orientation) = old.map_or_else(
-                        || metadata::dimensions(&file).unwrap_or((0, 0, 1)),
-                        |p| (p.width, p.height, p.orientation),
-                    );
-                    if Stamp::read(&file)? == stamp {
-                        self.photos.insert(
-                            path,
-                            Photo {
-                                source: stamp,
-                                width,
-                                height,
-                                orientation,
-                                variants: vec![],
-                            },
-                        );
+                        tracing::warn!("cannot remove obsolete photo variant: {e}");
                     }
                 }
             }
-            self.directories.insert(folder, entries);
         }
         Ok(())
     }
 
-    fn reconcile(&mut self, previous: Option<&Self>) -> io::Result<()> {
-        if self.directories.is_empty() && !self.cache.exists() {
-            return Ok(());
-        }
-        std::fs::create_dir_all(&self.cache)?;
-        let cache = files::root(&self.cache)?;
-        let stored = match files::open(&cache, INDEX, false) {
-            Ok(file) => serde_json::from_reader::<_, Index>(BufReader::new(file)).ok(),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
+    fn confirmed(&self, path: &str) -> bool {
+        // Check the configured root separately: ENOENT opening it is a lost mount.
+        let Ok(root) = files::root(&self.root) else {
+            return false;
         };
-        if let Some(index) = &stored {
-            for (path, old) in index {
-                let Some(photo) = self
-                    .photos
-                    .get_mut(path)
-                    .filter(|p| p.source == old.source && p.width > 0)
-                else {
-                    continue;
-                };
-                let prior = previous.and_then(|p| p.photos.get(path));
-                for variant in &old.variants {
-                    if let Some(file) = photo.filename(path, variant)
-                        && let Ok(stamp) =
-                            verify(&cache, &file, variant, prior, photo.fit(variant.w))
-                    {
-                        photo.variants.push(Variant {
-                            stamp: Some(stamp),
-                            ..variant.clone()
-                        });
-                    }
-                }
-                photo.variants.sort_by_key(|v| (v.w, v.format != "webp"));
-                photo
-                    .variants
-                    .dedup_by(|a, b| a.w == b.w && a.format == b.format);
+        match (self.photos.get(path), files::relative(&root, path)) {
+            (None, Err(e)) => e.kind() == io::ErrorKind::NotFound,
+            (Some(photo), Ok(file)) => Stamp::read(&file).is_ok_and(|s| s == photo.source),
+            _ => false,
+        }
+    }
+}
+
+fn uncertain(path: &str, incomplete: &BTreeSet<String>) -> bool {
+    incomplete.contains(path)
+        || path
+            .match_indices('/')
+            .any(|(i, _)| incomplete.contains(&path[..i]))
+}
+
+fn discover(
+    dir: &File,
+    name: &str,
+    path: &str,
+    previous: Option<&Photo>,
+    writes: Option<&super::Writes>,
+) -> io::Result<Photo> {
+    let file = files::open(dir, name, false)?;
+    let source = Stamp::read(&file)?;
+    let old = previous.filter(|p| p.source == source);
+    if writes.is_some_and(|w| !w.ready(path, source, old.is_some())) {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
+    if let Some(old) = old {
+        return Ok(old.clone());
+    }
+    let (width, height, orientation) = metadata::dimensions(&file).unwrap_or((0, 0, 1));
+    if Stamp::read(&file)? != source {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
+    Ok(Photo {
+        source,
+        width,
+        height,
+        orientation,
+        variants: vec![],
+    })
+}
+
+impl Photo {
+    fn load_variants(
+        &mut self,
+        path: &str,
+        cache: &File,
+        stored: &Self,
+        prior: &Self,
+    ) -> io::Result<()> {
+        for variant in &stored.variants {
+            let Some(file) = self.filename(path, variant) else {
+                continue;
+            };
+            match verify(cache, &file, variant, prior, self.fit(variant.w)) {
+                Ok(stamp) => self.variants.push(Variant {
+                    stamp: Some(stamp),
+                    ..variant.clone()
+                }),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::NotFound
+                            | io::ErrorKind::InvalidData
+                            | io::ErrorKind::UnexpectedEof
+                            | io::ErrorKind::InvalidInput
+                    ) || e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) => {}
+                Err(e) => return Err(e),
             }
         }
-        let data = serde_json::to_vec(&self.photos)?;
-        if stored
-            .as_ref()
-            .map(serde_json::to_vec)
-            .transpose()?
-            .as_ref()
-            != Some(&data)
-        {
-            persist(&cache, &data)?;
-        }
-        // Only reap our own v3 keys when a source changes or disappears.
-        // Never unlink a path supplied by JSON, even on a cache hit.
-        if let Some(index) = stored {
-            for (path, old) in &index {
-                if self
-                    .photos
-                    .get(path)
-                    .is_none_or(|photo| photo.source != old.source)
-                {
-                    for variant in &old.variants {
-                        if let Some(file) = old.filename(path, variant) {
-                            let _ = fs::unlinkat(&cache, file, AtFlags::empty());
-                        }
-                    }
-                }
-            }
-        }
+        self.variants.sort_by_key(|v| (v.w, v.format != "webp"));
+        self.variants
+            .dedup_by(|a, b| a.w == b.w && a.format == b.format);
         Ok(())
+    }
+}
+
+const MAX_INDEX: u64 = 16 * 1024 * 1024;
+
+fn read_index(cache: &File) -> io::Result<(Option<Stamp>, Index)> {
+    let file = match files::open(cache, INDEX, false) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((None, Index::new())),
+        Err(e) => return Err(e),
+    };
+    let stamp = Stamp::read(&file)?;
+    if stamp.size > MAX_INDEX {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    let mut bytes = Vec::new();
+    (&file).take(MAX_INDEX + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != stamp.size || Stamp::read(&file)? != stamp {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let index: Index = serde_json::from_slice(&bytes)?;
+    if index.iter().any(|(path, p)| {
+        !is_image(path)
+            || !path.split('/').all(files::valid)
+            || !(1..=8).contains(&p.orientation)
+            || (p.width == 0) != (p.height == 0)
+    }) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok((Some(stamp), index))
+}
+
+fn invalid_header(error: imagesize::ImageError) -> io::Error {
+    match error {
+        imagesize::ImageError::IoError(e) => e,
+        _ => io::ErrorKind::InvalidData.into(),
     }
 }
 
@@ -259,7 +369,7 @@ fn verify(
     cache: &File,
     name: &str,
     variant: &Variant,
-    prior: Option<&Photo>,
+    prior: &Photo,
     size: (u32, u32),
 ) -> io::Result<Stamp> {
     let mut file = files::open(cache, name, false)?;
@@ -267,20 +377,23 @@ fn verify(
     if stamp.size != variant.bytes || stamp.size == 0 {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    if prior.is_some_and(|photo| {
-        photo
-            .variants
-            .iter()
-            .any(|v| v.file == name && v.hash == variant.hash && v.stamp == Some(stamp))
-    }) {
+    if prior
+        .variants
+        .iter()
+        .any(|v| v.file == name && v.hash == variant.hash && v.stamp == Some(stamp))
+    {
         return Ok(stamp);
     }
     let mut reader = BufReader::new(&file);
-    let kind = imagesize::reader_type(&mut reader).map_err(io::Error::other)?;
-    let dimensions = kind.reader_size(&mut reader).map_err(io::Error::other)?;
+    let kind = imagesize::reader_type(&mut reader).map_err(invalid_header)?;
+    let dimensions = kind.reader_size(&mut reader).map_err(invalid_header)?;
     if !matches!(
         (kind, variant.format.as_str()),
-        (imagesize::ImageType::Webp, "webp") | (imagesize::ImageType::Heif(_), "avif")
+        (imagesize::ImageType::Webp, "webp")
+            | (
+                imagesize::ImageType::Heif(imagesize::Compression::Av1),
+                "avif"
+            )
     ) || (dimensions.width, dimensions.height) != (size.0 as usize, size.1 as usize)
     {
         return Err(io::ErrorKind::InvalidData.into());
@@ -301,7 +414,10 @@ fn verify(
     Ok(stamp)
 }
 
-fn persist(cache: &File, bytes: &[u8]) -> io::Result<()> {
+fn persist(cache: &File, bytes: &[u8], original: Option<Stamp>) -> io::Result<()> {
+    if bytes.len() as u64 > MAX_INDEX {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
     let temp = format!(
         ".manifest-{}-{}.tmp",
         std::process::id(),
@@ -312,7 +428,14 @@ fn persist(cache: &File, bytes: &[u8]) -> io::Result<()> {
     let result = (|| -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
-        fs::renameat(cache, &temp, cache, INDEX)?;
+        if let Some(expected) = original {
+            if Stamp::read(&files::open(cache, INDEX, false)?)? != expected {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            fs::renameat(cache, &temp, cache, INDEX)?;
+        } else {
+            fs::renameat_with(cache, &temp, cache, INDEX, fs::RenameFlags::NOREPLACE)?;
+        }
         cache.sync_all()
     })();
     if result.is_err() {
@@ -322,29 +445,4 @@ fn persist(cache: &File, bytes: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fit_inside_respects_both_limits_without_upscaling() {
-        let file = tempfile::tempfile().expect("source");
-        let source = Stamp::read(&file).expect("stat");
-        for (width, height, w, expected) in [
-            (1800, 3600, 2000, (1200, 2400)),
-            (600, 900, 1200, (600, 900)),
-            (1500, 1000, 800, (800, 533)),
-            (1000, 1500, 400, (400, 600)),
-            (1, 3000, 400, (1, 2400)),
-            (4000, 4000, 1600, (1600, 1600)),
-        ] {
-            let photo = Photo {
-                source,
-                width,
-                height,
-                orientation: 1,
-                variants: vec![],
-            };
-            assert_eq!(photo.fit(w), expected);
-        }
-    }
-}
+mod tests;

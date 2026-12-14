@@ -138,7 +138,7 @@ impl AppState {
         let mut icon = Bytes::from_static(favicon::BUNDLED);
         let mut photos = Library::default();
         if let Some(cfg) = cfg {
-            photos = Library::scan(cfg, None)?;
+            photos = Library::scan(cfg, None, None)?;
             photos.populate(&mut content.model);
             icon = icons.load(&cfg.config_dir.join("favicon.png"), &icon);
         }
@@ -156,12 +156,18 @@ impl AppState {
     /// # Errors
     /// Returns an error if discovery or pre-compression failed. A bad icon only emits a warning.
     pub fn refresh(&self, cfg: &Config, content: Content, year: i32) -> io::Result<()> {
-        self.rebuild(cfg, Some(content), year)
+        self.rebuild(cfg, Some(content), year, None)
     }
 
-    fn rebuild(&self, cfg: &Config, content: Option<Content>, year: i32) -> io::Result<()> {
+    fn rebuild(
+        &self,
+        cfg: &Config,
+        content: Option<Content>,
+        year: i32,
+        writes: Option<&photos::Writes>,
+    ) -> io::Result<()> {
         let current = self.pages.load_full();
-        let photos = Library::scan(cfg, Some(&current.photos))?;
+        let photos = Library::scan(cfg, Some(&current.photos), writes)?;
         let mut content = match content {
             Some(content) => content,
             None => content::load(cfg, &photos).map_err(io::Error::other)?,
@@ -192,9 +198,12 @@ impl AppState {
         use std::time::Duration;
         let wake = Arc::new(tokio::sync::Notify::new());
         let signal = wake.clone();
+        let writes = Arc::new(photos::Writes::default());
+        let events = writes.clone();
+        let root = cfg.photos_dir.clone();
         let watcher = notify::RecommendedWatcher::new(
             move |event: notify::Result<notify::Event>| {
-                if !matches!(event,Ok(e) if e.kind.is_access()) {
+                if events.observe(&root, event) {
                     signal.notify_one();
                 }
             },
@@ -216,8 +225,14 @@ impl AppState {
         loop {
             let cfg = inputs.clone();
             let current = self.clone();
+            let observed = writes.clone();
             let result = tokio::task::spawn_blocking(move || {
-                current.rebuild(&cfg, None, time::OffsetDateTime::now_utc().year())
+                current.rebuild(
+                    &cfg,
+                    None,
+                    time::OffsetDateTime::now_utc().year(),
+                    Some(&observed),
+                )
             })
             .await;
             if let Err(e) = result.unwrap_or_else(|e| Err(io::Error::other(e))) {
@@ -225,7 +240,7 @@ impl AppState {
             }
             tokio::select! {
                 () = wake.notified() => tokio::time::sleep(Duration::from_millis(250)).await,
-                () = tokio::time::sleep(Duration::from_secs(30)) => {}
+                () = tokio::time::sleep(writes.next_poll()) => {}
             }
         }
     }
