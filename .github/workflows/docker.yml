@@ -14,10 +14,13 @@ permissions:
   contents: read
   packages: write
 
-# A newer push to the same PR supersedes its running build. Runs on main and tags are never cancelled,
-# so a publish is not interrupted halfway; they queue instead.
+# A newer push to the same PR supersedes its running build: PR runs share a group keyed on the ref.
+# Every other run (main, tags, manual) gets a group of its own, keyed on the run id, so publishes neither
+# cancel nor queue behind one another - a queue has one slot, and a rerun of an older run would evict a
+# pending newer commit's publish entirely. This matches the behaviour before this file had a concurrency
+# group at all.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
