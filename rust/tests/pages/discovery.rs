@@ -297,7 +297,7 @@ async fn drop_replace_remove_refreshes_every_encoding_and_portrait() -> std::io:
             let listing: serde_json::Value =
                 serde_json::from_slice(&get(&app, "/images/featured/").await.body)?;
             assert_eq!(listing[0]["isLandscape"], n != 6);
-            assert_eq!(page.text().matches(path).count(), 2);
+            assert_eq!(page.text().matches(path).count(), 3);
             assert!(page.text().contains("alt=\"2 pier\""));
             assert!(
                 get(&app, "/about")
@@ -650,7 +650,7 @@ async fn escaped_image_route_boundaries_cannot_take_the_preload() -> std::io::Re
             "withhold malformed image routes, scan={auto}"
         );
         assert!(html.contains(r#"rel="preload" as="image" href="/images/featured/valid.jpg?v="#));
-        assert_eq!(html.matches("/images/featured/valid.jpg?v=").count(), 2);
+        assert_eq!(html.matches("/images/featured/valid.jpg?v=").count(), 3);
         let other = get(&app, "/film").await;
         assert!(other.text().contains(r#"alt="Bundled""#));
         assert!(
@@ -697,7 +697,7 @@ async fn backslashes_in_curated_image_routes_cannot_displace_the_preload() -> st
                 html.contains(r#"rel="preload" as="image" href="/images/featured/valid.jpg?v="#)
             );
             assert!(html.contains(r#"src="/images/featured/valid.jpg?v="#));
-            assert_eq!(html.matches("/images/featured/valid.jpg?v=").count(), 2);
+            assert_eq!(html.matches("/images/featured/valid.jpg?v=").count(), 3);
         }
     }
     Ok(())
@@ -745,7 +745,7 @@ async fn rejected_image_routes_do_not_take_the_tile_or_preload() -> std::io::Res
             assert!(!html.contains("50%.jpg"));
             assert_eq!(
                 html.matches("/images/featured/50%25.jpg?v=").count(),
-                usize::from(auto)
+                2 * usize::from(auto)
             );
             assert_eq!(get(&app, "/%69mages/featured/50%.jpg").await.code, 404);
             assert_eq!(get(&app, "/images/featured/50%25.jpg").await.body, JPEG);
@@ -833,7 +833,7 @@ async fn encoded_image_route_matches_curated_tile_preload_and_download() -> std:
         let url = format!("{prefix}{revision}#crop");
         assert!(html.contains(&format!(r#"rel="preload" as="image" href="{url}""#)));
         assert!(html.contains(&format!(r#"src="{url}""#)));
-        assert_eq!(html.matches("hero%20image.gif").count(), 2);
+        assert_eq!(html.matches("hero%20image.gif").count(), 3);
         let canonical = format!("/images/featured/hero%20image.gif?w=400&v={revision}");
         for path in ["/%69mages/featured/hero%20image.gif?w=400", &canonical] {
             let response = get(&app, path).await;
@@ -993,8 +993,8 @@ async fn an_open_copy_cannot_become_the_preload_while_another_drop_publishes() -
     let page = get(&app, "/").await;
     assert_eq!(
         page.text().matches("1-incoming.jpg").count(),
-        2,
-        "preload and gallery"
+        3,
+        "preload, gallery and viewer"
     );
     assert_eq!(
         get(&app, "/images/featured/1-incoming.jpg").await.body,
@@ -1028,8 +1028,8 @@ async fn moved_gallery_checks_each_original_before_publication() -> std::io::Res
     let disk = index(&cfg);
     assert_eq!(
         page.text().matches("400.webp?v=").count(),
-        2,
-        "preload and gallery"
+        3,
+        "preload, gallery and viewer"
     );
     assert_eq!(disk["featured/400.webp"]["width"], 400);
     assert_eq!(disk["featured/400.webp"]["height"], 800);
@@ -1150,7 +1150,7 @@ async fn check_curated_overwrite(
         fs::write(dir.join("ready.txt"), "ready")?;
         wait_for(&app, "/images/featured/", "ready.txt").await;
         let initial = get(&app, "/").await;
-        assert_eq!(initial.text().matches(&versioned).count(), 2);
+        assert_eq!(initial.text().matches(&versioned).count(), 3);
         assert!(
             initial
                 .text()
@@ -1184,7 +1184,7 @@ async fn check_curated_overwrite(
         wait_for(&app, "/", &versioned).await;
         let complete = get(&app, "/").await;
         assert_ne!(initial.tag(), complete.tag());
-        assert_eq!(complete.text().matches(&versioned).count(), 2);
+        assert_eq!(complete.text().matches(&versioned).count(), 3);
         assert_eq!(
             complete.text().matches("<figure").count(),
             if auto { 2 } else { 1 }
