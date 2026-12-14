@@ -21,13 +21,8 @@ pub(crate) const QUIET: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 enum State {
-    Writing,
     Complete,
-    Sample {
-        stamp: Stamp,
-        since: Instant,
-        writing: bool,
-    },
+    Sample { stamp: Stamp, since: Instant },
 }
 
 #[derive(Default, Debug)]
@@ -76,7 +71,7 @@ impl Writes {
                 {
                     paths.insert(name.to_owned(), State::Complete);
                 } else if matches!(event.kind, EventKind::Modify(ModifyKind::Data(_))) {
-                    paths.insert(name.to_owned(), State::Writing);
+                    paths.remove(name);
                 }
             }
         }
@@ -96,39 +91,27 @@ impl Writes {
             paths.remove(path);
             return true;
         }
-        let writing = match state {
-            Some(State::Writing) => true,
-            Some(State::Sample {
-                stamp: previous,
-                since,
-                writing,
-            }) if stamp == *previous => {
-                if since.elapsed() >= QUIET {
-                    // truncate(2) can send MODIFY alone. A stable stamp is
-                    // insufficient when a writer paused after the header.
-                    // Keep the sample until publication or a later event.
-                    let check = *writing;
-                    drop(paths);
-                    return !check || super::metadata::complete(file, stamp.size);
-                }
-                self.retry.store(true, Ordering::Relaxed);
-                return false;
+        if let Some(State::Sample {
+            stamp: previous,
+            since,
+        }) = state
+            && *previous == stamp
+        {
+            if since.elapsed() >= QUIET {
+                // A copy can start before the watch is installed. A quiet
+                // stamp alone cannot distinguish it from a finished file.
+                drop(paths);
+                return super::metadata::complete(file, stamp.size);
             }
-            Some(State::Sample {
-                stamp: previous,
-                writing,
-                ..
-            }) => *writing && stamp.same_file(*previous),
-            _ => false,
-        };
-        paths.insert(
-            path.to_owned(),
-            State::Sample {
-                stamp,
-                since: Instant::now(),
-                writing,
-            },
-        );
+        } else {
+            paths.insert(
+                path.to_owned(),
+                State::Sample {
+                    stamp,
+                    since: Instant::now(),
+                },
+            );
+        }
         self.retry.store(true, Ordering::Relaxed);
         false
     }
@@ -186,11 +169,8 @@ mod tests {
         )))
         .add_path(Path::new(name).into());
         let age = |writes: &mut Writes| {
-            let Some(State::Sample {
-                since,
-                writing: true,
-                ..
-            }) = writes.paths.get_mut().expect("events").get_mut(name)
+            let Some(State::Sample { since, .. }) =
+                writes.paths.get_mut().expect("events").get_mut(name)
             else {
                 panic!("write sample")
             };
@@ -216,8 +196,9 @@ mod tests {
 
     #[test]
     fn polling_requires_a_second_observation_and_restarts_on_change() -> std::io::Result<()> {
+        use std::io::Write;
         let mut writes = Writes::default();
-        let file = tempfile::tempfile()?;
+        let mut file = tempfile::tempfile()?;
         let name = "film/drop.jpg";
         let stamp = Stamp::read(&file)?;
         assert!(!writes.ready(name, stamp, false, &file));
@@ -228,17 +209,25 @@ mod tests {
                 State::Sample {
                     stamp: s,
                     since: Instant::now().checked_sub(QUIET).expect("clock"),
-                    writing: false,
                 },
             );
         };
         age(&mut writes, stamp);
-        file.set_len(123)?;
+        let jpeg = include_bytes!("../../tests/fixtures/wide.jpeg");
+        file.write_all(&jpeg[..264])?;
         let changed = Stamp::read(&file)?;
         assert!(!writes.ready(name, changed, false, &file));
         assert!(!writes.ready(name, changed, false, &file));
         age(&mut writes, changed);
-        assert!(writes.ready(name, changed, false, &file));
+        assert!(
+            !writes.ready(name, changed, false, &file),
+            "a quiet partial copy can have missed the watch registration"
+        );
+        file.write_all(&jpeg[264..])?;
+        let complete = Stamp::read(&file)?;
+        assert!(!writes.ready(name, complete, false, &file));
+        age(&mut writes, complete);
+        assert!(writes.ready(name, complete, false, &file));
         Ok(())
     }
 }

@@ -148,10 +148,6 @@ pub(super) struct Stamp {
 }
 
 impl Stamp {
-    pub fn same_file(self, other: Self) -> bool {
-        (self.dev, self.ino) == (other.dev, other.ino)
-    }
-
     pub fn read(file: &File) -> io::Result<Self> {
         let m = file.metadata()?;
         Ok(Self {

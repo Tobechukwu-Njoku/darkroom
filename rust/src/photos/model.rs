@@ -102,9 +102,6 @@ impl Library {
                 ImageRoute::Rejected => false,
                 ImageRoute::Local(path) => {
                     let source = &self.photos[&path];
-                    if source.width == 0 {
-                        return false;
-                    }
                     photo["w"] = json!(source.width);
                     photo["h"] = json!(source.height);
                     configured.insert(path);
@@ -139,10 +136,8 @@ impl Library {
         let portrait = self.version(&mut about["photo"]);
         if let ImageRoute::Local(path) = portrait {
             let photo = &self.photos[&path];
-            if photo.width > 0 {
-                about["w"] = json!(photo.width);
-                about["h"] = json!(photo.height);
-            }
+            about["w"] = json!(photo.width);
+            about["h"] = json!(photo.height);
         } else if portrait == ImageRoute::Rejected
             || about["photo"]
                 .as_str()
@@ -160,7 +155,7 @@ impl Library {
         let ImageRoute::Local(path) = &route else {
             return route;
         };
-        let Some(photo) = self.photos.get(path) else {
+        let Some(photo) = self.photos.get(path).filter(|p| p.width > 0) else {
             return ImageRoute::Rejected;
         };
         let (url, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));

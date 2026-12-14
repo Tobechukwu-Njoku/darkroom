@@ -604,6 +604,7 @@ async fn rejected_image_routes_do_not_take_the_tile_or_preload() -> std::io::Res
     fs::create_dir_all(&dir)?;
     fs::write(dir.join(".draft.jpg"), JPEG)?;
     fs::write(dir.join("next.jpg"), JPEG)?;
+    fs::write(dir.join("50%.jpg"), JPEG)?;
     fs::create_dir(root.path().join("config"))?;
     for auto in [false, true] {
         for prefix in ["images", "%69mages"] {
@@ -612,6 +613,7 @@ async fn rejected_image_routes_do_not_take_the_tile_or_preload() -> std::io::Res
                 "%2edraft.jpg",
                 "bad%FF.jpg",
                 "bad%2Fpath.jpg",
+                "50%.jpg",
                 "next.jpg",
             ]
             .map(
@@ -630,10 +632,17 @@ async fn rejected_image_routes_do_not_take_the_tile_or_preload() -> std::io::Res
             let html = page.text();
             assert_eq!(
                 html.matches("<figure").count(),
-                1,
+                if auto { 2 } else { 1 },
                 "reject invalid {prefix} routes before choosing a preload, scan={auto}"
             );
             assert!(!html.contains("draft") && !html.contains("bad%"));
+            assert!(!html.contains("50%.jpg"));
+            assert_eq!(
+                html.matches("/images/featured/50%25.jpg?v=").count(),
+                usize::from(auto)
+            );
+            assert_eq!(get(&app, "/%69mages/featured/50%.jpg").await.code, 404);
+            assert_eq!(get(&app, "/images/featured/50%25.jpg").await.body, JPEG);
             assert!(
                 html.contains(r#"rel="preload" as="image" href="/images/featured/next.jpg?v="#)
             );
@@ -647,6 +656,36 @@ async fn rejected_image_routes_do_not_take_the_tile_or_preload() -> std::io::Res
             );
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn about_withholds_corrupt_portrait_but_keeps_direct_original() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/about");
+    fs::create_dir_all(&dir)?;
+    let path = dir.join("portrait.jpg");
+    fs::write(&path, b"broken")?;
+    let (_, state) = site(root.path());
+    let app = router_with(state.clone());
+    let page = get(&app, "/about").await;
+    assert!(
+        !page.text().contains("portrait.jpg"),
+        "do not version a portrait without dimensions"
+    );
+    assert!(page.text().contains("/assets/tile-"));
+    assert_eq!(
+        get(&app, "/images/about/portrait.jpg").await.body.as_ref(),
+        b"broken"
+    );
+    fs::write(path, JPEG)?;
+    refresh(root.path(), &state);
+    assert!(
+        get(&app, "/about")
+            .await
+            .text()
+            .contains("/images/about/portrait.jpg?v=")
+    );
     Ok(())
 }
 
@@ -824,7 +863,7 @@ async fn an_open_copy_cannot_become_the_preload_while_another_drop_publishes() -
     fs::create_dir_all(&dir)?;
     let (cfg, state) = site(root.path());
     let app = router_with(state.clone());
-    let task = tokio::spawn(state.watch(cfg.clone()));
+    let task = tokio::spawn(state.watch(cfg.clone())?);
     // Registration and the initial rebuild both precede this listing.
     fs::write(dir.join("ready.txt"), "ready")?;
     wait_for(&app, "/images/featured/", "ready.txt").await;
@@ -868,7 +907,7 @@ async fn moving_an_open_copy_out_cannot_block_a_replacement_gallery() -> std::io
     fs::create_dir_all(&dir)?;
     let (cfg, state) = site(root.path());
     let app = router_with(state.clone());
-    let task = tokio::spawn(state.watch(cfg));
+    let task = tokio::spawn(state.watch(cfg)?);
     fs::write(dir.join("ready.txt"), "ready")?;
     wait_for(&app, "/images/featured/", "ready.txt").await;
     let mut copy = fs::File::create(dir.join("1.jpg"))?;
@@ -947,7 +986,7 @@ async fn check_curated_overwrite(
         )?;
         refresh(root.path(), &state);
         let app = router_with(state.clone());
-        let task = tokio::spawn(state.watch(cfg.clone()));
+        let task = tokio::spawn(state.watch(cfg.clone())?);
         fs::write(dir.join("ready.txt"), "ready")?;
         wait_for(&app, "/images/featured/", "ready.txt").await;
         let initial = get(&app, "/").await;
@@ -1018,7 +1057,7 @@ async fn producer_unlock_needs_no_second_notification() -> std::io::Result<()> {
     fs::write(cfg.cache_dir.join(&file), SMALL)?;
     photo["variants"] =
         json!([{"file":file,"w":400,"hash":hash(SMALL),"bytes":SMALL.len(),"format":"webp"}]);
-    let task = tokio::spawn(state.watch(cfg.clone()));
+    let task = tokio::spawn(state.watch(cfg.clone())?);
     fs::write(dir.join("ready.txt"), "ready")?;
     wait_for(&app, "/images/featured/", "ready.txt").await;
     let old = get(&app, "/").await;

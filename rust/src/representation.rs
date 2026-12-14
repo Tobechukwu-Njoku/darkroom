@@ -64,7 +64,14 @@ impl Resource {
         {
             return Ok(old.clone());
         }
-        Self::text(mime, cache, bytes)
+        // Initial resources use maximum compression. Recompressing a large
+        // gallery at that setting can cost most of the publication interval.
+        // Build all encodings before swapping, with the same wire-byte ETags.
+        if previous.is_some() {
+            Self::compress(mime, cache, bytes, 5)
+        } else {
+            Self::text(mime, cache, bytes)
+        }
     }
 
     pub(crate) fn photo(mime: &'static str, size: u64, tag: &str) -> Self {
@@ -90,9 +97,18 @@ impl Resource {
     }
 
     pub(crate) fn text(mime: &'static str, cache: &'static str, bytes: Bytes) -> io::Result<Self> {
+        Self::compress(mime, cache, bytes, 11)
+    }
+
+    fn compress(
+        mime: &'static str,
+        cache: &'static str,
+        bytes: Bytes,
+        quality: i32,
+    ) -> io::Result<Self> {
         let mut br = Vec::new();
         let params = brotli::enc::BrotliEncoderParams {
-            quality: 11,
+            quality,
             ..Default::default()
         };
         brotli::BrotliCompress(&mut bytes.as_ref(), &mut br, &params)?;

@@ -214,9 +214,12 @@ impl AppState {
         Ok(())
     }
 
-    /// One producer coalesces bursts and polls even on mounts without reliable
-    /// notifications. Reconcile once after installing watches to close the startup gap.
-    pub async fn watch(self, cfg: Config) {
+    /// Register watches and reconcile before the listener becomes healthy.
+    /// Notifications during reconciliation remain queued for the returned loop.
+    ///
+    /// # Errors
+    /// Returns the initial reconciliation error if a generation cannot be built.
+    pub fn watch(self, cfg: Config) -> io::Result<impl Future<Output = ()>> {
         use notify::{
             RecursiveMode::{NonRecursive, Recursive},
             Watcher,
@@ -235,43 +238,69 @@ impl AppState {
             },
             notify::Config::default().with_follow_symlinks(false),
         );
-        let _watcher = watcher.map(|mut watcher| {
-            for (root, mode) in [
-                (&cfg.photos_dir, Recursive),
-                (&cfg.config_dir, NonRecursive),
-                (&cfg.cache_dir, NonRecursive),
-            ] {
-                if root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-                    let _ = watcher.watch(root, mode);
+        let watcher = watcher
+            .inspect_err(|error| tracing::warn!("watcher unavailable, polling instead: {error}"))
+            .ok()
+            .map(|mut watcher| {
+                for (root, mode) in [
+                    (&cfg.photos_dir, Recursive),
+                    (&cfg.config_dir, NonRecursive),
+                    (&cfg.cache_dir, NonRecursive),
+                ] {
+                    match root.symlink_metadata() {
+                        Ok(meta) if meta.is_dir() => {
+                            if let Err(error) = watcher.watch(root, mode) {
+                                tracing::warn!(
+                                    "watch registration failed, polling {}: {error}",
+                                    root.display()
+                                );
+                            }
+                        }
+                        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                            tracing::warn!(
+                                "cannot inspect watch root, polling {}: {error}",
+                                root.display()
+                            );
+                        }
+                        _ => (), // absent roots are reconciled by the periodic scan
+                    }
+                }
+                watcher
+            });
+        self.rebuild(
+            &cfg,
+            None,
+            time::OffsetDateTime::now_utc().year(),
+            Some(&writes),
+        )?;
+        Ok(async move {
+            let _watcher = watcher;
+            let inputs = Arc::new(cfg);
+            let mut contention = 0;
+            loop {
+                tokio::select! {
+                    // One coalesced notification always reconciles all inputs.
+                    // A second notification during the worker run stays pending.
+                    () = wake.notified() => tokio::time::sleep(Duration::from_millis(20)).await,
+                    () = tokio::time::sleep(writes.next_poll(&mut contention)) => {}
+                }
+                let cfg = inputs.clone();
+                let current = self.clone();
+                let observed = writes.clone();
+                let result = tokio::task::spawn_blocking(move || {
+                    current.rebuild(
+                        &cfg,
+                        None,
+                        time::OffsetDateTime::now_utc().year(),
+                        Some(&observed),
+                    )
+                })
+                .await;
+                if let Err(e) = result.unwrap_or_else(|e| Err(io::Error::other(e))) {
+                    tracing::warn!("keeping previous pages after refresh failure: {e}");
                 }
             }
-            watcher
-        });
-        let inputs = Arc::new(cfg);
-        let mut contention = 0;
-        loop {
-            let cfg = inputs.clone();
-            let current = self.clone();
-            let observed = writes.clone();
-            let result = tokio::task::spawn_blocking(move || {
-                current.rebuild(
-                    &cfg,
-                    None,
-                    time::OffsetDateTime::now_utc().year(),
-                    Some(&observed),
-                )
-            })
-            .await;
-            if let Err(e) = result.unwrap_or_else(|e| Err(io::Error::other(e))) {
-                tracing::warn!("keeping previous pages after refresh failure: {e}");
-            }
-            tokio::select! {
-                // The 250 ms publication target includes scanning, rendering and
-                // compression. Spend only the first 20 ms collecting a burst.
-                () = wake.notified() => tokio::time::sleep(Duration::from_millis(20)).await,
-                () = tokio::time::sleep(writes.next_poll(&mut contention)) => {}
-            }
-        }
+        })
     }
 
     /// The no-script gate checks all text including SVG. PNG and WOFF2 are binary.

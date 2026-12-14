@@ -124,15 +124,16 @@ async fn serve(
     content: darkroom::content::Content,
 ) -> std::io::Result<()> {
     let port = cfg.port;
+    let early_hints = cfg.http.early_hints;
     let state = AppState::new(&cfg, content, OffsetDateTime::now_utc().year())?;
+    let watch = state.clone().watch(cfg)?;
     // The Node server listens on every interface and takes only `PORT`; the container contract is unchanged.
     let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("listening on http://{}", listener.local_addr()?);
 
-    let app = darkroom::router_with(state.clone());
-    let early_hints = cfg.http.early_hints;
-    let watcher = tokio::spawn(state.watch(cfg));
+    let app = darkroom::router_with(state);
+    let watcher = tokio::spawn(watch);
     let result = if early_hints {
         axum::serve(darkroom::hints::HintListener(listener), app)
             .with_graceful_shutdown(shutdown())

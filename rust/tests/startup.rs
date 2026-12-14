@@ -737,3 +737,85 @@ fn check_warns_about_invalid_icons_without_failing() {
     assert_eq!(out.code, Some(0), "{}", out.stderr);
     assert!(!out.stderr.contains("favicon.png"));
 }
+
+#[test]
+fn first_health_response_covers_writes_in_every_watched_gallery() -> std::io::Result<()> {
+    use std::fs;
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+    struct Server(std::process::Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    for i in 0..800 {
+        fs::create_dir(root.path().join(format!("photos/{i}")))?;
+    }
+    let names = ["open1.jpg", "open2.jpg", "open3.jpg", "open4.jpg"];
+    let photos =
+        names.map(|name| serde_json::json!({"src":format!("images/featured/{name}"),"w":1,"h":1}));
+    let model = serde_json::json!({"autoScanFolders":false,"categories":[{"id":"featured","layout":"film","title":"Featured","photos":photos}]});
+    fs::create_dir(root.path().join("config"))?;
+    fs::write(root.path().join("config/content.json"), model.to_string())?;
+    let mut server = Server(
+        Command::new(env!("CARGO_BIN_EXE_darkroom"))
+            .env_clear()
+            .env("CACHE_DIR", root.path().join("cache"))
+            .env("PORT", "0")
+            .env("NO_COLOR", "1")
+            .current_dir(root.path())
+            .stderr(Stdio::piped())
+            .spawn()?,
+    );
+    let log = BufReader::new(server.0.stderr.take().expect("stderr"));
+    let port = log
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|line| {
+            let (_, url) = line.split_once("listening on http://")?;
+            url.trim().rsplit_once(':')?.1.parse::<u16>().ok()
+        })
+        .expect("server started");
+    assert!(http_get(port, "/healthz").starts_with("HTTP/1.1 200 "));
+    let jpeg = include_bytes!("fixtures/wide.jpeg");
+    let mut files = Vec::new();
+    for name in names {
+        let mut file = fs::File::create(dir.join(name))?;
+        file.write_all(&jpeg[..264])?;
+        files.push(file);
+    }
+    let wait = |test: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while !test() {
+            assert!(Instant::now() < deadline, "watched refresh before polling");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    std::thread::sleep(Duration::from_millis(1700));
+    fs::write(dir.join("sibling.jpg"), jpeg)?;
+    wait(&|| http_get(port, "/images/featured/").contains("sibling.jpg"));
+    let index = || fs::read_to_string(root.path().join("cache/manifest.json")).expect("manifest");
+    let page = http_get(port, "/");
+    let pending = index();
+    for name in names {
+        assert!(
+            !pending.contains(name) && !page.contains(name),
+            "health must cover the first open copy of {name}"
+        );
+    }
+    for mut file in files {
+        file.write_all(&jpeg[264..])?;
+    }
+    wait(&|| {
+        let page = http_get(port, "/");
+        names
+            .iter()
+            .all(|name| page.contains(&format!("{name}?v=")))
+    });
+    Ok(())
+}
