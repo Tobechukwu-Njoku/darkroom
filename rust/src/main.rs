@@ -1,18 +1,133 @@
+use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
 
 use tokio::signal::unix::{SignalKind, signal};
 
-#[tokio::main]
-async fn main() -> std::io::Result<()> {
-    tracing_subscriber::fmt().with_target(false).init();
+use darkroom::{AppState, StartupError, content::Content};
 
+/// What the process was asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Command {
+    /// Serve the site.
+    Serve,
+    /// Print the content model as `/content.js` serves it, then exit. `ci/content-diff.sh` uses
+    /// this to compare the model without a listener, and the startup checks in `tests/` use it to
+    /// see a configuration accepted or refused.
+    ContentJs,
+    /// Resolve the configuration, report it, and exit non-zero if it is unusable.
+    Check,
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    // Logs go to stderr so that `content-js` can put the model, and nothing else, on stdout.
+    // `docker logs` shows both streams, so the container's output is unchanged.
+    tracing_subscriber::fmt()
+        .with_target(false)
+        .with_writer(std::io::stderr)
+        .init();
+
+    let mut args = std::env::args_os().skip(1);
+    let mut command = args.next();
+    let app_root = if command.as_deref().is_some_and(|arg| arg == "--app-root") {
+        let Some(path) = args.next().filter(|path| !path.is_empty()) else {
+            tracing::error!("--app-root requires a directory path");
+            return ExitCode::FAILURE;
+        };
+        command = args.next();
+        PathBuf::from(path)
+    } else {
+        PathBuf::from(".")
+    };
+    let command = match command.as_deref() {
+        None => Command::Serve,
+        Some(arg) if arg == "content-js" => Command::ContentJs,
+        Some(arg) if arg == "check" => Command::Check,
+        Some(other) => {
+            tracing::error!("unknown command {other:?}; expected `content-js`, `check` or nothing");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let env = match darkroom::environment_at(&app_root) {
+        Ok(env) => env,
+        Err(error) => {
+            let dotenv = app_root.join(".env");
+            tracing::error!(
+                "cannot read {}: {error}",
+                if app_root.as_os_str() == "." {
+                    ".env".to_owned()
+                } else {
+                    dotenv.display().to_string()
+                }
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    let (cfg, content) = match darkroom::startup_at(&env, &app_root) {
+        Ok(ready) => ready,
+        Err(e) => {
+            if let StartupError::Content {
+                legacy_warning: Some(warning),
+                ..
+            } = &e
+            {
+                tracing::warn!("{warning}");
+            }
+            // Design §5.1: a broken override is a loud startup failure, not a quietly different site.
+            tracing::error!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for diagnostic in &content.diagnostics {
+        if diagnostic.is_warning() {
+            tracing::warn!("{diagnostic}");
+        } else {
+            tracing::info!("{diagnostic}");
+        }
+    }
+
+    match command {
+        Command::ContentJs => {
+            if let Err(e) = std::io::stdout().write_all(content.to_content_js().as_bytes()) {
+                tracing::error!("cannot write the model: {e}");
+                return ExitCode::FAILURE;
+            }
+            ExitCode::SUCCESS
+        }
+        Command::Check => {
+            let galleries = content.model["categories"].as_array().map_or(0, Vec::len);
+            tracing::info!(
+                "configuration is usable: {} galler{} and {} social link(s)",
+                galleries,
+                if galleries == 1 { "y" } else { "ies" },
+                content.model["socials"].as_array().map_or(0, Vec::len),
+            );
+            ExitCode::SUCCESS
+        }
+        Command::Serve => match serve(cfg.port, content).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                tracing::error!("{e}");
+                ExitCode::FAILURE
+            }
+        },
+    }
+}
+
+async fn serve(port: u16, content: Content) -> std::io::Result<()> {
     // The Node server listens on every interface and takes only `PORT`; the container contract is unchanged.
-    let port = darkroom::parse_port(std::env::var("PORT").ok().as_deref());
     let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("listening on http://{}", listener.local_addr()?);
 
-    axum::serve(listener, darkroom::router())
+    let state = AppState {
+        content: Arc::new(content),
+    };
+    axum::serve(listener, darkroom::router_with(state))
         .with_graceful_shutdown(shutdown())
         .await
 }

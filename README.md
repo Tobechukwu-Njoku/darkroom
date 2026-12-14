@@ -82,9 +82,36 @@ photos/
 | `MARK_PLACEHOLDERS` | `true` | Small "Placeholder" tag on stand-in photos |
 | `CONTACT_TO` | *(empty)* | Where contact-form messages go |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | *(empty)* | The Gmail account that sends them (see below) |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | `smtp.gmail.com`, `465`, `true` | Use another mail server instead of Gmail |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | `smtp.gmail.com`, `465`, `true` | Use another mail server instead of Gmail. The Rust preview rejects non-integer or out-of-range ports at startup |
 | `TRUST_PROXY` | `false` | Set `true` behind Traefik, Pangolin, nginx or Caddy so rate limiting sees visitors' real addresses |
 | `PORT` | `8080` | Port inside the container |
+
+### Running the Rust preview from another directory
+
+Pass `darkroom --app-root /path/to/site` to set the directory containing `.env` and the default
+`photos`, `config` and `.cache` paths. Without the flag, the Rust server uses the working
+directory as its app root. Explicit relative values for `PHOTOS_DIR`, `CONFIG_DIR` and
+`CACHE_DIR` resolve from the working directory, including values set in `.env`.
+The flag also precedes the `check` and `content-js` commands.
+
+On Unix, the Rust preview selects filename collation from the first present variable among
+`LC_ALL`, `LC_MESSAGES` and `LANG` in the inherited environment. It canonicalizes locale aliases
+using bundled ICU4X data. The default and tested locale pairs match Node 22.24.0 on Linux.
+Other locale aliases and Unicode collation data can differ across ICU versions and platforms.
+
+### Reserved settings for the Rust rewrite
+
+These settings are reserved for later stages of the Rust rewrite. The current Node image and Rust
+server ignore them. The defaults below describe the planned behavior.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `HSTS_ENABLED` | `false` | Sends `Strict-Transport-Security`. Leave it off unless every site is HTTPS-only: a wrong `max-age` sticks in browsers |
+| `EARLY_HINTS` | `false` | Sends `103 Early Hints` for the stylesheet and the font |
+| `ENCODE_CONCURRENCY` | `2` | How many photos are encoded at once in the background |
+| `TRUST_PROXY_HOPS` | `1` | How many proxies to skip from the right of `X-Forwarded-For` |
+| `TRUSTED_PROXIES` | loopback, RFC 1918, `fc00::/7` | The peers whose forwarded headers are believed at all, as a CIDR list. Empty trusts none, which makes `TRUST_PROXY` do nothing |
+| `PUID`, `PGID` | *(unset)* | Run as this user and group; applied only when the container starts as root |
 
 Gallery IDs are `featured`, `fauna`, `people`, `landscape`, `urban` and `film`; each has its
 own layout.
