@@ -1006,7 +1006,7 @@ async fn an_open_copy_cannot_become_the_preload_while_another_drop_publishes() -
 }
 
 #[tokio::test]
-async fn moved_gallery_checks_each_avif_before_publication() -> std::io::Result<()> {
+async fn moved_gallery_checks_each_original_before_publication() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/featured");
     fs::create_dir_all(&dir)?;
@@ -1016,14 +1016,24 @@ async fn moved_gallery_checks_each_avif_before_publication() -> std::io::Result<
     let incoming = root.path().join("staged");
     fs::create_dir(&incoming)?;
     let avif = two_media_boxes();
+    fs::write(incoming.join("400.webp"), SMALL)?;
     fs::write(incoming.join("multiple.avif"), &avif)?;
     fs::write(incoming.join("partial.avif"), &avif[..avif.len() - 1])?;
     fs::write(incoming.join("wide.jpeg"), JPEG)?;
     fs::rename(incoming, dir)?;
     wait_for(&app, "/", "wide.jpeg?v=").await;
+    wait_for(&app, "/", "400.webp?v=").await;
     assert_eq!(get(&app, "/images/featured/multiple.avif").await.body, avif);
     let page = get(&app, "/").await;
     let disk = index(&cfg);
+    assert_eq!(
+        page.text().matches("400.webp?v=").count(),
+        2,
+        "preload and gallery"
+    );
+    assert_eq!(disk["featured/400.webp"]["width"], 400);
+    assert_eq!(disk["featured/400.webp"]["height"], 800);
+    assert_eq!(get(&app, "/images/featured/400.webp").await.body, SMALL);
     assert!(!page.text().contains("partial.avif"));
     assert!(disk.get("featured/partial.avif").is_none());
     assert!(

@@ -108,11 +108,21 @@ impl Writes {
         }) = state
             && *previous == stamp
         {
-            if since.elapsed() >= QUIET {
+            let elapsed = since.elapsed();
+            if elapsed >= QUIET {
                 // A copy can start before the watch is installed. A quiet
                 // stamp alone cannot distinguish it from a finished file.
                 drop(paths);
-                return super::metadata::complete(file, stamp.size);
+                // A moved directory has no close event for its children.
+                // Retry ambiguous WebP frames even without another event.
+                let webp = super::metadata::is_webp(file, stamp.size);
+                if webp && elapsed >= QUIET * 2 {
+                    return super::webp::confirm(file, stamp.size);
+                }
+                let complete = super::metadata::complete(file, stamp.size);
+                if !webp || complete {
+                    return complete;
+                }
             }
         } else {
             paths.insert(
@@ -202,6 +212,32 @@ mod tests {
         assert_eq!(writes.next_poll(&mut 0), QUIET);
         age(&mut writes);
         assert!(writes.ready(name, complete, false, &file));
+        Ok(())
+    }
+
+    #[test]
+    fn polling_accepts_a_closed_webp_with_a_zero_tail() -> std::io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let name = "400.webp";
+        let path = root.path().join(name);
+        let image = include_bytes!("../../tests/fixtures/400.webp");
+        assert!(image.ends_with(&[0; 33]));
+        std::fs::write(&path, image)?;
+        let file = std::fs::File::open(path)?;
+        let stamp = Stamp::read(&file)?;
+        let mut writes = Writes::default();
+        assert!(!writes.ready(name, stamp, false, &file));
+        for samples in [1, 2] {
+            writes.paths.get_mut().expect("events").insert(
+                name.to_owned(),
+                State::Sample {
+                    stamp,
+                    since: Instant::now().checked_sub(QUIET * samples).expect("clock"),
+                },
+            );
+            assert_eq!(writes.next_poll(&mut 0), QUIET);
+            assert_eq!(writes.ready(name, stamp, false, &file), samples == 2);
+        }
         Ok(())
     }
 

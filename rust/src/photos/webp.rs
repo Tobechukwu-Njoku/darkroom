@@ -24,12 +24,26 @@ fn dimensions(tag: &[u8], len: u32, body: &[u8]) -> Option<(u32, u32)> {
 
 pub(super) fn complete(file: &File, size: u64) -> bool {
     let mut budget = super::metadata::MAX_CHUNKS;
-    chunks(file, 12, size, &mut budget, true).is_some()
+    chunks(file, 12, size, &mut budget, true, false).is_some()
+}
+
+// Only after a further unchanged sample. A decoder alone can accept
+// zero-filled VP8 prefixes, so keep the initial quiet check conservative.
+pub(super) fn confirm(file: &File, size: u64) -> bool {
+    let mut budget = super::metadata::MAX_CHUNKS;
+    chunks(file, 12, size, &mut budget, true, true).is_some()
 }
 
 // Seek past payloads, including metadata. ANMF permits only one level of
 // nested frame chunks and shares the outer budget.
-fn chunks(file: &File, start: u64, end: u64, budget: &mut usize, outer: bool) -> Option<()> {
+fn chunks(
+    file: &File,
+    start: u64,
+    end: u64,
+    budget: &mut usize,
+    outer: bool,
+    confirm: bool,
+) -> Option<()> {
     let mut pos = start;
     let mut frame = false;
     let mut animation = false;
@@ -61,7 +75,7 @@ fn chunks(file: &File, start: u64, end: u64, budget: &mut usize, outer: bool) ->
                 // Look for payload at the end of this frame, excluding RIFF
                 // padding, headers and VP8's first partition. Encoders can
                 // finish with zero bytes. Longer zero tails are ambiguous
-                // without a close or move event, so defer those originals.
+                // so defer those originals until the confirmation pass.
                 let (data, window) = if tag == b"VP8L" {
                     (5, 2)
                 } else {
@@ -72,10 +86,17 @@ fn chunks(file: &File, start: u64, end: u64, budget: &mut usize, outer: bool) ->
                 let mut tail = [0; 3];
                 file.read_exact_at(&mut tail[..count as usize], limit - u64::from(count))
                     .ok()?;
-                if tail == [0; 3] {
+                let ambiguous = tail == [0; 3];
+                if ambiguous && (!outer || !confirm) {
                     return None;
                 }
-                if outer && tag == b"VP8L" && len <= 64 * 1024 && size.0 <= 256 && size.1 <= 256 {
+                let small_lossless =
+                    tag == b"VP8L" && len <= 64 * 1024 && size.0 <= 256 && size.1 <= 256;
+                if outer && (ambiguous || small_lossless) {
+                    if len > 32 * 1024 * 1024 || u64::from(size.0) * u64::from(size.1) > 24_000_000
+                    {
+                        return None;
+                    }
                     // For small lossless frames even the final byte can
                     // distinguish a complete pixel from an unfinished one.
                     // Isolate the frame so metadata and canvas size cannot
@@ -85,7 +106,12 @@ fn chunks(file: &File, start: u64, end: u64, budget: &mut usize, outer: bool) ->
                     bytes[4..8].copy_from_slice(&(12 + len + len % 2).to_le_bytes());
                     bytes[12..20].copy_from_slice(&header);
                     file.read_exact_at(&mut bytes[20..], body).ok()?;
-                    if !valid(&bytes, size) {
+                    // Preallocation alone cannot supply a compressed payload.
+                    if bytes[20 + data as usize..20 + len as usize]
+                        .iter()
+                        .all(|b| *b == 0)
+                        || !decodes(&bytes, size)
+                    {
                         return None;
                     }
                 }
@@ -93,7 +119,7 @@ fn chunks(file: &File, start: u64, end: u64, budget: &mut usize, outer: bool) ->
             }
             b"ANIM" if animation && !control && len == 6 => control = true,
             b"ANMF" if control && len > 16 => {
-                chunks(file, body + 16, limit, budget, false)?;
+                chunks(file, body + 16, limit, budget, false, false)?;
                 frame = true;
             }
             b"ANIM" | b"ANMF" | b"VP8X" | b"VP8 " | b"VP8L" => return None,
@@ -114,7 +140,11 @@ thread_local! {
 pub(super) fn valid(bytes: &[u8], expected: (u32, u32)) -> bool {
     #[cfg(test)]
     CHECKS.set(CHECKS.get() + 1);
-    if !matches!(expected, (1..=2400, 1..=2400)) || frame(bytes) != Some(expected) {
+    matches!(expected, (1..=2400, 1..=2400)) && decodes(bytes, expected)
+}
+
+fn decodes(bytes: &[u8], expected: (u32, u32)) -> bool {
+    if frame(bytes) != Some(expected) {
         return false;
     }
     let Ok(mut decoder) = WebPDecoder::new(Cursor::new(bytes)) else {

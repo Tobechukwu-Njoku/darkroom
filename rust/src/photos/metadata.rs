@@ -29,12 +29,8 @@ pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
         tail == *b"\0\0\0\0IEND\xaeB\x60\x82" && png_complete(file, size)
     } else if matches!(&head[..6], b"GIF87a" | b"GIF89a") {
         tail.ends_with(b";") && gif_complete(file, size).unwrap_or(false)
-    } else if head.starts_with(b"RIFF") && &head[8..] == b"WEBP" {
-        u64::from(u32::from_le_bytes(
-            head[4..8].try_into().expect("RIFF length"),
-        )) + 8
-            == size
-            && super::webp::complete(file, size)
+    } else if webp_header(&head, size) {
+        super::webp::complete(file, size)
     } else {
         let mut source = file;
         &head[4..8] == b"ftyp"
@@ -44,6 +40,20 @@ pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
             )
             && source.rewind().is_ok()
     }
+}
+
+fn webp_header(head: &[u8; 12], size: u64) -> bool {
+    head.starts_with(b"RIFF")
+        && &head[8..] == b"WEBP"
+        && u64::from(u32::from_le_bytes(
+            head[4..8].try_into().expect("RIFF length"),
+        )) + 8
+            == size
+}
+
+pub(super) fn is_webp(file: &std::fs::File, size: u64) -> bool {
+    let mut head = [0; 12];
+    file.read_exact_at(&mut head, 0).is_ok() && webp_header(&head, size)
 }
 
 // An ancillary chunk can contain an entire IEND, including its CRC.
