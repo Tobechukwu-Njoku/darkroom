@@ -5,6 +5,42 @@
 //! discovery, a later change.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
+
+use icu_collator::options::CollatorOptions;
+use icu_collator::preferences::CollationNumericOrdering;
+use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
+use icu_locale::{Locale, LocaleCanonicalizer};
+
+static DEFAULT_COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
+    numeric_collator(None).expect("bundled ICU collation data includes the root locale")
+});
+
+fn numeric_collator(locale: Option<Locale>) -> Option<CollatorBorrowed<'static>> {
+    let mut preferences = locale.map_or_else(CollatorPreferences::default, Into::into);
+    preferences.numeric_ordering = Some(CollationNumericOrdering::True);
+    Collator::try_new(preferences, CollatorOptions::default()).ok()
+}
+
+fn parse_process_locale(raw: &str) -> Option<Locale> {
+    // The encoding and POSIX modifiers are outside the locale identifier used by Intl.
+    let base = raw.split(['.', '@']).next()?.replace('_', "-");
+    if matches!(base.as_str(), "C" | "POSIX") {
+        return None;
+    }
+    let locale = if base.eq_ignore_ascii_case("en-US-posix") {
+        // V8 resolves this ICU default to en-US for Intl.Collator.
+        "en-US"
+    } else if base.eq_ignore_ascii_case("no-NO-NY") {
+        // POSIX Nynorsk has a two-letter variant, which is not valid BCP 47.
+        "nn-NO"
+    } else {
+        &base
+    };
+    let mut locale = locale.parse().ok()?;
+    LocaleCanonicalizer::new_extended().canonicalize(&mut locale);
+    Some(locale)
+}
 
 /// The extensions `server.js`'s `IMAGE_RE` accepts, lowercased.
 const IMAGE_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "avif", "gif"];
@@ -29,29 +65,55 @@ impl Photos for NoPhotos {
 }
 
 /// The real `PHOTOS_DIR`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct DirPhotos {
     root: PathBuf,
+    collator: Option<Arc<CollatorBorrowed<'static>>>,
+}
+
+impl std::fmt::Debug for DirPhotos {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirPhotos")
+            .field("root", &self.root)
+            .finish_non_exhaustive()
+    }
 }
 
 impl DirPhotos {
     /// Reads from `root`.
     #[must_use]
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self::with_locale(root, None)
+    }
+
+    pub(crate) fn with_locale(root: impl Into<PathBuf>, locale: Option<&str>) -> Self {
+        Self {
+            root: root.into(),
+            collator: locale
+                .and_then(parse_process_locale)
+                .and_then(|locale| numeric_collator(Some(locale)))
+                .map(Arc::new),
+        }
     }
 }
 
 impl Photos for DirPhotos {
     fn images_in(&self, folder: &str) -> Vec<String> {
-        let mut names: Vec<String> = match std::fs::read_dir(self.root.join(folder)) {
-            Ok(entries) => entries
-                .filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .filter(|name| is_image(name))
-                .collect(),
-            Err(_) => return Vec::new(),
+        let Ok(entries) = std::fs::read_dir(self.root.join(folder)) else {
+            return Vec::new();
         };
-        names.sort_by(|a, b| natural_cmp(a, b));
+        let mut names: Vec<_> = entries
+            .filter_map(|entry| entry.ok().map(|entry| entry.file_name()))
+            .collect();
+        // Linux Node reads in byte order, decodes UTF-8 with replacement, then sorts stably.
+        names.sort_unstable();
+        let mut names: Vec<_> = names
+            .into_iter()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| is_image(name))
+            .collect();
+        let collator = self.collator.as_deref().unwrap_or(&DEFAULT_COLLATOR);
+        names.sort_by(|a, b| collator.compare(a, b));
         names
     }
 }
@@ -72,56 +134,11 @@ pub fn is_image(name: &str) -> bool {
         })
 }
 
-/// `a.localeCompare(b, undefined, { numeric: true })`, enough of it for file names.
-///
-/// Runs of ASCII digits compare as numbers, everything else case-insensitively first and by code
-/// point only to break a tie, so `2.jpg` sorts before `10.jpg` and `B.jpg` before `a1.jpg` does
-/// not happen. This is the ordering the gallery listing needs; proving it matches ICU across the
-/// whole of a photo folder is photo discovery's item 21, and this will be revisited there.
+/// Unicode numeric collation for the default English order used by Node in the image.
+/// Equal names retain their input order in a stable sort.
 #[must_use]
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return a.cmp(b),
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(cx), Some(cy)) => {
-                if cx.is_ascii_digit() && cy.is_ascii_digit() {
-                    let nx = take_number(&mut x);
-                    let ny = take_number(&mut y);
-                    match nx.cmp(&ny) {
-                        Ordering::Equal => {}
-                        other => return other,
-                    }
-                } else {
-                    x.next();
-                    y.next();
-                    let folded = cx.to_lowercase().cmp(cy.to_lowercase());
-                    match folded {
-                        Ordering::Equal => {}
-                        other => return other,
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn take_number(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> u128 {
-    let mut n: u128 = 0;
-    while let Some(c) = it.peek().copied() {
-        if !c.is_ascii_digit() {
-            break;
-        }
-        it.next();
-        // A file name with more than 38 digits in a row stops accumulating rather than wrapping.
-        n = n
-            .saturating_mul(10)
-            .saturating_add(u128::from(c as u8 - b'0'));
-    }
-    n
+    DEFAULT_COLLATOR.compare(a, b)
 }
 
 /// A fixed set of folders, for tests.
@@ -191,10 +208,13 @@ mod tests {
         assert_eq!(natural_cmp("2.jpg", "10.jpg"), Ordering::Less);
         assert_eq!(
             natural_cmp("02.jpg", "2.jpg"),
-            Ordering::Less,
-            "a tie breaks by code point"
+            Ordering::Equal,
+            "leading zeroes do not break a numeric tie"
         );
         assert_eq!(natural_cmp("a.jpg", "B.jpg"), Ordering::Less);
+        assert_eq!(natural_cmp("a.jpg", "A.jpg"), Ordering::Less);
+        assert_eq!(natural_cmp("é.jpg", "z.jpg"), Ordering::Less);
+        assert_eq!(natural_cmp("é.jpg", "e\u{301}.jpg"), Ordering::Equal);
         assert_eq!(natural_cmp("a.jpg", "a.jpg"), Ordering::Equal);
         assert_eq!(natural_cmp("a1.jpg", "a.jpg"), Ordering::Greater);
     }

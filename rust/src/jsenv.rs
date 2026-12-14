@@ -46,11 +46,19 @@ pub fn strip_js_space(s: &str) -> String {
 }
 
 /// The environment a configuration is read from: the process environment, a `.env` file merged
-/// under it, or a fixed map in a test. Nothing below reads `std::env` directly, so every
-/// semantic here is testable without touching the process.
-#[derive(Debug, Default, Clone)]
+/// under it, or a fixed map in a test.
+#[derive(Default, Clone)]
 pub struct Env {
     vars: BTreeMap<String, String>,
+    process_locale: Option<String>,
+    #[cfg(test)]
+    check_registry: bool,
+}
+
+impl std::fmt::Debug for Env {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Env").finish_non_exhaustive()
+    }
 }
 
 impl Env {
@@ -60,12 +68,44 @@ impl Env {
         Self::default()
     }
 
-    /// The real process environment.
+    #[cfg(test)]
+    pub(crate) fn checking_registry() -> Self {
+        Self {
+            check_registry: true,
+            ..Self::default()
+        }
+    }
+
+    /// Reads the OS environment without requiring valid UTF-8.
+    ///
+    /// Settings have ASCII names, so non-Unicode keys cannot name a setting. Values are decoded
+    /// with replacement characters like Node's textual `process.env` reads on Unix. A value with
+    /// invalid bytes is still present and takes precedence over `.env`.
     #[must_use]
     pub fn from_process() -> Self {
+        let vars: BTreeMap<_, _> = std::env::vars_os()
+            .filter_map(|(key, value)| {
+                key.into_string()
+                    .ok()
+                    .map(|key| (key, value.to_string_lossy().into_owned()))
+            })
+            .collect();
+        // ICU uses the first present variable, even if it is empty. Capture it before .env
+        // adds application settings, which also cannot change Node's default locale.
+        let process_locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .into_iter()
+            .find_map(|key| vars.get(key))
+            .cloned();
         Self {
-            vars: std::env::vars().collect(),
+            vars,
+            process_locale,
+            #[cfg(test)]
+            check_registry: false,
         }
+    }
+
+    pub(crate) fn process_locale(&self) -> Option<&str> {
+        self.process_locale.as_deref()
     }
 
     /// Sets one variable, as `docker run -e` would.
@@ -90,8 +130,19 @@ impl Env {
     }
 
     /// The raw value, untrimmed, as the process holds it.
+    ///
+    /// # Panics
+    ///
+    /// In registry-checking tests, an unregistered key fails the check.
     #[must_use]
     pub fn raw(&self, key: &str) -> Option<&str> {
+        #[cfg(test)]
+        if self.check_registry {
+            assert!(
+                crate::vars::find(key).is_some(),
+                "{key} is read by Rust but missing from the settings registry"
+            );
+        }
         self.vars.get(key).map(String::as_str)
     }
 
@@ -99,10 +150,10 @@ impl Env {
     /// otherwise the value, trimmed.
     #[must_use]
     pub fn get<'a>(&'a self, key: &str, fallback: &'a str) -> &'a str {
-        match self.vars.get(key) {
-            Some(v) if !js_trim(v).is_empty() => js_trim(v),
-            _ => fallback,
-        }
+        self.raw(key)
+            .map(js_trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(fallback)
     }
 
     /// `env(key, '')`.
@@ -112,8 +163,7 @@ impl Env {
     }
 
     /// `flag(key, fallback)`: lowercased, then anything outside `false`/`0`/`no`/`off` is true.
-    /// A value of `maybe`, `nope` or `0.0` is therefore **true**, which is the behaviour three
-    /// live sites are configured against.
+    /// A value of `maybe`, `nope` or `0.0` is therefore **true**.
     #[must_use]
     pub fn flag(&self, key: &str, fallback: bool) -> bool {
         let default = if fallback { "true" } else { "false" };

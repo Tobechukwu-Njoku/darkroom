@@ -344,39 +344,19 @@ mod tests {
         assert!(find("NOPE").is_none());
     }
 
-    /// Every variable the configuration reads is in the list. The reverse direction — a variable
-    /// in the list that nothing reads — cannot be checked from here, because the variables the
-    /// rewrite adds are read by later changes; `tests/docs_sync.rs` checks the documentation side.
     #[test]
     fn every_variable_the_config_reads_is_listed() {
-        for name in [
-            "PORT",
-            "PHOTOS_DIR",
-            "CONFIG_DIR",
-            "CACHE_DIR",
-            "SITE_NAME",
-            "SITE_SLOGAN",
-            "ABOUT_BIO",
-            "ABOUT_CITY",
-            "ABOUT_COUNTRY",
-            "ABOUT_LOCATION",
-            "ABOUT_PHOTO",
-            "GALLERIES",
-            "SHOW_PLACEHOLDERS",
-            "MARK_PLACEHOLDERS",
-            "CONTACT_TO",
-            "GMAIL_USER",
-            "GMAIL_APP_PASSWORD",
-            "SMTP_HOST",
-            "SMTP_PORT",
-            "SMTP_SECURE",
-            "TRUST_PROXY",
-        ] {
-            assert!(find(name).is_some(), "{name} is read but not listed");
-        }
-        for kind in crate::config::SOCIAL_TYPES {
-            let name = format!("SOCIAL_{}", kind.to_uppercase());
-            assert!(find(&name).is_some(), "{name} is read but not listed");
-        }
+        let mut env = crate::jsenv::Env::checking_registry();
+        env.set("SITE_NAME", "Registry test");
+        let config =
+            crate::config::Config::from_env(&env, &["featured", "film"]).expect("valid config");
+        assert_eq!(config.site_name, "Registry test");
+    }
+
+    #[test]
+    #[should_panic(expected = "SITE_NANE is read by Rust but missing from the settings registry")]
+    fn misspelled_setting_lookup_fails_registry_check() {
+        let env = crate::jsenv::Env::checking_registry();
+        let _ = env.get("SITE_NANE", "[Your Name]");
     }
 }

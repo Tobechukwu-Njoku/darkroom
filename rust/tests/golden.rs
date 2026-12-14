@@ -27,7 +27,7 @@ fn check(name: &str, vars: &[(&str, &str)], photos: &dyn Photos) {
     for (k, v) in vars {
         env.set(k, *v);
     }
-    let cfg = Config::from_env(&env, &default_gallery_ids());
+    let cfg = Config::from_env(&env, &default_gallery_ids()).expect("valid config");
     let actual = build(&cfg, photos).to_content_js();
     let path = golden_path(name);
 

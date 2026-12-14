@@ -1,11 +1,12 @@
 use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use tokio::signal::unix::{SignalKind, signal};
 
-use darkroom::{AppState, content::Content};
+use darkroom::{AppState, StartupError, content::Content};
 
 /// What the process was asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,20 +30,53 @@ async fn main() -> ExitCode {
         .with_writer(std::io::stderr)
         .init();
 
-    let command = match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args_os().skip(1);
+    let mut command = args.next();
+    let app_root = if command.as_deref().is_some_and(|arg| arg == "--app-root") {
+        let Some(path) = args.next().filter(|path| !path.is_empty()) else {
+            tracing::error!("--app-root requires a directory path");
+            return ExitCode::FAILURE;
+        };
+        command = args.next();
+        PathBuf::from(path)
+    } else {
+        PathBuf::from(".")
+    };
+    let command = match command.as_deref() {
         None => Command::Serve,
-        Some("content-js") => Command::ContentJs,
-        Some("check") => Command::Check,
+        Some(arg) if arg == "content-js" => Command::ContentJs,
+        Some(arg) if arg == "check" => Command::Check,
         Some(other) => {
             tracing::error!("unknown command {other:?}; expected `content-js`, `check` or nothing");
             return ExitCode::FAILURE;
         }
     };
 
-    let env = darkroom::environment();
-    let (cfg, content) = match darkroom::startup(&env) {
+    let env = match darkroom::environment_at(&app_root) {
+        Ok(env) => env,
+        Err(error) => {
+            let dotenv = app_root.join(".env");
+            tracing::error!(
+                "cannot read {}: {error}",
+                if app_root.as_os_str() == "." {
+                    ".env".to_owned()
+                } else {
+                    dotenv.display().to_string()
+                }
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    let (cfg, content) = match darkroom::startup_at(&env, &app_root) {
         Ok(ready) => ready,
         Err(e) => {
+            if let StartupError::Content {
+                legacy_warning: Some(warning),
+                ..
+            } = &e
+            {
+                tracing::warn!("{warning}");
+            }
             // Design §5.1: a broken override is a loud startup failure, not a quietly different site.
             tracing::error!("{e}");
             return ExitCode::FAILURE;
@@ -65,14 +99,11 @@ async fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::Check => {
+            let galleries = content.model["categories"].as_array().map_or(0, Vec::len);
             tracing::info!(
                 "configuration is usable: {} galler{} and {} social link(s)",
-                cfg.galleries.ids().len(),
-                if cfg.galleries.ids().len() == 1 {
-                    "y"
-                } else {
-                    "ies"
-                },
+                galleries,
+                if galleries == 1 { "y" } else { "ies" },
                 content.model["socials"].as_array().map_or(0, Vec::len),
             );
             ExitCode::SUCCESS

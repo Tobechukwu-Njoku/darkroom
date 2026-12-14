@@ -8,6 +8,8 @@ pub mod photos;
 pub mod placeholders;
 pub mod vars;
 
+use std::io;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use axum::{
@@ -18,7 +20,7 @@ use axum::{
 };
 
 use crate::config::Config;
-use crate::content::{Content, ContentError};
+use crate::content::{Content, ContentError, Diagnostic};
 use crate::jsenv::Env;
 use crate::photos::{DirPhotos, NoPhotos};
 
@@ -40,9 +42,14 @@ pub struct AppState {
 ///
 /// Tests and the no-script check call this, so it must not read the process environment or the
 /// filesystem: the model it serves is the one `defaults.json` alone describes.
+///
+/// # Panics
+///
+/// The embedded default configuration must be valid.
 pub fn router() -> Router {
     let content = content::build(
-        &Config::from_env(&Env::empty(), &content::default_gallery_ids()),
+        &Config::from_env(&Env::empty(), &content::default_gallery_ids())
+            .expect("valid built-in configuration"),
         &NoPhotos,
     );
     router_with(AppState {
@@ -115,24 +122,130 @@ pub fn parse_port(raw: Option<&str>) -> u16 {
 
 /// The environment the server runs from: the process environment, with `.env` merged underneath it
 /// for local runs.
-#[must_use]
-pub fn environment() -> Env {
-    let mut env = Env::from_process();
-    dotenv::merge_file(&mut env, std::path::Path::new(".env"));
-    env
-}
-
-/// Resolves the configuration and the content model from an environment, reading `PHOTOS_DIR` and
-/// `CONFIG_DIR` from disk.
 ///
 /// # Errors
 ///
-/// [`ContentError`] when `$CONFIG_DIR/content.json` exists and cannot be used. Design §5.1: that
-/// is a startup failure, not a fallback.
-pub fn startup(env: &Env) -> Result<(Config, Content), ContentError> {
-    let cfg = Config::from_env(env, &content::default_gallery_ids());
-    let photos = DirPhotos::new(cfg.photos_dir.clone());
-    let content = content::load(&cfg, &photos)?;
+/// Returns the I/O error if the optional `.env` entry cannot be read.
+pub fn environment() -> io::Result<Env> {
+    environment_at(Path::new("."))
+}
+
+/// Loads the process environment and the optional `.env` under `app_root`.
+///
+/// # Errors
+///
+/// Returns the I/O error if the optional `.env` entry cannot be read.
+pub fn environment_at(app_root: &Path) -> io::Result<Env> {
+    let mut env = Env::from_process();
+    dotenv::merge_file(&mut env, &resolve_path(app_root).join(".env"))?;
+    Ok(env)
+}
+
+/// Resolves against the working directory and collapses dot segments without inspecting files.
+fn resolve_path(path: &Path) -> PathBuf {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
+    };
+    let mut normalized = PathBuf::new();
+    for part in absolute.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir
+                if normalized.ends_with("..") || normalized.as_os_str().is_empty() =>
+            {
+                normalized.push("..");
+            }
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            _ => normalized.push(part.as_os_str()),
+        }
+    }
+    normalized
+}
+
+/// Reads an optional file. A dangling symlink is an existing entry with an unreadable target.
+fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => match path.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+            Ok(_) => Err(error),
+        },
+        Err(error) => Err(error),
+    }
+}
+
+/// A configuration or content problem that prevents startup.
+#[derive(Debug)]
+pub enum StartupError {
+    /// The SMTP port is invalid.
+    Mail(config::InvalidSmtpPort),
+    /// The configured content override cannot be used.
+    Content {
+        /// The fatal override error.
+        source: ContentError,
+        /// A warning to report if a legacy override was also present.
+        legacy_warning: Option<Diagnostic>,
+    },
+}
+
+impl std::fmt::Display for StartupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Mail(error) => error.fmt(f),
+            Self::Content { source, .. } => source.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for StartupError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Mail(error) => Some(error),
+            Self::Content { source, .. } => Some(source),
+        }
+    }
+}
+
+/// Resolves configuration and content using the working directory as app root.
+///
+/// # Errors
+///
+/// Returns a startup error if configuration or a content override cannot be used.
+pub fn startup(env: &Env) -> Result<(Config, Content), StartupError> {
+    startup_at(env, Path::new("."))
+}
+
+/// Resolves configuration and content using `app_root` for default directory paths.
+///
+/// # Errors
+///
+/// Returns a startup error if configuration or a content override cannot be used.
+pub fn startup_at(env: &Env, app_root: &Path) -> Result<(Config, Content), StartupError> {
+    let cfg = Config::from_env_at(env, &content::default_gallery_ids(), app_root)
+        .map_err(StartupError::Mail)?;
+    let photos = DirPhotos::with_locale(cfg.photos_dir.clone(), env.process_locale());
+    let legacy = cfg.legacy_content_js();
+    let legacy_warning = legacy
+        .symlink_metadata()
+        .ok()
+        .map(|_| Diagnostic::LegacyContentJs(legacy.display().to_string()));
+    let mut content = match content::load(&cfg, &photos) {
+        Ok(content) => content,
+        Err(source) => {
+            return Err(StartupError::Content {
+                source,
+                legacy_warning,
+            });
+        }
+    };
+    if let Some(warning) = legacy_warning {
+        content.diagnostics.push(warning);
+    }
     Ok((cfg, content))
 }
 

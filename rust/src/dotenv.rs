@@ -6,18 +6,25 @@
 //! its value is blank, because `in` is a presence test. All of that is reproduced; a file this
 //! loader cannot parse a line of is silently skipped, as it is today.
 
+use std::io;
 use std::path::Path;
 
 use crate::jsenv::{Env, js_trim};
 
 /// Merges `path` under `env`: values already present in `env` are kept.
 ///
-/// A missing file is not an error — that is the normal case in a container.
-pub fn merge_file(env: &mut Env, path: &Path) {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return;
-    };
-    merge_str(env, &text);
+/// Like Node, accepts a missing file or symlink target and decodes bytes as UTF-8 with replacement.
+///
+/// # Errors
+///
+/// Returns the I/O error if the file cannot be read.
+pub fn merge_file(env: &mut Env, path: &Path) -> io::Result<()> {
+    match std::fs::read(path) {
+        Ok(bytes) => merge_str(env, &String::from_utf8_lossy(&bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    Ok(())
 }
 
 /// Merges the contents of a `.env` file under `env`.
@@ -45,7 +52,15 @@ fn parse_line(line: &str) -> Option<(&str, String)> {
     let value = after[1..]
         .trim_start_matches(is_space)
         .trim_end_matches(is_space);
-    Some((key, unquote(value).to_owned()))
+    if value.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
+        return None;
+    }
+    // Assigning to process.env passes the unquoted value to the OS as a NUL-terminated string.
+    let unquoted = unquote(value);
+    let value = unquoted
+        .split_once('\0')
+        .map_or(unquoted, |(prefix, _)| prefix);
+    Some((key, value.to_owned()))
 }
 
 /// `/^(['"])(.*)\1$/` — one matching pair of quotes, and only a pair.
@@ -110,7 +125,7 @@ mod tests {
     #[test]
     fn a_missing_file_is_not_an_error() {
         let mut env = Env::empty();
-        merge_file(&mut env, Path::new("/nonexistent/.env"));
+        merge_file(&mut env, Path::new("/nonexistent/.env")).expect("missing file is optional");
         assert!(!env.has("ANYTHING"));
     }
 }

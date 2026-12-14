@@ -23,7 +23,7 @@ pub const SOCIAL_TYPES: [&str; 10] = [
 ];
 
 /// Mail settings. Parsed here; used by the contact form, which is a later change.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Mail {
     /// `GMAIL_USER`.
     pub user: String,
@@ -35,6 +35,12 @@ pub struct Mail {
     pub port: u16,
     /// `SMTP_SECURE`, in its own dialect: anything but the exact string `false` is secure.
     pub secure: bool,
+}
+
+impl std::fmt::Debug for Mail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mail").finish_non_exhaustive()
+    }
 }
 
 /// Which galleries to render.
@@ -77,7 +83,7 @@ pub struct GalleryOverride {
 }
 
 /// The whole configuration of one site.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Config {
     /// `PORT`.
     pub port: u16,
@@ -118,11 +124,34 @@ pub struct Config {
     pub trust_proxy: bool,
 }
 
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config").finish_non_exhaustive()
+    }
+}
+
 impl Config {
     /// Resolves every setting. `known_galleries` are the ids `defaults.json` defines, which is
     /// what `GALLERIES` is filtered against and what the per-gallery overrides are looked up for.
-    #[must_use]
-    pub fn from_env(env: &Env, known_galleries: &[&str]) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the SMTP port cannot be represented.
+    pub fn from_env(env: &Env, known_galleries: &[&str]) -> Result<Self, InvalidSmtpPort> {
+        Self::from_env_at(env, known_galleries, Path::new("."))
+    }
+
+    /// Resolves directory defaults against `app_root`. Explicit paths are relative to the
+    /// working directory unless they are absolute.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the SMTP port cannot be represented.
+    pub fn from_env_at(
+        env: &Env,
+        known_galleries: &[&str],
+        app_root: &Path,
+    ) -> Result<Self, InvalidSmtpPort> {
         let default_ids = known_galleries.join(",");
         let galleries_raw = env.get("GALLERIES", &default_ids).to_owned();
         let requested: Vec<String> = galleries_raw
@@ -161,11 +190,11 @@ impl Config {
             }
         };
 
-        Self {
+        Ok(Self {
             port: crate::parse_port(env.raw("PORT")),
-            photos_dir: resolve(env.get("PHOTOS_DIR", "./photos")),
-            config_dir: resolve(env.get("CONFIG_DIR", "./config")),
-            cache_dir: resolve(env.get("CACHE_DIR", "./.cache")),
+            photos_dir: resolve_dir(env.get_or_empty("PHOTOS_DIR"), app_root, "photos"),
+            config_dir: resolve_dir(env.get_or_empty("CONFIG_DIR"), app_root, "config"),
+            cache_dir: resolve_dir(env.get_or_empty("CACHE_DIR"), app_root, ".cache"),
             site_name: env.get("SITE_NAME", "[Your Name]").to_owned(),
             site_slogan: env.get_or_empty("SITE_SLOGAN").to_owned(),
             about_bio: env.get("ABOUT_BIO", DEFAULT_BIO).to_owned(),
@@ -195,14 +224,11 @@ impl Config {
                 user: env.get_or_empty("GMAIL_USER").to_owned(),
                 password: strip_js_space(env.get_or_empty("GMAIL_APP_PASSWORD")),
                 host: env.get("SMTP_HOST", "smtp.gmail.com").to_owned(),
-                port: env
-                    .get("SMTP_PORT", "465")
-                    .parse()
-                    .unwrap_or(DEFAULT_SMTP_PORT),
+                port: smtp_port(env.get("SMTP_PORT", "465"))?,
                 secure: env.secure_dialect("SMTP_SECURE"),
             },
             trust_proxy: env.exact_true_dialect("TRUST_PROXY"),
-        }
+        })
     }
 
     /// `SOCIAL_<TYPE>` for one social type, before validation; empty when unset.
@@ -245,22 +271,49 @@ impl Config {
 /// `ABOUT_BIO`'s default, character for character as `server.js` writes it.
 pub const DEFAULT_BIO: &str = "[A two or three sentence biography. Where you are based, what you shoot, and what draws you to it.]";
 
-/// Used when `SMTP_PORT` will not parse. Node produces `NaN` there and fails to connect at all;
-/// falling back to the default and logging is the one deliberate difference, matching how `PORT`
-/// already behaves in this crate.
-const DEFAULT_SMTP_PORT: u16 = 465;
+/// `SMTP_PORT` cannot be used as a socket port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidSmtpPort;
+
+impl std::fmt::Display for InvalidSmtpPort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SMTP_PORT must be an integer from 0 through 65535")
+    }
+}
+
+impl std::error::Error for InvalidSmtpPort {}
+
+fn smtp_port(value: &str) -> Result<u16, InvalidSmtpPort> {
+    let lower = value.to_ascii_lowercase();
+    for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
+        if let Some(digits) = lower.strip_prefix(prefix) {
+            if digits.starts_with('+') {
+                return Err(InvalidSmtpPort);
+            }
+            return u16::from_str_radix(digits, radix).map_err(|_| InvalidSmtpPort);
+        }
+    }
+    let number: f64 = value.parse().map_err(|_| InvalidSmtpPort)?;
+    if !(0.0..=f64::from(u16::MAX)).contains(&number) || number.fract() != 0.0 {
+        return Err(InvalidSmtpPort);
+    }
+    // Range and integrality were checked above, including rejection of NaN and infinity.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let port = number as u16;
+    Ok(port)
+}
 
 fn non_empty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_owned())
 }
 
-fn resolve(p: &str) -> PathBuf {
-    let path = Path::new(p);
-    if path.is_absolute() {
-        path.to_path_buf()
+fn resolve_dir(explicit: &str, app_root: &Path, default: &str) -> PathBuf {
+    let path = if explicit.is_empty() {
+        app_root.join(default)
     } else {
-        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
-    }
+        PathBuf::from(explicit)
+    };
+    crate::resolve_path(&path)
 }
 
 /// A social link, validated the way `server.js` validates it.
@@ -276,12 +329,45 @@ pub fn social_url(kind: &str, raw: &str) -> Option<String> {
         return is_email(addr).then(|| format!("mailto:{addr}"));
     }
     let url = url::Url::parse(raw).ok()?;
-    matches!(url.scheme(), "http" | "https").then(|| url.to_string())
+    matches!(url.scheme(), "http" | "https")
+        .then(|| href_with_literal_path_carets(raw, &url).unwrap_or_else(|| url.to_string()))
+}
+
+fn href_with_literal_path_carets(raw: &str, url: &url::Url) -> Option<String> {
+    use url::Position::{AfterPath, BeforePath};
+
+    if !raw.contains('^') || !url.path().contains("%5E") {
+        return None;
+    }
+
+    // Carry literal carets through the same path normalization, including dot segments.
+    // The marker starts with a character it does not contain elsewhere, so copies cannot overlap.
+    let marker = (0..=raw.len().saturating_add(url.path().len()))
+        .map(|index| format!("~darkroom-caret-{index}_"))
+        .find(|marker| !raw.contains(marker.as_str()) && !url.path().contains(marker.as_str()))?;
+    let auxiliary_url = url::Url::parse(&raw.replace('^', &marker)).ok()?;
+    let path = auxiliary_url.path();
+    if !path.contains(&marker) || path.replace(&marker, "%5E") != url.path() {
+        return None;
+    }
+
+    // Splice only the path from the auxiliary parse. The original validated URL supplies
+    // the authority, query and fragment, and existing path escapes keep their original case.
+    Some(format!(
+        "{}{}{}",
+        &url[..BeforePath],
+        path.replace(&marker, "^"),
+        &url[AfterPath..],
+    ))
 }
 
 fn strip_mailto(raw: &str) -> &str {
-    if raw.len() >= 7 && raw[..7].eq_ignore_ascii_case("mailto:") {
-        &raw[7..]
+    const PREFIX: &str = "mailto:";
+    if raw
+        .get(..PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(PREFIX))
+    {
+        &raw[PREFIX.len()..]
     } else {
         raw
     }
@@ -324,7 +410,7 @@ mod tests {
         for (k, v) in pairs {
             env.set(k, *v);
         }
-        Config::from_env(&env, &KNOWN)
+        Config::from_env(&env, &KNOWN).expect("valid config")
     }
 
     /// Checklist item 5.
@@ -419,14 +505,98 @@ mod tests {
         assert!(c.mail.secure);
         assert_eq!(c.mail.port, 587);
         assert_eq!(c.mail.host, "smtp.gmail.com");
-        assert_eq!(config(&[("SMTP_PORT", "no")]).mail.port, 465);
+
         assert!(!config(&[("SMTP_SECURE", "false")]).mail.secure);
+    }
+
+    #[test]
+    fn smtp_port_accepts_javascript_number_forms_for_whole_ports() {
+        for value in [
+            "587",
+            "587.0",
+            "5.87e2",
+            "+587",
+            "0x24B",
+            "0O1113",
+            "0B1001001011",
+        ] {
+            assert_eq!(config(&[("SMTP_PORT", value)]).mail.port, 587, "{value}");
+        }
+        for value in ["0", "-0", "0e10"] {
+            assert_eq!(config(&[("SMTP_PORT", value)]).mail.port, 0, "{value}");
+        }
+        assert_eq!(config(&[("SMTP_PORT", "65535")]).mail.port, u16::MAX);
+        assert_eq!(config(&[("SMTP_PORT", " \t ")]).mail.port, 465);
+        for value in [
+            "no", "NaN", "Infinity", "-1", "587.5", "65536", "0x+24b", "0x", "0b2",
+        ] {
+            let mut env = Env::empty();
+            env.set("SMTP_PORT", value);
+            assert!(
+                matches!(Config::from_env(&env, &KNOWN), Err(InvalidSmtpPort)),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn cache_default_uses_app_root_and_explicit_path_uses_cwd() {
+        let root = tempfile::tempdir().expect("app root");
+        let mut env = Env::empty();
+        let defaults = Config::from_env_at(&env, &KNOWN, &root.path().join("missing/.."))
+            .expect("valid config");
+        assert_eq!(defaults.cache_dir, root.path().join(".cache"));
+
+        env.set("CACHE_DIR", "missing/../custom-cache");
+        let explicit = Config::from_env_at(&env, &KNOWN, root.path()).expect("valid config");
+        assert_eq!(
+            explicit.cache_dir,
+            std::env::current_dir().expect("cwd").join("custom-cache")
+        );
+    }
+
+    #[test]
+    fn social_urls_preserve_only_literal_path_carets() {
+        for (raw, expected) in [
+            (
+                "https://example.org/walk^2",
+                Some("https://example.org/walk^2"),
+            ),
+            (
+                "HTTPS://EXAMPLE.org:443/walk%5E2/%5e",
+                Some("https://example.org/walk%5E2/%5e"),
+            ),
+            (
+                "https://example.org/drop^/%2e%2E/keep^^/%5E^%5e?x=^%5E#^%5e",
+                Some("https://example.org/keep^^/%5E^%5e?x=^%5E#^%5e"),
+            ),
+            (
+                "https://example.org/drop^/..//%5E?q=^#^",
+                Some("https://example.org//%5E?q=^#^"),
+            ),
+            (
+                "https://example.org/~darkroom-caret-0_^^/%5E",
+                Some("https://example.org/~darkroom-caret-0_^^/%5E"),
+            ),
+            (
+                "https://u^:p^@EXAMPLE.org/a^?q=^#^",
+                Some("https://u%5E:p%5E@example.org/a^?q=^#^"),
+            ),
+            (
+                r" https:\example.org\drop^\..\keep^ ",
+                Some("https://example.org/keep^"),
+            ),
+            ("https://exam^ple.org/a^", None),
+            ("ftp://example.org/a^", None),
+        ] {
+            assert_eq!(social_url("x", raw).as_deref(), expected, "{raw:?}");
+        }
     }
 
     /// Checklist item 11.
     #[test]
     fn social_urls_are_validated_per_type() {
-        let cases: [(&str, &str, Option<&str>); 18] = [
+        let cases = [
             (
                 "instagram",
                 "https://instagram.com/handle",
@@ -475,6 +645,7 @@ mod tests {
                 "mailto:mailto:someone@example.com",
                 Some("mailto:mailto:someone@example.com"),
             ),
+            ("email", "éééé@example.org", Some("mailto:éééé@example.org")),
             ("email", "someone@example", None),
             ("email", "someone@.com", None),
             ("email", "someone@example.", None),

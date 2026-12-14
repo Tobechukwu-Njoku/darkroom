@@ -4,9 +4,27 @@ name: Rust
 on:
   push:
     branches: [main]
-    paths: ['rust/**', '.github/workflows/rust.yml']
+    paths:
+      - 'rust/**'
+      - '.github/workflows/rust.yml'
+      - '.env.example'
+      - 'README.md'
+      - 'unraid/Darkroom.xml'
+      - 'server.js'
+      - 'mailer.js'
+      - 'defaults.json'
+      - 'assets/placeholders/**'
   pull_request:
-    paths: ['rust/**', '.github/workflows/rust.yml']
+    paths:
+      - 'rust/**'
+      - '.github/workflows/rust.yml'
+      - '.env.example'
+      - 'README.md'
+      - 'unraid/Darkroom.xml'
+      - 'server.js'
+      - 'mailer.js'
+      - 'defaults.json'
+      - 'assets/placeholders/**'
   workflow_dispatch:
 
 permissions:

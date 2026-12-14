@@ -9,8 +9,8 @@ produces byte-identical files and leaves defaults.json unchanged, so it can be r
 the committed tiles are the ones it generates (`--check` does exactly that and writes nothing).
 
 Why tiles at all: from PR 3 onward the CSP forbids third-party origins, so the picsum.photos
-stand-ins would render blank on every empty gallery — and one of the live sites is entirely
-empty galleries. Why SVG: a gradient tile is a few hundred bytes, needs no encoder in the
+stand-ins would render blank in empty galleries. Why SVG: a gradient tile is a few hundred
+bytes, needs no encoder in the
 build, and is reproducible from this script alone, which a WebP or AVIF tile is not.
 
 Six tiles, two per orientation, chosen by each photo's own w/h so a tile is never stretched

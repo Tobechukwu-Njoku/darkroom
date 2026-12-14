@@ -113,6 +113,15 @@ pub enum ContentError {
         /// The file.
         path: String,
     },
+    /// The merged model has a field the renderer cannot consume.
+    InvalidField {
+        /// The file.
+        path: String,
+        /// The field's path within the model.
+        field: String,
+        /// The required type or shape.
+        expected: &'static str,
+    },
 }
 
 impl std::fmt::Display for ContentError {
@@ -120,6 +129,13 @@ impl std::fmt::Display for ContentError {
         match self {
             Self::Unreadable { path, source } => write!(f, "cannot read {path}: {source}"),
             Self::Malformed { path, source } => write!(f, "{path} is not valid JSON: {source}"),
+            Self::InvalidField {
+                path,
+                field,
+                expected,
+            } => {
+                write!(f, "{path}: {field} must be {expected}")
+            }
             Self::NotAnObject { path } => {
                 write!(
                     f,
@@ -135,7 +151,7 @@ impl std::error::Error for ContentError {
         match self {
             Self::Unreadable { source, .. } => Some(source),
             Self::Malformed { source, .. } => Some(source),
-            Self::NotAnObject { .. } => None,
+            Self::NotAnObject { .. } | Self::InvalidField { .. } => None,
         }
     }
 }
@@ -165,10 +181,9 @@ impl Content {
 
 /// Builds the model from the environment, then lets `$CONFIG_DIR/content.json` override it.
 ///
-/// A `content.json` that is present but unreadable, unparseable or not an object stops the server:
-/// design §5.1 chose a loud failure at startup over today's silently broken page in the browser.
-/// Keys it does set replace the generated value for that key outright; keys it leaves out keep
-/// theirs, so a file holding only `{"name": "…"}` is a rename and nothing else.
+/// An unreadable override, invalid JSON or an invalid merged field stops the server.
+/// Override keys replace generated values at the top level. Omitted keys keep their generated
+/// values, so a file holding only `{"name": "…"}` is a rename.
 ///
 /// # Errors
 ///
@@ -176,41 +191,144 @@ impl Content {
 pub fn load(cfg: &Config, photos: &dyn Photos) -> Result<Content, ContentError> {
     let mut content = build(cfg, photos);
 
-    let legacy = cfg.legacy_content_js();
-    if legacy.exists() {
-        content
-            .diagnostics
-            .push(Diagnostic::LegacyContentJs(legacy.display().to_string()));
-    }
-
     let override_path = cfg.content_json();
-    if override_path.exists() {
-        let path = override_path.display().to_string();
-        let text =
-            std::fs::read_to_string(&override_path).map_err(|source| ContentError::Unreadable {
-                path: path.clone(),
+    let bytes = match crate::read_optional(&override_path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(content),
+        Err(source) => {
+            return Err(ContentError::Unreadable {
+                path: override_path.display().to_string(),
                 source,
-            })?;
-        let parsed: Value =
-            serde_json::from_str(&text).map_err(|source| ContentError::Malformed {
-                path: path.clone(),
-                source,
-            })?;
-        let Value::Object(fields) = parsed else {
-            return Err(ContentError::NotAnObject { path });
-        };
-        let Value::Object(model) = &mut content.model else {
-            unreachable!("the generated model is always an object")
-        };
-        for (key, value) in fields {
-            model.insert(key, value);
+            });
         }
-        content
-            .diagnostics
-            .push(Diagnostic::ContentJsonApplied(path));
+    };
+    let path = override_path.display().to_string();
+    let parsed: Value =
+        serde_json::from_slice(&bytes).map_err(|source| ContentError::Malformed {
+            path: path.clone(),
+            source,
+        })?;
+    let Value::Object(fields) = parsed else {
+        return Err(ContentError::NotAnObject { path });
+    };
+    let Value::Object(model) = &mut content.model else {
+        unreachable!("the generated model is always an object")
+    };
+    model.extend(fields);
+    validate_model(&content.model).map_err(|(field, expected)| ContentError::InvalidField {
+        path: path.clone(),
+        field,
+        expected,
+    })?;
+    content
+        .diagnostics
+        .push(Diagnostic::ContentJsonApplied(path));
+    Ok(content)
+}
+
+type InvalidField = (String, &'static str);
+
+fn require(
+    valid: bool,
+    field: impl Into<String>,
+    expected: &'static str,
+) -> Result<(), InvalidField> {
+    if valid {
+        Ok(())
+    } else {
+        Err((field.into(), expected))
+    }
+}
+
+fn validate_model(model: &Value) -> Result<(), InvalidField> {
+    for key in ["name", "slogan"] {
+        require(model[key].is_string(), key, "a string")?;
+    }
+    for key in ["markPlaceholders", "autoScanFolders"] {
+        require(model[key].is_boolean(), key, "a boolean")?;
     }
 
-    Ok(content)
+    let about = &model["about"];
+    require(about.is_object(), "about", "an object")?;
+    for key in ["photo", "bio"] {
+        require(about[key].is_string(), format!("about.{key}"), "a string")?;
+    }
+    optional_strings(about, "about", &["location"])?;
+
+    let contact = &model["contact"];
+    require(contact.is_object(), "contact", "an object")?;
+    optional_strings(contact, "contact", &["endpoint", "email"])?;
+
+    let socials = model["socials"]
+        .as_array()
+        .ok_or_else(|| ("socials".to_owned(), "an array"))?;
+    for (i, social) in socials.iter().enumerate() {
+        let path = format!("socials[{i}]");
+        require(social.is_object(), &path, "an object")?;
+        require(
+            social["type"].as_str().is_some_and(|kind| !kind.is_empty()),
+            format!("{path}.type"),
+            "a non-empty string",
+        )?;
+        require(social["url"].is_string(), format!("{path}.url"), "a string")?;
+    }
+
+    let categories = model["categories"]
+        .as_array()
+        .filter(|items| !items.is_empty())
+        .ok_or_else(|| ("categories".to_owned(), "a non-empty array"))?;
+    for (i, category) in categories.iter().enumerate() {
+        let path = format!("categories[{i}]");
+        require(category.is_object(), &path, "an object")?;
+        require(
+            category["id"].as_str().is_some_and(|id| !id.is_empty()),
+            format!("{path}.id"),
+            "a non-empty string",
+        )?;
+        for key in ["title", "layout"] {
+            require(
+                category[key].is_string(),
+                format!("{path}.{key}"),
+                "a string",
+            )?;
+        }
+        optional_strings(category, &path, &["tagline"])?;
+        let photos = category["photos"]
+            .as_array()
+            .ok_or_else(|| (format!("{path}.photos"), "an array"))?;
+        for (j, photo) in photos.iter().enumerate() {
+            validate_photo(photo, &format!("{path}.photos[{j}]"))?;
+        }
+    }
+    Ok(())
+}
+
+fn optional_strings(value: &Value, path: &str, keys: &[&str]) -> Result<(), InvalidField> {
+    for &key in keys {
+        if let Some(field) = value.get(key) {
+            require(field.is_string(), format!("{path}.{key}"), "a string")?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_photo(photo: &Value, path: &str) -> Result<(), InvalidField> {
+    require(photo.is_object(), path, "an object")?;
+    require(photo["src"].is_string(), format!("{path}.src"), "a string")?;
+    for key in ["w", "h"] {
+        require(
+            photo[key].as_f64().is_some_and(|dimension| dimension > 0.0),
+            format!("{path}.{key}"),
+            "a positive number",
+        )?;
+    }
+    optional_strings(photo, path, &["alt", "caption"])?;
+    for key in ["placeholder", "full", "isolate", "feature"] {
+        if let Some(flag) = photo.get(key) {
+            require(flag.is_boolean(), format!("{path}.{key}"), "a boolean")?;
+        }
+    }
+    Ok(())
 }
 
 /// The model `buildContent()` builds, with no override applied.
@@ -342,7 +460,7 @@ mod tests {
         for (k, v) in pairs {
             env.set(k, *v);
         }
-        let cfg = Config::from_env(&env, &default_gallery_ids());
+        let cfg = Config::from_env(&env, &default_gallery_ids()).expect("valid config");
         build(&cfg, photos)
     }
 
