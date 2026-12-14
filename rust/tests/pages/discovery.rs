@@ -341,6 +341,88 @@ async fn primary_avif_geometry_drives_listing_and_markup() -> std::io::Result<()
 }
 
 #[tokio::test]
+async fn matching_display_size_does_not_authorize_transformed_avif_derivatives()
+-> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let transform = TURN
+        .windows(4)
+        .position(|tag| tag == b"irot")
+        .expect("primary transform");
+    let mut mirror = TURN.to_vec();
+    mirror[transform..transform + 4].copy_from_slice(b"imir");
+    let mut rotated = TURN.to_vec();
+    rotated[transform + 4] = 2; // 180 degrees preserves both dimensions
+    let cases = [
+        (
+            "crop",
+            include_bytes!("../fixtures/square.jpeg").as_slice(),
+            CROP,
+            1,
+        ),
+        ("mirror", JPEG, mirror.as_slice(), 2),
+        ("rotated", JPEG, rotated.as_slice(), 3),
+        (
+            "plain",
+            JPEG,
+            include_bytes!("../fixtures/wide.avif").as_slice(),
+            1,
+        ),
+    ];
+    for (name, original, candidate, _) in cases {
+        fs::write(dir.join(format!("{name}.jpeg")), original)?;
+        fs::write(dir.join(format!("{name}.avif")), candidate)?;
+    }
+    let (cfg, state) = site(root.path());
+    let mut manifest = index(&cfg);
+    for (name, _, candidate, orientation) in cases {
+        let path = format!("featured/{name}.jpeg");
+        let display = &manifest[format!("featured/{name}.avif")];
+        assert_eq!(display["orientation"], orientation);
+        assert_eq!(display["width"], manifest[&path]["width"]);
+        assert_eq!(display["height"], manifest[&path]["height"]);
+        let source = &manifest[&path]["source"];
+        let key = hash(&serde_json::to_vec(&("v3", &path, source))?);
+        let file = format!("v3-{key}-400.avif");
+        fs::write(cfg.cache_dir.join(&file), candidate)?;
+        manifest[&path]["variants"] = json!([{
+            "w":400,"format":"avif","file":file,"bytes":candidate.len(),"hash":hash(candidate)
+        }]);
+    }
+    fs::write(
+        cfg.cache_dir.join("manifest.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    refresh(root.path(), &state);
+    let app = router_with(state);
+    let checked = index(&cfg);
+    for (name, original, candidate, _) in cases {
+        // Transforms still apply to the displayed original, whose bytes are untouched.
+        let direct = get(&app, &format!("/images/featured/{name}.avif")).await;
+        assert_eq!(direct.headers["content-type"], "image/avif");
+        assert_eq!(direct.body.as_ref(), candidate);
+        let url = format!("/images/featured/{name}.jpeg?w=400");
+        let response = get(&app, &url).await;
+        let variants = &checked[format!("featured/{name}.jpeg")]["variants"];
+        if name == "plain" {
+            assert_eq!(response.headers["content-type"], "image/avif");
+            assert_eq!(response.body.as_ref(), candidate);
+            assert_eq!(variants[0]["hash"], hash(candidate));
+        } else {
+            assert_eq!(response.headers["content-type"], "image/jpeg", "{name}");
+            assert_eq!(response.body.as_ref(), original);
+            assert_eq!(*variants, json!([]));
+            let tag = format!(r#""{}""#, hash(candidate));
+            let conditional = request(&app, "GET", &url, &[("If-None-Match", &tag)]).await;
+            assert_eq!(conditional.code, 200);
+            assert_eq!(conditional.body.as_ref(), original);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn incompatible_or_truncated_variants_fall_back_even_with_matching_hashes()
 -> std::io::Result<()> {
     let root = tempfile::tempdir()?;

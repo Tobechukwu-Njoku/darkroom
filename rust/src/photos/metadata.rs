@@ -135,7 +135,7 @@ fn parse(input: impl Read + Seek) -> Option<Dimensions> {
     let mut reader = BufReader::with_capacity(1024, input);
     let kind = imagesize::reader_type(&mut reader).ok()?;
     if matches!(kind, ImageType::Heif(_)) {
-        return super::avif::geometry(&mut reader, false).ok().flatten();
+        return Some(super::avif::geometry(&mut reader, false).ok()??.display);
     }
     let (mut w, mut h, orientation) = if kind == ImageType::Jpeg {
         reader.seek(SeekFrom::Start(2)).ok()?;

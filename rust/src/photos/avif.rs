@@ -8,10 +8,24 @@ use std::{
 
 const MAX_META: u64 = 4 * 1024 * 1024;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Geometry {
+    coded: (u32, u32),
+    pub display: Dimensions,
+}
+
+impl Geometry {
+    // A decoder may ignore a clean aperture or reject it entirely. The
+    // derivative must already have the expected pixels before transforms.
+    pub fn matches_derivative(&self, expected: (u32, u32)) -> bool {
+        self.coded == expected && self.display == (expected.0, expected.1, 1)
+    }
+}
+
 pub(super) fn geometry(
     reader: &mut (impl Read + Seek),
     require_payload: bool,
-) -> io::Result<Option<Dimensions>> {
+) -> io::Result<Option<Geometry>> {
     let size = reader.seek(SeekFrom::End(0))?;
     let mut offset = 0;
     let mut metadata = None;
@@ -74,7 +88,7 @@ fn next_box<'a>(input: &mut &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
     Some((tag, input.split_off(..len.checked_sub(8)?)?))
 }
 
-fn primary(mut meta: &[u8], media: Option<&Range<u64>>) -> Option<Dimensions> {
+fn primary(mut meta: &[u8], media: Option<&Range<u64>>) -> Option<Geometry> {
     meta.split_off(..4)?; // FullBox version and flags
     let mut id = None;
     let mut locations = None;
@@ -199,7 +213,7 @@ fn associations(mut data: &[u8], id: u64, selected: &mut Option<Vec<usize>>) -> 
     data.is_empty().then_some(())
 }
 
-fn display(mut properties: &[u8], id: u64) -> Option<Dimensions> {
+fn display(mut properties: &[u8], id: u64) -> Option<Geometry> {
     let mut container = None;
     let mut selected = None;
     while !properties.is_empty() {
@@ -243,7 +257,8 @@ fn display(mut properties: &[u8], id: u64) -> Option<Dimensions> {
             _ => (),
         }
     }
-    let (mut w, mut h) = size?;
+    let coded = size?;
+    let (mut w, mut h) = coded;
     if w == 0 || h == 0 {
         return None;
     }
@@ -264,7 +279,10 @@ fn display(mut properties: &[u8], id: u64) -> Option<Dimensions> {
         Some(0) => [4, 5, 2, 7],
         Some(_) => [2, 7, 4, 5],
     };
-    Some((w, h, orientations[usize::from(turns)]))
+    Some(Geometry {
+        coded,
+        display: (w, h, orientations[usize::from(turns)]),
+    })
 }
 
 // Clean aperture uses rational lengths and signed offsets relative to
