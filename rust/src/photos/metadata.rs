@@ -34,6 +34,7 @@ pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
             head[4..8].try_into().expect("RIFF length"),
         )) + 8
             == size
+            && super::webp::complete(file, size)
     } else {
         let mut source = file;
         &head[4..8] == b"ftyp"
@@ -462,6 +463,64 @@ mod tests {
             assert_eq!(dimensions(&mut crowded)?, None);
             assert!(crowded.bytes <= MAX_CHUNKS * 12 + 8192 && crowded.seeks <= MAX_CHUNKS + 8);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn webp_completion_checks_frame_headers_and_allows_extended_originals() -> io::Result<()> {
+        let lossless = include_bytes!("../../tests/fixtures/lossless.webp").as_slice();
+        let lossy = include_bytes!("../../tests/fixtures/lossy.webp").as_slice();
+        let extended = include_bytes!("../../tests/fixtures/rotated.webp").as_slice();
+        for bytes in [lossless, lossy, extended] {
+            let mut file = tempfile::tempfile()?;
+            file.write_all(bytes)?;
+            assert!(complete(&file, bytes.len() as u64));
+        }
+        for (bytes, at, mask) in [
+            (lossless, 20, 1),  // VP8L signature
+            (lossless, 24, 32), // VP8L version
+            (lossy, 20, 1),     // interframe
+            (lossy, 23, 1),     // keyframe start code
+            (lossy, 22, 128),   // first partition past chunk
+        ] {
+            let mut file = tempfile::tempfile()?;
+            file.write_all(bytes)?;
+            file.write_all_at(&[bytes[at] ^ mask], at as u64)?;
+            assert!(
+                !complete(&file, bytes.len() as u64),
+                "invalid header at byte {at}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn animated_webp_checks_nested_frames_with_one_chunk_budget() -> io::Result<()> {
+        let image = include_bytes!("../../tests/fixtures/lossless.webp");
+        let mut bytes =
+            b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x02\0\0\0\x1f\0\0\x0f\0\0ANIM\x06\0\0\0\0\0\0\0\0\0"
+                .to_vec();
+        bytes.extend(b"ANMF");
+        bytes.extend(
+            u32::try_from(16 + image.len() - 12)
+                .expect("frame")
+                .to_le_bytes(),
+        );
+        bytes.extend(b"\0\0\0\0\0\0\x1f\0\0\x0f\0\0\x64\0\0\0");
+        let frame = bytes.len();
+        bytes.extend(&image[12..]);
+        let file = tempfile::tempfile()?;
+        let check = |bytes: &mut [u8]| -> io::Result<bool> {
+            let size = u32::try_from(bytes.len() - 8).expect("size").to_le_bytes();
+            bytes[4..8].copy_from_slice(&size);
+            file.write_all_at(bytes, 0)?;
+            Ok(complete(&file, bytes.len() as u64))
+        };
+        assert!(check(&mut bytes)?);
+        file.write_all_at(&[0], (frame + 8) as u64)?;
+        assert!(!complete(&file, file.metadata()?.len()));
+        bytes.extend(b"JUNK\0\0\0\0".repeat(MAX_CHUNKS - 3));
+        assert!(!check(&mut bytes)?);
         Ok(())
     }
 

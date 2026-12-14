@@ -149,13 +149,25 @@ pub(super) struct Stamp {
 
 impl Stamp {
     pub fn read(file: &File) -> io::Result<Self> {
-        let m = file.metadata()?;
-        Ok(Self {
+        Ok(Self::from_metadata(&file.metadata()?))
+    }
+
+    pub fn from_metadata(m: &std::fs::Metadata) -> Self {
+        Self {
             size: m.len(),
             mtime: (m.mtime(), m.mtime_nsec()),
             ctime: (m.ctime(), m.ctime_nsec()),
             dev: m.dev(),
             ino: m.ino(),
-        })
+        }
+    }
+
+    pub fn differs_only_in_ctime(self, previous: Self) -> bool {
+        self != previous
+            && self
+                == Self {
+                    ctime: self.ctime,
+                    ..previous
+                }
     }
 }

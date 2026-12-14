@@ -78,19 +78,6 @@ impl Photo {
             (scaled(self.width, h, self.height), h)
         }
     }
-
-    fn filename(&self, path: &str, variant: &Variant) -> Option<String> {
-        if !LADDER.contains(&variant.w) || !matches!(variant.format.as_str(), "webp" | "avif") {
-            return None;
-        }
-        let file = format!(
-            "v3-{}-{}.{}",
-            source_key(path, self.source),
-            variant.w,
-            variant.format
-        );
-        (file == variant.file).then_some(file)
-    }
 }
 
 type Index = BTreeMap<String, Photo>;
@@ -229,7 +216,7 @@ impl Library {
                 .get(path)
                 .filter(|old| old.source == photo.source && photo.width > 0)
             {
-                photo.load_variants(path, &cache, old, &self.photos[path])?;
+                photo.load_variants(path, &cache, old, &self.photos[path]);
             }
         }
         let mut obsolete = Vec::new();
@@ -250,10 +237,12 @@ impl Library {
             persist(&cache, &data, stamp)?;
         }
         for (path, photo) in &mut self.photos {
-            if let Some(record) = next
+            if let Some(mut record) = next
                 .remove(path)
                 .filter(|record| record.source == photo.source)
             {
+                // Unreadable candidates are retained only on disk for retry.
+                record.variants.retain(|v| v.stamp.is_some());
                 photo.variants = record.variants;
             }
         }
@@ -341,17 +330,33 @@ fn discover(
 }
 
 impl Photo {
-    fn load_variants(
-        &mut self,
-        path: &str,
-        cache: &File,
-        stored: &Self,
-        prior: &Self,
-    ) -> io::Result<()> {
+    fn load_variants(&mut self, path: &str, cache: &File, stored: &Self, prior: &Self) {
+        // At most twelve slots. Record conflicts before opening any file.
+        // Sort by width and put WebP first at a tie.
+        let mut slots = BTreeMap::new();
         for variant in &stored.variants {
-            let Some(file) = self.filename(path, variant) else {
+            if !LADDER.contains(&variant.w) || !matches!(variant.format.as_str(), "webp" | "avif") {
                 continue;
-            };
+            }
+            slots
+                .entry((variant.w, variant.format != "webp"))
+                .and_modify(|slot| {
+                    if *slot != Some(variant) {
+                        *slot = None;
+                    }
+                })
+                .or_insert(Some(variant));
+        }
+        for variant in slots.into_values().flatten() {
+            let file = format!(
+                "v3-{}-{}.{}",
+                source_key(path, self.source),
+                variant.w,
+                variant.format
+            );
+            if file != variant.file {
+                continue;
+            }
             match verify(cache, &file, variant, prior, self.fit(variant.w)) {
                 Ok(stamp) => self.variants.push(Variant {
                     stamp: Some(stamp),
@@ -365,13 +370,11 @@ impl Photo {
                             | io::ErrorKind::UnexpectedEof
                             | io::ErrorKind::InvalidInput
                     ) || e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) => {}
-                Err(e) => return Err(e),
+                // Keep the producer's record without a verified stamp. It
+                // cannot enter the public ladder or stop other verification.
+                Err(_) => self.variants.push(variant.clone()),
             }
         }
-        self.variants.sort_by_key(|v| (v.w, v.format != "webp"));
-        self.variants
-            .dedup_by(|a, b| a.w == b.w && a.format == b.format);
-        Ok(())
     }
 }
 
@@ -411,6 +414,11 @@ fn invalid_header(error: imagesize::ImageError) -> io::Error {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static VERIFY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn verify(
     cache: &File,
     name: &str,
@@ -418,6 +426,8 @@ fn verify(
     prior: &Photo,
     size: (u32, u32),
 ) -> io::Result<Stamp> {
+    #[cfg(test)]
+    VERIFY_CALLS.set(VERIFY_CALLS.get() + 1);
     let mut file = files::open(cache, name, false)?;
     let stamp = Stamp::read(&file)?;
     if stamp.size != variant.bytes || stamp.size == 0 {

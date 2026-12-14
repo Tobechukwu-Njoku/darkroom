@@ -56,6 +56,109 @@ fn warm(root: &Path) -> io::Result<(Config, Library, PathBuf)> {
 }
 
 #[test]
+fn duplicated_slots_are_checked_once_and_conflicts_are_rejected() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (cfg, _) = crate::startup_at(&Env::empty(), root.path()).expect("config");
+    disk::create_dir_all(&cfg.photos_dir)?;
+    disk::write(cfg.photos_dir.join("wide.avif"), AVIF)?;
+    let mut records = Library::scan(&cfg, None, None)?.photos;
+    for w in LADDER {
+        for (format, bytes) in [
+            ("avif", AVIF),
+            (
+                "webp",
+                include_bytes!("../../../tests/fixtures/lossy.webp").as_slice(),
+            ),
+        ] {
+            put(&cfg.cache_dir, &mut records, "wide.avif", w, format, bytes)?;
+        }
+    }
+    let slots = &mut records.get_mut("wide.avif").expect("source").variants;
+    let originals = slots.clone();
+    for _ in 0..10 {
+        slots.extend_from_slice(&originals);
+    }
+    for expected in [12, 10] {
+        if expected == 10 {
+            let slots = &mut records.get_mut("wide.avif").expect("source").variants;
+            slots[0].bytes += 1;
+            slots.last_mut().expect("last duplicate").hash.clear();
+        }
+        disk::write(cfg.cache_dir.join(INDEX), serde_json::to_vec(&records)?)?;
+        VERIFY_CALLS.set(0);
+        let result = Library::scan(&cfg, None, None)?;
+        assert_eq!(
+            VERIFY_CALLS.get(),
+            expected,
+            "resolve duplicate slots before opening or decoding any file"
+        );
+        assert_eq!(result.photos["wide.avif"].variants.len(), expected);
+        assert_eq!(
+            read_index(&files::root(&cfg.cache_dir)?)?.1["wide.avif"]
+                .variants
+                .len(),
+            expected
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn unreadable_derivative_is_isolated_on_cold_and_warm_scans() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (cfg, warm, variant) = warm(root.path())?;
+    let other = "film/z.png";
+    let gone = "film/old.png";
+    for name in [other, gone] {
+        disk::write(cfg.photos_dir.join(name), TALL)?;
+    }
+    let cache = files::root(&cfg.cache_dir)?;
+    let initial = Library::scan(&cfg, Some(&warm), None)?;
+    let mut records = read_index(&cache)?.1;
+    put(&cfg.cache_dir, &mut records, other, 400, "webp", SMALL)?;
+    let obsolete = put(&cfg.cache_dir, &mut records, gone, 400, "webp", SMALL)?;
+    disk::write(cfg.cache_dir.join(INDEX), serde_json::to_vec(&records)?)?;
+    disk::remove_file(cfg.photos_dir.join(gone))?;
+    disk::set_permissions(&variant, disk::Permissions::from_mode(0o000))?;
+    if File::open(&variant).is_ok() {
+        return Ok(()); // privileged runner
+    }
+    let cold = Library::scan(&cfg, None, None)?;
+    assert_eq!(
+        cold.photos[other].variants.len(),
+        1,
+        "A's permission error must not block B's cold admission"
+    );
+    assert_eq!(cold.photos[PATH].variants.len(), 0);
+    let saved = read_index(&cache)?.1;
+    assert_eq!(saved[PATH], records[PATH]);
+    assert!(!saved.contains_key(gone) && !obsolete.exists());
+    let mut update = saved;
+    put(&cfg.cache_dir, &mut update, other, 2000, "webp", LARGE)?;
+    put(&cfg.cache_dir, &mut update, PATH, 2000, "webp", LARGE)?;
+    disk::write(cfg.cache_dir.join(INDEX), serde_json::to_vec(&update)?)?;
+    let refreshed = Library::scan(&cfg, Some(&initial), None)?;
+    assert_eq!(refreshed.photos[PATH].variants.len(), 1);
+    assert_eq!(refreshed.photos[PATH].variants[0].w, 2000);
+    assert_eq!(refreshed.photos[other].variants.len(), 2);
+    assert_ne!(
+        refreshed.photos[other].revision(other),
+        cold.photos[other].revision(other)
+    );
+    assert_eq!(read_index(&cache)?.1[PATH], update[PATH]);
+    disk::set_permissions(&variant, disk::Permissions::from_mode(0o600))?;
+    let recovered = Library::scan(&cfg, Some(&refreshed), None)?;
+    assert_eq!(recovered.photos[PATH].variants.len(), 2);
+    assert!(
+        recovered.photos[PATH]
+            .variants
+            .iter()
+            .all(|v| v.stamp.is_some())
+    );
+    Ok(())
+}
+
+#[test]
 fn paused_manifest_foreign_data_and_read_failures_keep_verified_variants() -> io::Result<()> {
     let root = tempfile::tempdir()?;
     let (cfg, mut library, _) = warm(root.path())?;

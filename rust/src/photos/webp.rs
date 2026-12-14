@@ -1,7 +1,77 @@
-//! Validate one static WebP derivative. Checking VP8X alone only verifies
-//! the canvas. Bound both the decoder input and the actual coded frame.
+//! Original completion checks chunk boundaries and coded frame headers.
+//! Derivatives additionally require a decoded, static image without EXIF.
 use image::{ImageDecoder, codecs::webp::WebPDecoder};
-use std::io::Cursor;
+use std::{fs::File, io::Cursor, os::unix::fs::FileExt};
+
+fn dimensions(tag: &[u8], len: u32, body: &[u8]) -> Option<(u32, u32)> {
+    match tag {
+        b"VP8L" if len > 5 && body[0] == 0x2f && body[4] >> 5 == 0 => {
+            let packed = u32::from_le_bytes(body[1..5].try_into().ok()?);
+            Some(((packed & 0x3fff) + 1, ((packed >> 14) & 0x3fff) + 1))
+        }
+        // Key frame, supported version (0..=3), show_frame, sync code.
+        b"VP8 " if len > 10 && body[0] & 0x19 == 0x10 && body[3..6] == [0x9d, 1, 0x2a] => {
+            let tag = u32::from_le_bytes([body[0], body[1], body[2], 0]);
+            let partition = tag >> 5;
+            let w = u16::from_le_bytes(body[6..8].try_into().ok()?) & 0x3fff;
+            let h = u16::from_le_bytes(body[8..10].try_into().ok()?) & 0x3fff;
+            (w != 0 && h != 0 && partition > 0 && partition < len - 10)
+                .then_some((u32::from(w), u32::from(h)))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn complete(file: &File, size: u64) -> bool {
+    let mut budget = super::metadata::MAX_CHUNKS;
+    chunks(file, 12, size, &mut budget, true).is_some()
+}
+
+// Seek past payloads, including metadata. ANMF permits only one level of
+// nested frame chunks and shares the outer budget.
+fn chunks(file: &File, start: u64, end: u64, budget: &mut usize, outer: bool) -> Option<()> {
+    let mut pos = start;
+    let mut frame = false;
+    let mut animation = false;
+    let mut control = false;
+    while pos < end {
+        *budget = budget.checked_sub(1)?;
+        let mut header = [0; 8];
+        file.read_exact_at(&mut header, pos).ok()?;
+        let len = u32::from_le_bytes(header[4..].try_into().ok()?);
+        let body = pos + 8;
+        let limit = body + u64::from(len);
+        let next = limit + u64::from(len % 2);
+        if next > end {
+            return None;
+        }
+        match &header[..4] {
+            b"VP8X" if outer && pos == start && len == 10 => {
+                let mut flags = [0];
+                file.read_exact_at(&mut flags, body).ok()?;
+                animation = flags[0] & 2 != 0;
+            }
+            tag @ (b"VP8 " | b"VP8L") if !animation && !frame => {
+                let mut prefix = [0; 10];
+                file.read_exact_at(&mut prefix[..len.min(10) as usize], body)
+                    .ok()?;
+                dimensions(tag, len, &prefix)?;
+                frame = true;
+            }
+            b"ANIM" if animation && !control && len == 6 => control = true,
+            b"ANMF" if control && len > 16 => {
+                chunks(file, body + 16, limit, budget, false)?;
+                frame = true;
+            }
+            b"ANIM" | b"ANMF" | b"VP8X" | b"VP8 " | b"VP8L" => return None,
+            b"ALPH" if !outer && !frame => (),
+            _ if !outer || pos == start => return None,
+            _ => (),
+        }
+        pos = next;
+    }
+    frame.then_some(())
+}
 
 pub(super) fn valid(bytes: &[u8], expected: (u32, u32)) -> bool {
     if !matches!(expected, (1..=2400, 1..=2400)) || frame(bytes) != Some(expected) {
@@ -41,14 +111,8 @@ fn frame(mut data: &[u8]) -> Option<(u32, u32)> {
         }
         match tag {
             b"VP8X" if index == 0 && len == 10 && body[0] & 0x0a == 0 => (),
-            b"VP8 " if size.is_none() && len > 10 => {
-                let width = u16::from_le_bytes(body[6..8].try_into().ok()?) & 0x3fff;
-                let height = u16::from_le_bytes(body[8..10].try_into().ok()?) & 0x3fff;
-                size = Some((u32::from(width), u32::from(height)));
-            }
-            b"VP8L" if size.is_none() && len > 5 => {
-                let packed = u32::from_le_bytes(body[1..5].try_into().ok()?);
-                size = Some(((packed & 0x3fff) + 1, ((packed >> 14) & 0x3fff) + 1));
+            b"VP8 " | b"VP8L" if size.is_none() => {
+                size = Some(dimensions(tag, len, body)?);
             }
             b"EXIF" | b"eXIf" | b"VP8X" | b"VP8 " | b"VP8L" | b"ANIM" | b"ANMF" => return None,
             _ if index == 0 => return None,

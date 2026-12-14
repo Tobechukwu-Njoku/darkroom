@@ -1014,7 +1014,7 @@ async fn curated_overwrite_is_withheld_until_close_even_with_scan_disabled() -> 
     let bytes = with_thumbnail();
     let pause = bytes.len() - JPEG.len() + 2;
     assert!(bytes[..pause].ends_with(&[255, 217]));
-    check_curated_overwrite("jpg", JPEG, &bytes, pause, (16, 32)).await
+    check_curated_overwrite("jpg", JPEG, &bytes, pause, false, (16, 32)).await
 }
 
 #[tokio::test]
@@ -1022,7 +1022,15 @@ async fn gif_palette_trailer_during_curated_overwrite_keeps_warm_cache() -> std:
     let original = include_bytes!("../fixtures/wide.gif");
     let mut replacement = *original;
     replacement[18] = 59;
-    check_curated_overwrite("gif", original, &replacement, 19, (32, 16)).await
+    check_curated_overwrite("gif", original, &replacement, 19, false, (32, 16)).await
+}
+
+#[tokio::test]
+async fn presized_webp_during_curated_overwrite_keeps_warm_cache() -> std::io::Result<()> {
+    let original = include_bytes!("../fixtures/lossy.webp");
+    let replacement = include_bytes!("../fixtures/lossless.webp");
+    assert_eq!(replacement.len(), 38);
+    check_curated_overwrite("webp", original, replacement, 20, true, (32, 16)).await
 }
 
 async fn check_curated_overwrite(
@@ -1030,6 +1038,7 @@ async fn check_curated_overwrite(
     original: &[u8],
     replacement: &[u8],
     pause: usize,
+    presized: bool,
     (width, height): (u32, u32),
 ) -> std::io::Result<()> {
     use std::io::Write;
@@ -1081,6 +1090,11 @@ async fn check_curated_overwrite(
         assert_eq!(get(&app, &url).await.body.as_ref(), data);
         let (start, end) = replacement.split_at(pause);
         let mut writer = fs::File::create(path)?;
+        let mut current = start.to_vec();
+        if presized {
+            writer.set_len(replacement.len() as u64)?;
+            current.resize(replacement.len(), 0);
+        }
         writer.write_all(start)?;
         fs::write(dir.join("sibling.jpg"), JPEG)?;
         wait_for(&app, "/images/featured/", "sibling.jpg").await;
@@ -1094,7 +1108,7 @@ async fn check_curated_overwrite(
         assert_eq!(index(&cfg)[&name], manifest[&name]);
         assert_eq!(fs::read(cfg.cache_dir.join(&file))?, data);
         assert_eq!(partial.text().contains("sibling.jpg"), auto);
-        assert_eq!(get(&app, &url).await.body, start);
+        assert_eq!(get(&app, &url).await.body, current);
         writer.write_all(end)?;
         drop(writer);
         wait_for(&app, "/", &versioned).await;
@@ -1163,5 +1177,136 @@ async fn producer_unlock_needs_no_second_notification() -> std::io::Result<()> {
     );
     task.abort();
     let _ = task.await;
+    Ok(())
+}
+
+async fn first_frame(app: &axum::Router, url: &str, bytes: &[u8]) -> axum::body::Body {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(url)
+                .body(axum::body::Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.headers()["content-length"],
+        bytes.len().to_string()
+    );
+    let mut body = response.into_body();
+    let first = body
+        .frame()
+        .await
+        .expect("first")
+        .expect("read")
+        .into_data()
+        .expect("data");
+    assert_eq!(first.len(), 128 * 1024);
+    assert_eq!(first.as_ref(), &bytes[..first.len()]);
+    body
+}
+
+#[tokio::test]
+async fn streamed_original_survives_atomic_replacement() -> std::io::Result<()> {
+    use http_body_util::BodyExt;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let mut bytes = JPEG.to_vec();
+    bytes.resize(300_000, 42);
+    fs::write(dir.join("one.jpg"), &bytes)?;
+    let (_, state) = site(root.path());
+    let app = router_with(state);
+    let url = "/images/featured/one.jpg";
+    let body = first_frame(&app, url, &bytes).await;
+    fs::write(dir.join("next"), JPEG)?;
+    fs::rename(dir.join("next"), dir.join("one.jpg"))?;
+    let tail = body
+        .collect()
+        .await
+        .expect("finish the detached original")
+        .to_bytes();
+    assert_eq!(tail.as_ref(), &bytes[128 * 1024..]);
+    assert_eq!(get(&app, url).await.body, JPEG);
+    Ok(())
+}
+
+#[tokio::test]
+async fn streamed_derivative_survives_pruning() -> std::io::Result<()> {
+    use http_body_util::BodyExt;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("one.jpg"), JPEG)?;
+    let (cfg, state) = site(root.path());
+    let mut manifest = index(&cfg);
+    let name = "featured/one.jpg";
+    let photo = &mut manifest[name];
+    let key = hash(&serde_json::to_vec(&("v3", name, &photo["source"]))?);
+    let file = format!("v3-{key}-400.webp");
+    let mut bytes = include_bytes!("../fixtures/lossless.webp").to_vec();
+    bytes.extend(b"JUNK");
+    bytes.extend(300_000_u32.to_le_bytes());
+    bytes.resize(bytes.len() + 300_000, 42);
+    let len = u32::try_from(bytes.len() - 8).expect("fixture length");
+    bytes[4..8].copy_from_slice(&len.to_le_bytes());
+    fs::write(cfg.cache_dir.join(&file), &bytes)?;
+    photo["variants"] =
+        json!([{"file":file,"hash":hash(&bytes),"bytes":bytes.len(),"format":"webp","w":400}]);
+    fs::write(
+        cfg.cache_dir.join("manifest.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    refresh(root.path(), &state);
+    let app = router_with(state.clone());
+    let body = first_frame(&app, "/images/featured/one.jpg?w=400", &bytes).await;
+    fs::remove_file(dir.join("one.jpg"))?;
+    refresh(root.path(), &state);
+    assert!(!cfg.cache_dir.join(file).exists());
+    let tail = body
+        .collect()
+        .await
+        .expect("finish the pruned derivative")
+        .to_bytes();
+    assert_eq!(tail.as_ref(), &bytes[128 * 1024..]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn streamed_original_rejects_restored_mtime_edits_even_across_unlink() -> std::io::Result<()>
+{
+    use http_body_util::BodyExt;
+    use std::os::unix::fs::FileExt;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let mut bytes = JPEG.to_vec();
+    bytes.resize(300_000, 42);
+    let path = dir.join("one.jpg");
+    for detach in [None, Some(false), Some(true)] {
+        fs::write(&path, &bytes)?;
+        let writer = fs::OpenOptions::new().write(true).open(&path)?;
+        let modified = writer.metadata()?.modified()?;
+        let (_, state) = site(root.path());
+        let app = router_with(state);
+        let mut body = first_frame(&app, "/images/featured/one.jpg", &bytes).await;
+        if detach == Some(true) {
+            fs::remove_file(&path)?;
+        }
+        writer.write_all_at(b"changed", 150_000)?;
+        writer.set_modified(modified)?;
+        if detach == Some(false) {
+            fs::remove_file(&path)?;
+        }
+        assert!(
+            body.frame().await.expect("next frame").is_err(),
+            "an edited chunk must never be emitted, unlink before edit {detach:?}"
+        );
+    }
     Ok(())
 }

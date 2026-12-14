@@ -2,6 +2,7 @@
 use std::{
     fs::File,
     io::{self, Read},
+    os::{fd::OwnedFd, unix::fs::MetadataExt},
 };
 
 use axum::{
@@ -183,23 +184,59 @@ impl Photo {
     }
 }
 
-// Keep original-size transfers bounded. Abort an in-place edit instead of
-// completing a mixed body under the previous strong validator.
+// Unlink changes ctime even when the open file's data is untouched. Watch
+// this descriptor's inode for writes so a restored mtime followed by unlink
+// cannot disguise an in-place edit. Without a watch, keep strict equality.
+#[cfg(target_os = "linux")]
+fn watch_data(file: &File) -> Option<OwnedFd> {
+    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+    use std::os::fd::AsRawFd;
+    let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).ok()?;
+    let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    inotify::add_watch(&watch, path, WatchFlags::MODIFY).ok()?;
+    Some(watch)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn watch_data(_: &File) -> Option<OwnedFd> {
+    None
+}
+
+const FRAME: u64 = 128 * 1024;
+
 fn stream(file: File, stamp: Stamp) -> Body {
     Body::from_stream(futures_util::stream::try_unfold(
-        (file, stamp.size),
-        move |(mut file, left)| async move {
+        (file, stamp.size, stamp, None),
+        |(mut file, left, mut expected, mut watch)| async move {
             if left == 0 {
                 return Ok::<_, io::Error>(None);
             }
             tokio::task::spawn_blocking(move || {
-                let mut buf = vec![0; usize::try_from(left.min(128 * 1024)).expect("bounded")];
+                if left == expected.size && left > FRAME {
+                    watch = watch_data(&file);
+                    if Stamp::read(&file)? != expected {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
+                }
+                let mut buf = vec![0; usize::try_from(left.min(FRAME)).expect("bounded")];
                 file.read_exact(&mut buf)?;
-                if Stamp::read(&file)? != stamp {
-                    return Err(io::ErrorKind::InvalidData.into());
+                let metadata = file.metadata()?;
+                let current = Stamp::from_metadata(&metadata);
+                if current != expected {
+                    // Only allow one transition to a detached inode. A queued
+                    // change, overflow or read error invalidates the response.
+                    if metadata.nlink() != 0
+                        || !current.differs_only_in_ctime(expected)
+                        || !watch.take().is_some_and(|fd| {
+                            rustix::io::read(fd, &mut [0; 64]) == Err(rustix::io::Errno::WOULDBLOCK)
+                        })
+                    {
+                        return Err(io::ErrorKind::InvalidData.into());
+                    }
+                    expected = current;
                 }
                 let remaining = left - buf.len() as u64;
-                Ok(Some((buf, (file, remaining))))
+                Ok(Some((buf, (file, remaining, expected, watch))))
             })
             .await?
         },
