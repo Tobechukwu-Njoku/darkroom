@@ -12,7 +12,7 @@
 //! - **At most one `script` element**, in any namespace. If one is present it is a violation unless *all* of:
 //!   it is in the HTML namespace, its only attribute is `type`, that value is `speculationrules` compared
 //!   ASCII-case-insensitively (which is how HTML compares attribute values), and its text content parses as
-//!   JSON. That is the Speculation Rules block §7 asks for, and nothing else. The namespace condition is not
+//!   a JSON object. That is the Speculation Rules block §7 asks for, and nothing else. The namespace condition is not
 //!   needed for safety — an SVG `script` with that type would not run — but we emit none, so it is checked.
 //! - `<iframe>`, `<frame>`, `<object>`, `<embed>`, `<applet>` — each can load a document that runs script.
 //! - Any `on…` attribute.
@@ -117,9 +117,9 @@ fn script_violation(node: &Handle, name: &QualName, attrs: &[Attribute]) -> Opti
     // being what it claims: a speculation-rules block whose JSON does not parse is silently ignored by the
     // browser, which is a prerendering regression CI should catch.
     let body = text_of(node);
-    if serde_json::from_str::<serde_json::Value>(&body).is_err() {
+    if serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&body).is_err() {
         return Some(format!(
-            "<script type=\"{ALLOWED_SCRIPT_TYPE}\"> body is not JSON: {body:?}"
+            "<script type=\"{ALLOWED_SCRIPT_TYPE}\"> body is not a JSON object: {body:?}"
         ));
     }
     None
@@ -295,8 +295,18 @@ fn served_paths() -> Vec<String> {
 /// Every listed path, through the router without a socket: must answer 2xx and be clean.
 #[tokio::test]
 async fn served_paths_are_script_free() {
-    for path in served_paths() {
-        let res = darkroom::router()
+    let state = darkroom::default_state();
+    let paths = state.text_paths();
+    let mut listed = served_paths();
+    listed.sort();
+    assert_eq!(
+        listed, paths,
+        "CI inventory must match every served text resource"
+    );
+    let app = darkroom::router_with(state);
+    for path in paths {
+        let res = app
+            .clone()
             .oneshot(Request::get(&path).body(Body::empty()).expect("request"))
             .await
             .expect("infallible");

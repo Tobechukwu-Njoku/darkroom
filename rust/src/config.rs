@@ -82,6 +82,13 @@ pub struct GalleryOverride {
     pub tagline: Option<String>,
 }
 
+/// Optional HTTP behavior. Both require an explicit opt-in.
+#[derive(Clone, Copy, Debug)]
+pub struct HttpOptions {
+    pub hsts_enabled: bool,
+    pub early_hints: bool,
+}
+
 /// The whole configuration of one site.
 #[derive(Clone)]
 pub struct Config {
@@ -122,6 +129,7 @@ pub struct Config {
     pub mail: Mail,
     /// `TRUST_PROXY`, in its own dialect: the raw value must be exactly `true`.
     pub trust_proxy: bool,
+    pub http: HttpOptions,
 }
 
 impl std::fmt::Debug for Config {
@@ -228,6 +236,10 @@ impl Config {
                 secure: env.secure_dialect("SMTP_SECURE"),
             },
             trust_proxy: env.exact_true_dialect("TRUST_PROXY"),
+            http: HttpOptions {
+                hsts_enabled: env.exact_true_dialect("HSTS_ENABLED"),
+                early_hints: env.exact_true_dialect("EARLY_HINTS"),
+            },
         })
     }
 

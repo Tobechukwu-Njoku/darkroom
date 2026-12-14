@@ -1,0 +1,656 @@
+//! The actual route table, including negotiation and revalidation before and after a swap.
+use axum::{
+    Router,
+    body::{Body, Bytes},
+    http::{HeaderMap, Request, StatusCode, header},
+};
+use darkroom::{AppState, content, jsenv::Env, router, router_with, startup_at};
+use flate2::{Compression, write::GzEncoder};
+use http_body_util::BodyExt;
+use std::io::{Read, Write};
+use tower::ServiceExt;
+
+struct Reply {
+    code: StatusCode,
+    headers: HeaderMap,
+    body: Bytes,
+}
+
+impl Reply {
+    fn text(&self) -> &str {
+        std::str::from_utf8(&self.body).expect("text")
+    }
+
+    fn tag(&self) -> &str {
+        self.headers[header::ETAG].to_str().expect("tag")
+    }
+
+    fn decoded(&self) -> Vec<u8> {
+        let mut buf = Vec::new();
+        match self
+            .headers
+            .get(header::CONTENT_ENCODING)
+            .map(axum::http::HeaderValue::as_bytes)
+        {
+            Some(b"br") => brotli::Decompressor::new(&self.body[..], 4096).read_to_end(&mut buf),
+            Some(b"gzip") => flate2::read::GzDecoder::new(&self.body[..]).read_to_end(&mut buf),
+            None => return self.body.to_vec(),
+            _ => panic!("unexpected encoding"),
+        }
+        .expect("valid compressed body");
+        buf
+    }
+}
+
+async fn request(app: &Router, method: &str, path: &str, fields: &[(&str, &str)]) -> Reply {
+    let mut req = Request::builder().uri(path).method(method);
+    for &(key, val) in fields {
+        req = req.header(key, val);
+    }
+    let res = app
+        .clone()
+        .oneshot(req.body(Body::empty()).expect("request"))
+        .await
+        .expect("router");
+    let (parts, body) = res.into_parts();
+    let body = body.collect().await.expect("body").to_bytes();
+    assert_eq!(
+        parts.headers[header::CONTENT_SECURITY_POLICY],
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    );
+    assert_eq!(parts.headers[header::X_FRAME_OPTIONS], "DENY");
+    assert_eq!(parts.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(
+        parts.headers[header::REFERRER_POLICY],
+        "strict-origin-when-cross-origin"
+    );
+    assert_eq!(
+        parts.headers["permissions-policy"],
+        "camera=(), microphone=(), geolocation=()"
+    );
+    Reply {
+        code: parts.status,
+        headers: parts.headers,
+        body,
+    }
+}
+
+async fn get(app: &Router, path: &str) -> Reply {
+    request(app, "GET", path, &[]).await
+}
+
+#[tokio::test]
+async fn all_text_routes_support_head_conditional_get_and_three_variants() {
+    let state = darkroom::default_state();
+    let paths = state.text_paths();
+    let app = router_with(state);
+    for path in paths {
+        let original = get(&app, &path).await;
+        let mut tags = std::collections::HashSet::new();
+        for encoding in ["identity", "gzip", "br"] {
+            let accept = ("accept-encoding", encoding);
+            let response = request(&app, "GET", &path, &[accept]).await;
+            assert_eq!(response.code, 200, "{path}");
+            assert_eq!(response.headers[header::VARY], "Accept-Encoding");
+            assert!(
+                !response
+                    .headers
+                    .contains_key(header::STRICT_TRANSPORT_SECURITY)
+            );
+            assert_eq!(
+                response.headers[header::CONTENT_LENGTH],
+                response.body.len().to_string()
+            );
+            assert_eq!(
+                response
+                    .headers
+                    .get(header::CONTENT_ENCODING)
+                    .map_or("identity", |v| v.to_str().expect("token")),
+                encoding
+            );
+            assert_eq!(response.decoded(), original.body);
+            let tag = response.tag();
+            assert!(tag.starts_with('"') && tag.ends_with('"'));
+            assert!(tags.insert(tag.to_owned()));
+            let head = request(&app, "HEAD", &path, &[accept]).await;
+            assert_eq!(head.code, 200);
+            assert_eq!(head.headers, response.headers);
+            assert!(head.body.is_empty());
+            let matched = request(&app, "GET", &path, &[accept, ("if-none-match", tag)]).await;
+            assert_eq!(matched.code, 304);
+            assert!(matched.body.is_empty());
+            for key in [header::VARY, header::ETAG, header::CACHE_CONTROL] {
+                assert_eq!(matched.headers[&key], response.headers[key]);
+            }
+            if response.headers[header::CONTENT_TYPE] == "text/html; charset=utf-8" {
+                assert_eq!(response.headers[header::CACHE_CONTROL], "no-cache");
+            }
+        }
+        for method in ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+            let wrong = request(&app, method, &path, &[]).await;
+            assert_eq!(wrong.code, 405);
+            assert_eq!(wrong.headers[header::ALLOW], "GET, HEAD");
+            assert_eq!(wrong.text(), "Method Not Allowed");
+        }
+    }
+}
+
+#[tokio::test]
+async fn selection_honors_quality_exclusions_wildcards_and_repeated_fields() {
+    let app = router();
+    for (value, expected) in [
+        ("", "identity"),
+        ("br;q=0", "identity"),
+        ("GZIP, BR", "br"),
+        ("br;q=0.002, gzip;q=0.01", "gzip"),
+        ("br;q=0, *", "gzip"),
+        ("br;q=0.9, identity;q=1", "identity"),
+        ("br;q=0.2", "br"),
+        ("*;q=0, identity", "identity"),
+        ("*;q=0, gzip;q=0.5", "gzip"),
+        ("gzip;Q=1.000, br;q=1.1", "gzip"),
+        ("br;q=NaN", "identity"),
+        ("gzip;q=0.0001", "identity"),
+        ("zstd", "identity"),
+    ] {
+        let r = request(&app, "GET", "/", &[("accept-encoding", value)]).await;
+        assert_eq!(r.code, 200);
+        assert_eq!(
+            r.headers
+                .get("content-encoding")
+                .map_or("identity", |s| s.to_str().expect("token")),
+            expected,
+            "{value}"
+        );
+    }
+    let r = request(
+        &app,
+        "GET",
+        "/",
+        &[
+            ("accept-encoding", "br;q=0"),
+            ("accept-encoding", "gzip,br"),
+        ],
+    )
+    .await;
+    assert_eq!(r.headers["content-encoding"], "gzip");
+    for value in ["*;q=0", "identity;q=0, br;q=0, gzip;q=0"] {
+        let r = request(&app, "GET", "/", &[("accept-encoding", value)]).await;
+        assert_eq!(r.code, 406);
+        assert_eq!(r.headers["vary"], "Accept-Encoding");
+    }
+}
+
+#[tokio::test]
+async fn strong_wire_validators_and_weak_list_comparison() {
+    let app = router();
+    let plain = get(&app, "/").await;
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::best());
+    gzip.write_all(&plain.body).expect("gzip");
+    let gz = request(&app, "GET", "/", &[("accept-encoding", "gzip")]).await;
+    assert_eq!(gzip.finish().expect("gzip"), gz.body);
+    let mut br = Vec::new();
+    brotli::BrotliCompress(
+        &mut plain.body.as_ref(),
+        &mut br,
+        &brotli::enc::BrotliEncoderParams {
+            quality: 11,
+            ..Default::default()
+        },
+    )
+    .expect("brotli");
+    let compressed = request(
+        &app,
+        "GET",
+        "/",
+        &[("accept-encoding", "br"), ("if-none-match", plain.tag())],
+    )
+    .await;
+    assert_eq!(compressed.code, 200);
+    assert_eq!(br, compressed.body);
+    for candidate in ["*", &format!("\"one,two\", W/{}, \"other\"", plain.tag())] {
+        let r = request(
+            &app,
+            "HEAD",
+            "/",
+            &[("if-none-match", "\"old\""), ("if-none-match", candidate)],
+        )
+        .await;
+        assert_eq!(r.code, 304);
+        assert!(r.body.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn shell_and_gallery_contents_are_in_the_document() {
+    let app = router();
+    let home = get(&app, "/").await;
+    assert_eq!(home.body, get(&app, "/index.html").await.body);
+    assert_eq!(home.body, get(&app, "/featured?view=all").await.body);
+    let sitemap = get(&app, "/sitemap").await;
+    let defaults: serde_json::Value = serde_json::from_str(content::DEFAULTS_JSON).expect("model");
+    for category in defaults["categories"].as_array().expect("galleries") {
+        let id = category["id"].as_str().expect("id");
+        let title = category["title"].as_str().expect("title");
+        let page = get(&app, &format!("/{id}")).await;
+        assert!(sitemap.text().contains(&format!("href=\"/{id}\"")));
+        assert!(
+            page.text()
+                .contains(&format!("href=\"/{id}\" aria-current=\"page\""))
+        );
+        assert!(
+            page.text()
+                .contains(&format!("<title>{title} · [Your Name]</title>"))
+        );
+        assert!(
+            page.text()
+                .contains(&format!("aria-label=\"{title} gallery\""))
+        );
+        assert!(
+            page.text()
+                .contains(category["tagline"].as_str().expect("intro"))
+        );
+        assert_eq!(
+            page.text().matches("<figure class=\"ph\">").count(),
+            category["photos"].as_array().expect("photos").len()
+        );
+    }
+    for fragment in [
+        "<html lang=\"en\">",
+        "name=\"viewport\"",
+        "name=\"theme-color\"",
+        "name=\"description\"",
+        "<nav aria-label=\"Galleries\">",
+        "aria-hidden=\"true\"",
+        ":focus-visible",
+        "prefers-reduced-motion",
+        ".site-footer a { color: var(--text-2); }",
+        "<style>",
+        "font-display: swap",
+        "crossorigin",
+        "fetchpriority=\"high\"",
+        r#"<script type="speculationrules">{"prerender":[{"where":{"selector_matches":"nav a:not([aria-current])"},"eagerness":"moderate"}]}</script>"#,
+    ] {
+        assert!(home.text().contains(fragment), "{fragment}");
+    }
+    assert!(
+        get(&app, "/about")
+            .await
+            .text()
+            .contains("loading=\"lazy\"")
+    );
+    let form = get(&app, "/contact").await;
+    assert!(form.text().contains("role=\"status\""));
+    assert!(form.text().contains("aria-hidden=\"true\""));
+    assert!(form.text().contains("<fieldset disabled>"));
+    assert!(get(&app, "/thanks").await.text().contains("Thank you"));
+}
+
+#[tokio::test]
+async fn assets_and_unknown_paths() {
+    let app = router();
+    let home = get(&app, "/").await;
+    let url = home
+        .text()
+        .split_once("rel=\"preload\" href=\"")
+        .expect("font")
+        .1
+        .split('"')
+        .next()
+        .expect("path");
+    assert!(url.starts_with("/assets/InterVariable."));
+    let font = get(&app, url).await;
+    assert_eq!(font.headers["content-type"], "font/woff2");
+    assert!(font.body.starts_with(b"wOF2"));
+    assert_eq!(
+        font.headers["cache-control"],
+        "public, max-age=31536000, immutable"
+    );
+    let icon = get(&app, "/favicon.ico").await;
+    assert_eq!(icon.headers["content-type"], "image/png");
+    assert_eq!(icon.headers["cache-control"], "public, max-age=86400");
+    assert_eq!(icon.body.as_ref(), include_bytes!("../../assets/icon.png"));
+    assert_eq!(icon.body, get(&app, "/favicon.png").await.body);
+    for path in [
+        "/../featured",
+        "/%2e%2e/about",
+        "/assets/..%2ficon.png",
+        "//etc/passwd",
+        "/assets/%2Fetc%2Fpasswd",
+        "/assets/InterVariable.wrong.woff2",
+        "/%zz",
+    ] {
+        let r = request(
+            &app,
+            "GET",
+            path,
+            &[("if-none-match", "*"), ("accept-encoding", "br")],
+        )
+        .await;
+        assert_eq!(r.code, 404, "{path}");
+        assert_eq!(r.headers["content-type"], "text/plain; charset=utf-8");
+        assert_eq!(r.decoded(), b"Not Found");
+    }
+}
+
+#[tokio::test]
+async fn swaps_replace_routes_and_all_three_wire_validators() {
+    let root = tempfile::tempdir().expect("root");
+    let mut env = Env::empty();
+    env.set("GALLERIES", "film,film,urban")
+        .set("HSTS_ENABLED", "true");
+    let (cfg, content) = startup_at(&env, root.path()).expect("startup");
+    std::fs::create_dir_all(&cfg.config_dir).expect("config");
+    let state = AppState::new(&cfg, content, 2026).expect("build");
+    let app = router_with(state.clone());
+    let first = get(&app, "/").await;
+    assert_eq!(first.body, get(&app, "/film").await.body);
+    assert_eq!(
+        first.headers["strict-transport-security"],
+        "max-age=31536000"
+    );
+    assert_eq!(first.text().matches("href=\"/film\"").count(), 1);
+    let mut old = Vec::new();
+    for encoding in ["identity", "br", "gzip"] {
+        old.push((
+            encoding,
+            request(&app, "GET", "/", &[("accept-encoding", encoding)])
+                .await
+                .tag()
+                .to_owned(),
+        ));
+    }
+    let (_, content) = startup_at(&env, root.path()).expect("startup");
+    state.refresh(&cfg, content, 2027).expect("midnight");
+    for (encoding, tag) in old {
+        for method in ["GET", "HEAD"] {
+            let rejected = request(
+                &app,
+                method,
+                "/",
+                &[("accept-encoding", encoding), ("if-match", &tag)],
+            )
+            .await;
+            assert_precondition_failed(&rejected);
+        }
+        let new = request(
+            &app,
+            "GET",
+            "/",
+            &[("accept-encoding", encoding), ("if-none-match", &tag)],
+        )
+        .await;
+        assert_eq!(new.code, 200);
+        assert_ne!(tag, new.tag());
+        assert!(
+            String::from_utf8(new.decoded())
+                .expect("text")
+                .contains("© 2027")
+        );
+    }
+    std::fs::write(cfg.content_json(), r#"{"name":"</title><script>x</script>","categories":[{"id":"lake","title":"Lake","layout":"film","photos":[]}],"socials":[{"type":"link","url":"javascript:alert(1)"}]}"#).expect("model");
+    let (_, content) = startup_at(&env, root.path()).expect("startup");
+    state.refresh(&cfg, content, 2027).expect("reload");
+    assert_eq!(get(&app, "/film").await.code, 404);
+    let lake = get(&app, "/lake").await;
+    assert!(lake.text().contains("&lt;script&gt;"));
+    assert!(!get(&app, "/about").await.text().contains("javascript:"));
+    assert!(state.text_paths().contains(&"/lake".to_owned()));
+    assert!(!state.text_paths().contains(&"/urban".to_owned()));
+}
+
+#[test]
+fn override_ids_cannot_shadow_routes_or_introduce_path_syntax() {
+    let root = tempfile::tempdir().expect("root");
+    std::fs::create_dir(root.path().join("config")).expect("config");
+    for id in [
+        "about",
+        "healthz",
+        "../film",
+        "//other.test",
+        "a?b",
+        "%2f",
+        "content.js",
+    ] {
+        std::fs::write(
+            root.path().join("config/content.json"),
+            format!(
+                r#"{{"categories":[{{"id":"{id}","title":"x","layout":"film","photos":[]}}]}}"#
+            ),
+        )
+        .expect("config");
+        assert!(startup_at(&Env::empty(), root.path()).is_err(), "{id}");
+    }
+}
+
+/// Stable HTML covering the shell, escaping, complete configured photo list and form semantics.
+/// Exclude only the bundled stylesheet. Regenerate with `UPDATE_GOLDEN=1 cargo test --test pages`.
+#[tokio::test]
+async fn static_page_goldens() {
+    let root = tempfile::tempdir().expect("root");
+    let mut env = Env::empty();
+    env.set("SITE_NAME", "Black & White")
+        .set("SITE_SLOGAN", "Near < far");
+    let config = root.path().join("config");
+    std::fs::create_dir(&config).expect("config");
+    std::fs::write(config.join("content.json"), r#"{
+        "categories": [{
+            "id":"coast", "layout":"film", "title":"Coast", "tagline":"Between tides",
+            "photos":[
+                {"src":"assets/placeholders/tile-1.svg","w":900,"h":600,"alt":"Pier","placeholder":true},
+                {"src":"assets/placeholders/tile-3.svg","w":600,"h":900,"alt":"Boat","caption":"Sail & sky"}
+            ]
+        }]
+    }"#).expect("override");
+    let (cfg, model) = startup_at(&env, root.path()).expect("model");
+    let app = router_with(AppState::new(&cfg, model, 2026).expect("site"));
+    for id in ["coast", "contact"] {
+        let page = get(&app, &format!("/{id}")).await;
+        let (start, rest) = page.text().split_once("<style>").expect("inline CSS");
+        let (_, end) = rest.split_once("</style>").expect("style end");
+        let html = format!("{start}<style>/* bundled CSS */</style>{end}\n").replace("><", ">\n<");
+        let path = format!("tests/golden/{id}.html");
+        if std::env::var_os("UPDATE_GOLDEN").is_some() {
+            std::fs::write(&path, &html).expect("write golden");
+        }
+        assert_eq!(std::fs::read_to_string(path).expect("golden"), html);
+    }
+}
+
+fn assert_precondition_failed(reply: &Reply) {
+    assert_eq!(reply.code, 412);
+    assert!(reply.body.is_empty());
+    assert_eq!(reply.headers[header::CONTENT_LENGTH], "0");
+    assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(reply.headers[header::VARY], "Accept-Encoding");
+    assert!(!reply.headers.contains_key(header::CONTENT_ENCODING));
+}
+
+#[tokio::test]
+async fn if_match_requires_the_selected_strong_validator_before_revalidation() {
+    let app = router();
+    let identity = get(&app, "/").await;
+    let coding = ("accept-encoding", "br");
+    let selected = request(&app, "GET", "/", &[coding]).await;
+    let tag = selected.tag();
+    let weak = format!("W/{tag}");
+    let list = format!("\"one,two\", {weak}, {tag}, \"next\"");
+    for method in ["GET", "HEAD"] {
+        for candidate in ["*", tag, &list] {
+            let r = request(&app, method, "/", &[coding, ("if-match", candidate)]).await;
+            assert_eq!(r.code, 200);
+            assert_eq!(r.headers, selected.headers);
+            if method == "HEAD" {
+                assert!(r.body.is_empty());
+            } else {
+                assert_eq!(r.body, selected.body);
+            }
+        }
+        for candidate in [&weak, "\"old\"", identity.tag(), "\"a\", W/\"other\""] {
+            for none_match in [tag, "*", "\"unrelated\""] {
+                let r = request(
+                    &app,
+                    method,
+                    "/",
+                    &[
+                        coding,
+                        ("if-none-match", none_match),
+                        ("if-match", candidate),
+                    ],
+                )
+                .await;
+                assert_precondition_failed(&r);
+            }
+        }
+        let matched = request(
+            &app,
+            method,
+            "/",
+            &[
+                coding,
+                ("if-match", "\"old\""),
+                ("if-match", tag),
+                ("if-none-match", &weak),
+            ],
+        )
+        .await;
+        assert_eq!(matched.code, 304);
+        assert!(matched.body.is_empty());
+        assert_eq!(
+            matched.headers[header::CONTENT_LENGTH],
+            selected.body.len().to_string()
+        );
+        assert_eq!(matched.tag(), tag);
+    }
+    let stale = ("if-match", "\"stale\"");
+    assert_eq!(request(&app, "GET", "/missing", &[stale]).await.code, 404);
+    assert_eq!(request(&app, "POST", "/", &[stale]).await.code, 405);
+    assert_eq!(
+        request(&app, "GET", "/", &[stale, ("accept-encoding", "*;q=0")])
+            .await
+            .code,
+        406
+    );
+}
+
+fn png_icon(pixel: [u8; 3]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().expect("PNG header");
+        writer.write_image_data(&pixel).expect("pixels");
+        writer.finish().expect("PNG end");
+    }
+    bytes
+}
+
+#[tokio::test]
+async fn invalid_icons_preserve_only_the_icon_until_a_valid_replacement() {
+    let root = tempfile::tempdir().expect("root");
+    let env = Env::empty();
+    let (cfg, model) = startup_at(&env, root.path()).expect("startup");
+    std::fs::create_dir_all(&cfg.config_dir).expect("config");
+    let path = cfg.config_dir.join("favicon.png");
+    let first = png_icon([12, 34, 56]);
+    std::fs::write(&path, &first).expect("valid mounted icon");
+    let state = AppState::new(&cfg, model, 2026).expect("first generation");
+    let app = router_with(state.clone());
+    let page = get(&app, "/").await;
+    let icon = get(&app, "/favicon.png").await;
+    assert_eq!(icon.body, first);
+    let next = png_icon([77, 88, 99]);
+    let mut bad_crc = next.clone();
+    let last = bad_crc.last_mut().expect("IEND checksum");
+    *last ^= 1;
+    let mut trailing = next.clone();
+    trailing.push(0);
+    let aliases = ["/favicon.png", "/favicon.ico"];
+    std::fs::write(cfg.content_json(), r#"{"name":"Next site"}"#).expect("changed model");
+    let (_, changed) = startup_at(&env, root.path()).expect("new model");
+    for invalid in [
+        &[][..],
+        b"not a PNG",
+        &next[..8],
+        &next[..next.len() / 2],
+        &next[..next.len() - 12],
+        &next[..next.len() - 1],
+        &bad_crc,
+        &trailing,
+    ] {
+        std::fs::write(&path, invalid).expect("incomplete edit");
+        state
+            .refresh(&cfg, changed.clone(), 2027)
+            .expect("valid page update");
+        let updated = get(&app, "/").await;
+        assert_ne!(updated.tag(), page.tag());
+        assert!(updated.text().contains("Next site"));
+        assert!(updated.text().contains("© 2027"));
+        for alias in aliases {
+            let served = get(&app, alias).await;
+            assert_eq!(served.body, first);
+            assert_eq!(served.tag(), icon.tag());
+            let cached = request(&app, "GET", alias, &[("if-none-match", icon.tag())]).await;
+            assert_eq!(cached.code, 304);
+        }
+    }
+    std::fs::remove_file(&path).expect("replace broken file");
+    std::fs::create_dir(&path).expect("unreadable icon");
+    state
+        .refresh(&cfg, changed.clone(), 2028)
+        .expect("year rollover");
+    let rollover = get(&app, "/").await;
+    assert!(rollover.text().contains("© 2028"));
+    for alias in aliases {
+        let served = get(&app, alias).await;
+        assert_eq!(served.tag(), icon.tag());
+        assert_eq!(served.body, first);
+    }
+    std::fs::remove_dir(&path).expect("remove directory");
+    std::fs::write(&path, &next).expect("complete edit");
+    state
+        .refresh(&cfg, changed.clone(), 2028)
+        .expect("recovery");
+    assert_eq!(get(&app, "/").await.tag(), rollover.tag());
+    for alias in aliases {
+        let served = request(&app, "GET", alias, &[("if-none-match", icon.tag())]).await;
+        assert_eq!(served.code, 200);
+        assert_eq!(served.body, next);
+        assert_ne!(served.tag(), icon.tag());
+        assert_precondition_failed(
+            &request(&app, "HEAD", alias, &[("if-match", icon.tag())]).await,
+        );
+    }
+    std::fs::remove_file(&path).expect("remove override");
+    state
+        .refresh(&cfg, changed, 2028)
+        .expect("restore bundled PNG");
+    for alias in aliases {
+        assert_eq!(
+            get(&app, alias).await.body.as_ref(),
+            include_bytes!("../../assets/icon.png")
+        );
+    }
+}
+
+#[tokio::test]
+async fn broken_optional_icon_at_startup_uses_bundled_bytes_for_both_aliases() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, content) = startup_at(&Env::empty(), root.path()).expect("startup");
+    let path = cfg.config_dir.join("favicon.png");
+    std::fs::create_dir_all(&path).expect("directory in place of file");
+    for directory in [true, false] {
+        if !directory {
+            std::fs::remove_dir(&path).expect("replace directory");
+            std::fs::write(&path, []).expect("empty icon");
+        }
+        let app = router_with(AppState::new(&cfg, content.clone(), 2026).expect("site"));
+        let original = get(&router(), "/favicon.png").await;
+        for alias in ["/favicon.png", "/favicon.ico"] {
+            let served = get(&app, alias).await;
+            assert_eq!(served.code, 200);
+            assert_eq!(served.tag(), original.tag());
+            assert_eq!(served.body, original.body);
+        }
+    }
+}

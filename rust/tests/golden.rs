@@ -1,10 +1,7 @@
 //! Golden files for the content model: checklist items 8 and 22, and a record of the serialisation
 //! item 15 compares live.
 //!
-//! The golden form is the body `/content.js` serves, byte for byte, because that is the artefact
-//! two servers are diffed on. Rendered HTML comes with the pages, a later change; until then the
-//! model *is* the rendered output, and these files are what a reviewer reads to see what an empty
-//! gallery produces.
+//! Keep the Node /content.js representation as an offline parity check during the migration.
 //!
 //! Regenerate with `UPDATE_GOLDEN=1 cargo test --test golden`, and read the diff before committing
 //! it: a golden file nobody looks at proves only that the code did not change.

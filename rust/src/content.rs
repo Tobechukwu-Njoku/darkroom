@@ -167,7 +167,7 @@ pub struct Content {
 
 impl Content {
     /// `window.PORTFOLIO = <model>;\n` — the body `/content.js` serves today, which is what the
-    /// live differ compares. The route is retired once pages are rendered server-side.
+    /// CLI differ compares with Node. Rust never serves this as a route.
     ///
     /// # Panics
     ///
@@ -277,13 +277,32 @@ fn validate_model(model: &Value) -> Result<(), InvalidField> {
         .as_array()
         .filter(|items| !items.is_empty())
         .ok_or_else(|| ("categories".to_owned(), "a non-empty array"))?;
+    let mut ids = std::collections::HashMap::new();
     for (i, category) in categories.iter().enumerate() {
         let path = format!("categories[{i}]");
         require(category.is_object(), &path, "an object")?;
+        let id = category["id"].as_str().unwrap_or_default();
         require(
-            category["id"].as_str().is_some_and(|id| !id.is_empty()),
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                && !matches!(
+                    id,
+                    "about"
+                        | "contact"
+                        | "thanks"
+                        | "healthz"
+                        | "sitemap"
+                        | "images"
+                        | "api"
+                        | "assets"
+                )
+                && ids
+                    .insert(id, category)
+                    .is_none_or(|prior| prior == category),
             format!("{path}.id"),
-            "a non-empty string",
+            "a unique, non-reserved URL segment of letters, digits, hyphens or underscores",
         )?;
         for key in ["title", "layout"] {
             require(

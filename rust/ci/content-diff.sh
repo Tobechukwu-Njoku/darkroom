@@ -2,10 +2,8 @@
 # Checklist item 15: the Rust content model serialises byte-identically to the Node server's
 # /content.js for the same environment.
 #
-# Runs both servers on the dev container with one environment, the same PHOTOS_DIR and an empty
-# CONFIG_DIR, fetches /content.js from each and diffs the bytes. Override NODE_PORT and RUST_PORT
-# to run alongside another check. Not part of CI: /content.js is retired with the next
-# change, and this exists to prove the two models agree while both servers still exist.
+# Compare Node's live route with the offline Rust content-js command using the same
+# environment and app root. Only Node needs a listener. Override NODE_PORT as needed.
 #
 #   rust/ci/content-diff.sh                # bundled defaults, every gallery empty
 #   PHOTOS_DIR=/path/to/photos rust/ci/content-diff.sh
@@ -21,13 +19,10 @@ cd "$repo"
 app_root="$repo"
 work="$(mktemp -d)"
 node_port="${NODE_PORT:-18080}"
-rust_port="${RUST_PORT:-18081}"
 node_pid=""
-rust_pid=""
 
 cleanup() {
   [ -n "$node_pid" ] && kill "$node_pid" 2>/dev/null || true
-  [ -n "$rust_pid" ] && kill "$rust_pid" 2>/dev/null || true
   wait 2>/dev/null || true
   rm -rf "$work"
 }
@@ -109,32 +104,26 @@ cases=(
 start_pair() {
   local -a vars=("$@")
   port_free "$node_port" || { echo "port $node_port is already in use" >&2; exit 2; }
-  port_free "$rust_port" || { echo "port $rust_port is already in use" >&2; exit 2; }
   env -i PATH="$PATH" HOME="$HOME" \
     PHOTOS_DIR="$photos" CONFIG_DIR="$work/config" CACHE_DIR="$work/cache" \
     PORT="$node_port" "${vars[@]}" node "$app_root/server.js" >"$work/node.log" 2>&1 &
   node_pid=$!
   env -i PATH="$PATH" HOME="$HOME" \
     PHOTOS_DIR="$photos" CONFIG_DIR="$work/config" CACHE_DIR="$work/cache" \
-    PORT="$rust_port" "${vars[@]}" "$binary" --app-root "$app_root" >"$work/rust.log" 2>&1 &
-  rust_pid=$!
+    PORT="$node_port" "${vars[@]}" "$binary" --app-root "$app_root" content-js >"$work/rust.js"
   wait_for "$node_port" || { cat "$work/node.log" >&2; exit 2; }
-  wait_for "$rust_port" || { cat "$work/rust.log" >&2; exit 2; }
 }
 
 stop_pair() {
-  for pid in "$node_pid" "$rust_pid"; do
-    [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
-  done
+  kill "$node_pid" 2>/dev/null || true
+  wait "$node_pid" 2>/dev/null || true
   node_pid=""
-  rust_pid=""
-  for port in "$node_port" "$rust_port"; do
-    for _ in $(seq 1 50); do
-      port_free "$port" && break
-      sleep 0.1
-    done
-    port_free "$port" || { echo "port $port never came free" >&2; exit 2; }
+  for _ in $(seq 1 50); do
+    port_free "$node_port" && return
+    sleep 0.1
   done
+  echo "port $node_port never came free" >&2
+  exit 2
 }
 
 port_free() {
@@ -150,7 +139,6 @@ compare_content() {
   comparisons=$((comparisons + 1))
   start_pair "$@"
   curl -fsS "http://127.0.0.1:$node_port/content.js" >"$work/node.js"
-  curl -fsS "http://127.0.0.1:$rust_port/content.js" >"$work/rust.js"
   stop_pair
   if cmp -s "$work/node.js" "$work/rust.js"; then
     echo "ok   $label"
@@ -289,7 +277,6 @@ photos="${photos_sets[0]}"
 # The one intended divergence, asserted in both directions.
 start_pair "GALLERIES=nope,also-nope"
 curl -fsS "http://127.0.0.1:$node_port/content.js" >"$work/node.js"
-curl -fsS "http://127.0.0.1:$rust_port/content.js" >"$work/rust.js"
 stop_pair
 if grep -q '"categories": \[\]' "$work/node.js" && ! grep -q '"categories": \[\]' "$work/rust.js"; then
   echo "ok   GALLERIES=nope,also-nope (intended difference: item 13's blank-page fix)"
