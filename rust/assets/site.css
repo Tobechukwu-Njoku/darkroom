@@ -267,6 +267,10 @@ button:disabled { cursor: default; }
   padding: 56px min(5%, 40px) 32px;
 }
 [popover]::backdrop { background: #0009; }
+/* A popover is not modal. Keep photos painted behind its backdrop, but
+   don't let Tab open a viewer underneath a panel in the top layer. */
+body:has(:popover-open) .frame { visibility: hidden; pointer-events: none; }
+body:has(:popover-open) .frame > * { visibility: visible; }
 #panel-about { margin-right: min(3vw, 24px); }
 #menu .nav__list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
 #menu .nav__link { width: 100%; text-align: center; padding: 14px 2px; font-size: 12px; }
@@ -413,13 +417,15 @@ figcaption { font-size: 13px; text-align: center; margin: 14px auto 0; color: va
 .viewer { display: none; }
 body:has(.shot:target) { overflow: hidden; }
 body:has(.shot:target) :is(.site-header,.skip,.gallery,.site-footer) { visibility: hidden; }
+/* History navigation can also target a shot while a panel is open. */
+body:has(.shot:target) [popover], body:has(.shot:target) [popover]::backdrop { display: none; }
 .viewer:has(.shot:target) {
   position: fixed;
   inset: 0;
   z-index: 100;
   background: var(--bg);
   display: flex;
-  overflow: auto hidden;
+  overflow: hidden;
   overscroll-behavior: contain;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
@@ -435,6 +441,25 @@ body:has(.shot:target) :is(.site-header,.skip,.gallery,.site-footer) { visibilit
   outline-offset: -3px;
 }
 .shot img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+/* Fragment links work everywhere. Only allow manual scrolling when the
+   visible shot can also select the controls in the keyboard focus order.
+   Keep the shot itself focusable so repeated arrow presses still scroll. */
+.shot:not(:target) :is(.close,.controls) { visibility: hidden; }
+@supports (view-timeline: --photo x) and (animation-timeline: --photo) {
+  .viewer:has(.shot:target) { overflow-x: auto; }
+  .shot { view-timeline: --photo x; }
+  .shot :is(.close,.controls) {
+    visibility: hidden;
+    animation: visible-controls step-end both;
+    animation-timeline: --photo;
+  }
+  /* A full-width shot crosses the viewport centre from 25% to 75% of
+     its view timeline. Switch focusability without animating movement. */
+  @keyframes visible-controls {
+    0%, 75%, 100% { visibility: hidden; }
+    25% { visibility: visible; }
+  }
+}
 .controls { display: flex; gap: 8px; align-items: center; justify-content: center; padding-top: 10px; }
 .controls a { flex: none; font-size: 34px; }
 .legend { flex: 1; max-width: 48rem; text-align: center; font-size: 14px; }
@@ -442,5 +467,6 @@ body:has(.shot:target) :is(.site-header,.skip,.gallery,.site-footer) { visibilit
 .legend p { margin: 4px 0 0; max-height: 20dvh; overflow: auto; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .blob, .site-header__glass { animation: none; }
+  *, *::before, *::after { transition: none !important; }
 }
