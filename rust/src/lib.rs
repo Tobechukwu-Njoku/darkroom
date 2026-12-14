@@ -3,6 +3,7 @@
 pub mod config;
 pub mod content;
 pub mod dotenv;
+mod favicon;
 pub mod hints;
 pub mod jsenv;
 mod pages;
@@ -16,6 +17,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
+pub use favicon::check_favicon;
 pub use pages::AppState;
 
 use axum::Router;
@@ -42,7 +44,7 @@ pub fn default_state() -> AppState {
     AppState::prepare(
         content::build(&cfg, &NoPhotos),
         time::OffsetDateTime::now_utc().year(),
-        axum::body::Bytes::from_static(pages::ICON),
+        axum::body::Bytes::from_static(favicon::BUNDLED),
         false,
     )
     .expect("valid embedded site")

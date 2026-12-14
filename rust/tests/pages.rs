@@ -333,7 +333,7 @@ async fn assets_and_unknown_paths() {
 }
 
 #[tokio::test]
-async fn swaps_replace_routes_assets_and_all_three_wire_validators() {
+async fn swaps_replace_routes_and_all_three_wire_validators() {
     let root = tempfile::tempdir().expect("root");
     let mut env = Env::empty();
     env.set("GALLERIES", "film,film,urban")
@@ -362,6 +362,16 @@ async fn swaps_replace_routes_assets_and_all_three_wire_validators() {
     let (_, content) = startup_at(&env, root.path()).expect("startup");
     state.refresh(&cfg, content, 2027).expect("midnight");
     for (encoding, tag) in old {
+        for method in ["GET", "HEAD"] {
+            let rejected = request(
+                &app,
+                method,
+                "/",
+                &[("accept-encoding", encoding), ("if-match", &tag)],
+            )
+            .await;
+            assert_precondition_failed(&rejected);
+        }
         let new = request(
             &app,
             "GET",
@@ -377,7 +387,6 @@ async fn swaps_replace_routes_assets_and_all_three_wire_validators() {
                 .contains("© 2027")
         );
     }
-    std::fs::write(cfg.config_dir.join("favicon.png"), b"custom").expect("icon");
     std::fs::write(cfg.content_json(), r#"{"name":"</title><script>x</script>","categories":[{"id":"lake","title":"Lake","layout":"film","photos":[]}],"socials":[{"type":"link","url":"javascript:alert(1)"}]}"#).expect("model");
     let (_, content) = startup_at(&env, root.path()).expect("startup");
     state.refresh(&cfg, content, 2027).expect("reload");
@@ -385,8 +394,6 @@ async fn swaps_replace_routes_assets_and_all_three_wire_validators() {
     let lake = get(&app, "/lake").await;
     assert!(lake.text().contains("&lt;script&gt;"));
     assert!(!get(&app, "/about").await.text().contains("javascript:"));
-    assert_eq!(get(&app, "/favicon.ico").await.text(), "custom");
-    assert_eq!(get(&app, "/favicon.png").await.text(), "custom");
     assert!(state.text_paths().contains(&"/lake".to_owned()));
     assert!(!state.text_paths().contains(&"/urban".to_owned()));
 }
@@ -446,5 +453,170 @@ async fn static_page_goldens() {
             std::fs::write(&path, &html).expect("write golden");
         }
         assert_eq!(std::fs::read_to_string(path).expect("golden"), html);
+    }
+}
+
+fn assert_precondition_failed(reply: &Reply) {
+    assert_eq!(reply.code, 412);
+    assert!(reply.body.is_empty());
+    assert_eq!(reply.headers[header::CONTENT_LENGTH], "0");
+    assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(reply.headers[header::VARY], "Accept-Encoding");
+    assert!(!reply.headers.contains_key(header::CONTENT_ENCODING));
+}
+
+#[tokio::test]
+async fn if_match_requires_the_selected_strong_validator_before_revalidation() {
+    let app = router();
+    let identity = get(&app, "/").await;
+    let coding = ("accept-encoding", "br");
+    let selected = request(&app, "GET", "/", &[coding]).await;
+    let tag = selected.tag();
+    let weak = format!("W/{tag}");
+    let list = format!("\"one,two\", {weak}, {tag}, \"next\"");
+    for method in ["GET", "HEAD"] {
+        for candidate in ["*", tag, &list] {
+            let r = request(&app, method, "/", &[coding, ("if-match", candidate)]).await;
+            assert_eq!(r.code, 200);
+            assert_eq!(r.headers, selected.headers);
+            if method == "HEAD" {
+                assert!(r.body.is_empty());
+            } else {
+                assert_eq!(r.body, selected.body);
+            }
+        }
+        for candidate in [&weak, "\"old\"", identity.tag(), "\"a\", W/\"other\""] {
+            for none_match in [tag, "*", "\"unrelated\""] {
+                let r = request(
+                    &app,
+                    method,
+                    "/",
+                    &[
+                        coding,
+                        ("if-none-match", none_match),
+                        ("if-match", candidate),
+                    ],
+                )
+                .await;
+                assert_precondition_failed(&r);
+            }
+        }
+        let matched = request(
+            &app,
+            method,
+            "/",
+            &[
+                coding,
+                ("if-match", "\"old\""),
+                ("if-match", tag),
+                ("if-none-match", &weak),
+            ],
+        )
+        .await;
+        assert_eq!(matched.code, 304);
+        assert!(matched.body.is_empty());
+        assert_eq!(
+            matched.headers[header::CONTENT_LENGTH],
+            selected.body.len().to_string()
+        );
+        assert_eq!(matched.tag(), tag);
+    }
+    let stale = ("if-match", "\"stale\"");
+    assert_eq!(request(&app, "GET", "/missing", &[stale]).await.code, 404);
+    assert_eq!(request(&app, "POST", "/", &[stale]).await.code, 405);
+    assert_eq!(
+        request(&app, "GET", "/", &[stale, ("accept-encoding", "*;q=0")])
+            .await
+            .code,
+        406
+    );
+}
+
+fn png_icon(pixel: [u8; 3]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().expect("PNG header");
+        writer.write_image_data(&pixel).expect("pixels");
+        writer.finish().expect("PNG end");
+    }
+    bytes
+}
+
+#[tokio::test]
+async fn invalid_icon_edits_preserve_the_entire_generation_until_a_valid_replacement() {
+    let root = tempfile::tempdir().expect("root");
+    let env = Env::empty();
+    let (cfg, model) = startup_at(&env, root.path()).expect("startup");
+    std::fs::create_dir_all(&cfg.config_dir).expect("config");
+    let path = cfg.config_dir.join("favicon.png");
+    let first = png_icon([12, 34, 56]);
+    std::fs::write(&path, &first).expect("valid mounted icon");
+    let state = AppState::new(&cfg, model, 2026).expect("first generation");
+    let app = router_with(state.clone());
+    let page = get(&app, "/").await;
+    let icon = get(&app, "/favicon.png").await;
+    assert_eq!(icon.body, first);
+    let next = png_icon([77, 88, 99]);
+    let mut bad_crc = next.clone();
+    let last = bad_crc.last_mut().expect("IEND checksum");
+    *last ^= 1;
+    let mut trailing = next.clone();
+    trailing.push(0);
+    let aliases = ["/favicon.png", "/favicon.ico"];
+    std::fs::write(cfg.content_json(), r#"{"name":"Next site"}"#).expect("changed model");
+    let (_, changed) = startup_at(&env, root.path()).expect("new model");
+    for invalid in [
+        &[][..],
+        b"not a PNG",
+        &next[..8],
+        &next[..next.len() / 2],
+        &next[..next.len() - 12],
+        &next[..next.len() - 1],
+        &bad_crc,
+        &trailing,
+    ] {
+        std::fs::write(&path, invalid).expect("incomplete edit");
+        let err = state
+            .refresh(&cfg, changed.clone(), 2027)
+            .expect_err("reject bad icon");
+        assert!(err.to_string().contains("favicon.png"));
+        let still = get(&app, "/").await;
+        assert_eq!(still.tag(), page.tag());
+        assert_eq!(still.body, page.body);
+        for alias in aliases {
+            let served = get(&app, alias).await;
+            assert_eq!(served.body, first);
+            assert_eq!(served.tag(), icon.tag());
+            let cached = request(&app, "GET", alias, &[("if-none-match", icon.tag())]).await;
+            assert_eq!(cached.code, 304);
+        }
+    }
+    std::fs::write(&path, &next).expect("complete edit");
+    state
+        .refresh(&cfg, changed.clone(), 2027)
+        .expect("recovery");
+    let updated = get(&app, "/").await;
+    assert_ne!(updated.tag(), page.tag());
+    assert!(updated.text().contains("Next site"));
+    for alias in aliases {
+        let served = request(&app, "GET", alias, &[("if-none-match", icon.tag())]).await;
+        assert_eq!(served.code, 200);
+        assert_eq!(served.body, next);
+        assert_ne!(served.tag(), icon.tag());
+        assert_precondition_failed(
+            &request(&app, "HEAD", alias, &[("if-match", icon.tag())]).await,
+        );
+    }
+    std::fs::remove_file(&path).expect("remove override");
+    state
+        .refresh(&cfg, changed, 2027)
+        .expect("restore bundled PNG");
+    for alias in aliases {
+        assert_eq!(
+            get(&app, alias).await.body.as_ref(),
+            include_bytes!("../../assets/icon.png")
+        );
     }
 }

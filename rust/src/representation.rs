@@ -3,7 +3,7 @@ use std::io::{self, Write};
 
 use axum::{
     body::{Body, Bytes},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use flate2::{Compression, write::GzEncoder};
@@ -129,7 +129,24 @@ impl Resource {
             )
                 .into_response();
         };
-        let unchanged = status == StatusCode::OK && matches_tag(request, &variant.tag);
+        // Preconditions only apply to otherwise successful GET/HEAD requests, in RFC 9110
+        // §13.2.2 order. A failed If-Match takes precedence over a possible 304.
+        if status == StatusCode::OK
+            && request.contains_key(header::IF_MATCH)
+            && !matches_tag(request, header::IF_MATCH, &variant.tag)
+        {
+            return (
+                StatusCode::PRECONDITION_FAILED,
+                [
+                    (header::VARY, "Accept-Encoding"),
+                    (header::CACHE_CONTROL, "no-store"),
+                    (header::CONTENT_LENGTH, "0"),
+                ],
+            )
+                .into_response();
+        }
+        let unchanged =
+            status == StatusCode::OK && matches_tag(request, header::IF_NONE_MATCH, &variant.tag);
         let mut response = Response::new(if unchanged || head {
             Body::empty()
         } else {
@@ -180,9 +197,11 @@ fn quality(parameter: &str) -> Option<u16> {
     }
 }
 
-// If-None-Match uses weak comparison on GET/HEAD. Commas inside an opaque tag are data.
-fn matches_tag(headers: &HeaderMap, tag: &HeaderValue) -> bool {
-    headers.get_all(header::IF_NONE_MATCH).iter().any(|value| {
+// All our validators are strong. Only If-None-Match permits a weak candidate.
+// Commas inside an opaque tag are data, including inside a skipped weak tag.
+fn matches_tag(headers: &HeaderMap, field: HeaderName, tag: &HeaderValue) -> bool {
+    let allow_weak = field == header::IF_NONE_MATCH;
+    headers.get_all(field).iter().any(|value| {
         let mut list = value.as_bytes().trim_ascii();
         if list == b"*" {
             return true;
@@ -192,7 +211,8 @@ fn matches_tag(headers: &HeaderMap, tag: &HeaderValue) -> bool {
                 list = next.trim_ascii_start();
                 continue;
             }
-            let candidate = list.strip_prefix(b"W/").unwrap_or(list);
+            let weak = list.strip_prefix(b"W/");
+            let candidate = weak.unwrap_or(list);
             let Some(opaque) = candidate.strip_prefix(b"\"") else {
                 break;
             };
@@ -203,7 +223,7 @@ fn matches_tag(headers: &HeaderMap, tag: &HeaderValue) -> bool {
             if !list.is_empty() && !list.starts_with(b",") {
                 break;
             }
-            if &candidate[..end + 2] == tag.as_bytes() {
+            if (allow_weak || weak.is_none()) && &candidate[..end + 2] == tag.as_bytes() {
                 return true;
             }
         }

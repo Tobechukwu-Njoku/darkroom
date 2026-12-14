@@ -719,3 +719,19 @@ fn http_get(port: u16, path: &str) -> String {
     stream.read_to_end(&mut body).expect("response");
     String::from_utf8_lossy(&body).into_owned()
 }
+
+#[test]
+fn check_rejects_invalid_icons_and_accepts_a_complete_png() {
+    let dir = tempfile::tempdir().expect("config");
+    let path = dir.path().join("favicon.png");
+    let png = include_bytes!("../../assets/icon.png");
+    for bytes in [&[][..], &png[..8], &png[..png.len() - 1]] {
+        std::fs::write(&path, bytes).expect("partial icon");
+        let out = capture(&mut startup_command(dir.path(), "check"));
+        assert_eq!(out.code, Some(1));
+        assert!(out.stderr.contains("favicon.png"));
+    }
+    std::fs::write(&path, png).expect("complete icon");
+    let out = capture(&mut startup_command(dir.path(), "check"));
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+}

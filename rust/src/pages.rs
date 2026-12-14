@@ -15,12 +15,11 @@ use axum::{
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Config, Content, HEALTHZ_BODY, content, jsenv::Env, photos::DirPhotos, placeholders,
+    Config, Content, HEALTHZ_BODY, content, favicon, jsenv::Env, photos::DirPhotos, placeholders,
     representation::Resource, templates::Site,
 };
 
 const FONT: &[u8] = include_bytes!("../assets/InterVariable.woff2");
-pub(crate) const ICON: &[u8] = include_bytes!("../../assets/icon.png");
 const DAY: &str = "public, max-age=86400";
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 const HTML: &str = "text/html; charset=utf-8";
@@ -116,16 +115,16 @@ pub struct AppState {
     hsts: bool,
 }
 
-fn favicon(cfg: &Config) -> io::Result<Bytes> {
-    Ok(crate::read_optional(&cfg.config_dir.join("favicon.png"))?
-        .map_or_else(|| Bytes::from_static(ICON), Bytes::from))
-}
-
 impl AppState {
     /// # Errors
     /// Returns an error if the favicon or pre-compression failed.
     pub fn new(cfg: &Config, content: Content, year: i32) -> io::Result<Self> {
-        Self::prepare(content, year, favicon(cfg)?, cfg.http.hsts_enabled)
+        Self::prepare(
+            content,
+            year,
+            favicon::load(cfg, None)?,
+            cfg.http.hsts_enabled,
+        )
     }
 
     pub(crate) fn prepare(
@@ -145,8 +144,8 @@ impl AppState {
     /// # Errors
     /// Returns an error if the favicon or pre-compression failed.
     pub fn refresh(&self, cfg: &Config, content: Content, year: i32) -> io::Result<()> {
-        let icon = favicon(cfg)?;
         let current = self.pages.load();
+        let icon = favicon::load(cfg, Some(&current.icon))?;
         if current.year != year || current.model != content.model || current.icon != icon {
             self.pages
                 .store(Arc::new(Pages::render(content, year, icon)?));
