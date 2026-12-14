@@ -22,7 +22,7 @@ pub const SOCIAL_TYPES: [&str; 10] = [
     "email",
 ];
 
-/// Mail settings. Parsed here; used by the contact form, which is a later change.
+/// Contact form delivery settings.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Mail {
     /// `GMAIL_USER`.
@@ -130,6 +130,7 @@ pub struct Config {
     pub mail: Mail,
     /// `TRUST_PROXY`, in its own dialect: the raw value must be exactly `true`.
     pub trust_proxy: bool,
+    pub(crate) proxies: crate::contact::Proxies,
     pub http: HttpOptions,
 }
 
@@ -238,6 +239,7 @@ impl Config {
                 secure: env.secure_dialect("SMTP_SECURE"),
             },
             trust_proxy: env.exact_true_dialect("TRUST_PROXY"),
+            proxies: crate::contact::Proxies::from_env(env),
             http: HttpOptions {
                 hsts_enabled: env.exact_true_dialect("HSTS_ENABLED"),
                 early_hints: env.exact_true_dialect("EARLY_HINTS"),

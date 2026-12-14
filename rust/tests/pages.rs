@@ -127,9 +127,19 @@ async fn all_text_routes_support_head_conditional_get_and_three_variants() {
             }
         }
         for method in ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+            if path == "/contact" && method == "POST" {
+                continue;
+            }
             let wrong = request(&app, method, &path, &[]).await;
             assert_eq!(wrong.code, 405);
-            assert_eq!(wrong.headers[header::ALLOW], "GET, HEAD");
+            assert_eq!(
+                wrong.headers[header::ALLOW],
+                if path == "/contact" {
+                    "GET, HEAD, POST"
+                } else {
+                    "GET, HEAD"
+                }
+            );
             assert_eq!(wrong.text(), "Method Not Allowed");
         }
     }
@@ -283,9 +293,9 @@ async fn shell_and_gallery_contents_are_in_the_document() {
             .contains("loading=\"lazy\"")
     );
     let form = get(&app, "/contact").await;
-    assert!(form.text().contains("role=\"status\""));
+    assert!(form.text().contains("method=\"post\""));
     assert!(form.text().contains("aria-hidden=\"true\""));
-    assert!(form.text().contains("<fieldset disabled>"));
+    assert!(!form.text().contains("disabled"));
     assert!(get(&app, "/thanks").await.text().contains("Thank you"));
 }
 

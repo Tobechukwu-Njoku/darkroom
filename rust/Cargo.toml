@@ -16,6 +16,8 @@ futures-util = { version = "0.3", default-features = false }
 image = { version = "0.25.10", default-features = false }
 image-webp = "0.2.5"
 imagesize = { version = "0.14", default-features = false, features = ["gif", "jpeg", "png", "webp", "heif"] }
+ipnet = "2"
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
 maud = "0.28"
 notify = { version = "8.2", default-features = false }
 percent-encoding = "2"
@@ -39,6 +41,8 @@ icu_locale = "2.4"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"] }
 
 [dev-dependencies]
+mailparse = "0.16"
+tokio = { version = "1.54", features = ["io-util"] }
 # WHATWG tree-building parser for the no-script check (tests/no_script.rs); never linked into the server.
 # A tokeniser alone cannot tell a `<script>` inside a stylesheet from one a browser runs: this applies the
 # real insertion modes and foreign-content rules. `markup5ever_rcdom` is html5ever's own minimal DOM.

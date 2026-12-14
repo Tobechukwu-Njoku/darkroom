@@ -75,18 +75,17 @@
 <h1 class="intro__title">Say hello</h1>
 <form action="/contact" method="post">
 <p>Prints, commissions, collaborations, or just a kind word.</p>
-<fieldset disabled>
-<label>Name<input name="name" autocomplete="name" required>
+<fieldset>
+<label>Name<input name="name" autocomplete="name" required maxlength="100" value="">
 </label>
-<label>Email<input type="email" name="email" autocomplete="email" required>
+<label>Email<input type="email" name="email" autocomplete="email" required maxlength="200" value="">
 </label>
-<label>Message<textarea name="message" rows="4" required>
+<label>Message<textarea name="message" rows="4" required maxlength="5000">
 </textarea>
 </label>
 <input hidden name="company" tabindex="-1" autocomplete="off" aria-hidden="true">
 <button type="submit">Send</button>
 </fieldset>
-<p role="status">Message delivery is unavailable.</p>
 </form>
 </div>
 </main>

@@ -83,7 +83,7 @@ photos/
 | `CONTACT_TO` | *(empty)* | Where contact-form messages go |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | *(empty)* | The Gmail account that sends them (see below) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | `smtp.gmail.com`, `465`, `true` | Use another mail server instead of Gmail. The Rust preview rejects non-integer or out-of-range ports at startup |
-| `TRUST_PROXY` | `false` | Set `true` behind Traefik, Pangolin, nginx or Caddy so rate limiting sees visitors' real addresses |
+| `TRUST_PROXY` | `false` | Enable only behind a trusted proxy that replaces visitor-supplied forwarding headers (see below) |
 | `PORT` | `8080` | Port inside the container |
 
 ### Running the Rust preview from another directory
@@ -99,19 +99,19 @@ On Unix, the Rust preview selects filename collation from the first present vari
 using bundled ICU4X data. The default and tested locale pairs match Node 22.24.0 on Linux.
 Other locale aliases and Unicode collation data can differ across ICU versions and platforms.
 
-### Reserved settings for the Rust rewrite
+### Rust preview settings
 
-These settings are reserved for later stages of the Rust rewrite. The current Node image and Rust
-server ignore them. The defaults below describe the planned behavior.
+The Node image ignores these settings. The Rust server enables the first two only for
+the exact value `true`, with no surrounding whitespace.
 
 | Variable | Default | What it does |
 |---|---|---|
-| `HSTS_ENABLED` | `false` | Sends `Strict-Transport-Security`. Leave it off unless every site is HTTPS-only: a wrong `max-age` sticks in browsers |
-| `EARLY_HINTS` | `false` | Sends `103 Early Hints` for the stylesheet and the font |
-| `ENCODE_CONCURRENCY` | `2` | How many photos are encoded at once in the background |
-| `TRUST_PROXY_HOPS` | `1` | How many proxies to skip from the right of `X-Forwarded-For` |
-| `TRUSTED_PROXIES` | loopback, RFC 1918, `fc00::/7` | The peers whose forwarded headers are believed at all, as a CIDR list. Empty trusts none, which makes `TRUST_PROXY` do nothing |
-| `PUID`, `PGID` | *(unset)* | Run as this user and group; applied only when the container starts as root |
+| `HSTS_ENABLED` | `false` | Sends `Strict-Transport-Security` for one year. Enable only on HTTPS-only sites |
+| `EARLY_HINTS` | `false` | May send a font-only 103 on the first HTML response of a fresh HTTP/1.1 connection |
+| `TRUST_PROXY_HOPS` | `1` | Entries to skip from the right of `X-Forwarded-For`. Integers clamp to 1–32, invalid input falls back to 1 |
+| `TRUSTED_PROXIES` | loopback, RFC 1918, `fc00::/7` | Comma-separated CIDRs for the immediate proxy. An empty or invalid list trusts no peers |
+| `ENCODE_CONCURRENCY` | `2` | Reserved for background encoding |
+| `PUID`, `PGID` | *(unset)* | Reserved for the future container user and group |
 
 Gallery IDs are `featured`, `fauna`, `people`, `landscape`, `urban` and `film`; each has its
 own layout.
@@ -124,7 +124,14 @@ three are set, it tells visitors messages can't be sent right now, and the log s
 `GMAIL_APP_PASSWORD` is not your Gmail password. On the sending Google account, turn on
 2-Step Verification, then create one under Google Account → Security → App passwords. Messages
 arrive as normal emails; replying answers the visitor directly. Each visitor can send at most 5
-messages per 15 minutes.
+messages per 15 minutes. Keep implicit TLS enabled. Use `SMTP_SECURE=false` only with an
+isolated test server because it sends credentials and messages over plain TCP.
+
+The Rust preview accepts a native form at `/contact`. A successful submission redirects
+to `/thanks`. Errors appear with the submitted values on the contact page. JSON clients
+can still post `name`, `email` and `message` to `/api/contact`. Both paths share a sliding
+limit per IP address. Valid attempts count even if delivery fails or the limit is reached.
+At 4,096 active addresses, new addresses must wait until a slot expires.
 
 ## Full control: your own content.js
 
@@ -144,8 +151,16 @@ A `favicon.png` in the same `/config` folder replaces the built-in camera icon u
 
 ## Behind a reverse proxy
 
-Point the proxy at the container's port 8080 and set `TRUST_PROXY=true`. The site needs no
-special paths or headers.
+Point the proxy at port 8080. Restrict direct access to that port and set `TRUST_PROXY=true`
+only if the proxy removes untrusted forwarding headers. Node trusts the headers from any
+peer when enabled. In Rust, narrow `TRUSTED_PROXIES` to your proxy addresses, for example
+`192.0.2.10/32`. Both servers otherwise use the socket address when proxy trust is off.
+
+Rust prefers one valid `X-Real-IP` from a trusted peer. Ensure it carries the visitor address
+or remove it. Otherwise Rust combines repeated `X-Forwarded-For` fields, skips the configured
+number of entries from the right and takes the next address. With the default skip of one,
+`192.0.2.20, 192.0.2.10` selects `192.0.2.20`. Check the chain your proxy actually writes.
+A missing, short or malformed chain falls back to the socket address.
 
 ## Run it without Docker
 

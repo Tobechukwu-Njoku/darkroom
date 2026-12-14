@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::{
     config::social_url,
+    contact::Fields,
     pages::{FONT_PATH, tile_path},
     placeholders,
 };
@@ -129,7 +130,7 @@ impl<'a> Site<'a> {
                         div #panel-contact.panel.glass popover role="dialog" aria-label="Contact" {
                             (dismiss("panel-contact","Close contact form"))
                             h2.intro__title { "Say hello" }
-                            (Self::form())
+                            (Self::form(&Fields::default(), [false; 3], None))
                             a href="/contact" { "Contact page" }
                         }
                     }
@@ -195,29 +196,46 @@ impl<'a> Site<'a> {
     }
 
     pub fn contact(&self) -> Html {
+        self.contact_form(&Fields::default(), [false; 3], None)
+    }
+
+    pub fn contact_form(&self, fields: &Fields, invalid: [bool; 3], error: Option<&str>) -> Html {
         self.page(
             "contact",
             "Contact",
             None,
             &html! {
-                div.panel.glass { h1.intro__title { "Say hello" } (Self::form()) }
+                div.panel.glass { h1.intro__title { "Say hello" } (Self::form(fields, invalid, error)) }
             },
         )
     }
 
-    fn form() -> Html {
+    fn form(fields: &Fields, [name, email, message]: [bool; 3], error: Option<&str>) -> Html {
         html! {
             form action="/contact" method="post" {
                 p { "Prints, commissions, collaborations, or just a kind word." }
-                // Keep submission disabled until both validation and delivery are available.
-                fieldset disabled {
-                    label { "Name" input name="name" autocomplete="name" required; }
-                    label { "Email" input type="email" name="email" autocomplete="email" required; }
-                    label { "Message" textarea name="message" rows="4" required {} }
+                @if let Some(error) = error {
+                    ul.errors role="alert" {
+                        @if name { li #name-error { "Enter your name." } }
+                        @if email { li #email-error { "Enter a valid email address." } }
+                        @if message { li #message-error { "Enter a message." } }
+                        @if !name && !email && !message { li { (error) } }
+                    }
+                }
+                fieldset {
+                    label { "Name" input name="name" autocomplete="name" required maxlength="100"
+                        value=(fields.name) aria-invalid=[name.then_some("true")] aria-describedby=[name.then_some("name-error")]; }
+                    label { "Email" input type="email" name="email" autocomplete="email" required maxlength="200"
+                        value=(fields.email) aria-invalid=[email.then_some("true")] aria-describedby=[email.then_some("email-error")]; }
+                    label { "Message" textarea name="message" rows="4" required maxlength="5000"
+                        aria-invalid=[message.then_some("true")] aria-describedby=[message.then_some("message-error")] {
+                        // HTML drops a leading newline immediately after the opening tag.
+                        @if fields.message.starts_with(['\r', '\n']) { "\n" }
+                        (fields.message)
+                    } }
                     input hidden name="company" tabindex="-1" autocomplete="off" aria-hidden="true";
                     button type="submit" { "Send" }
                 }
-                p role="status" { "Message delivery is unavailable." }
             }
         }
     }

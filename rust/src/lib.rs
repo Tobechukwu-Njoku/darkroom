@@ -1,6 +1,7 @@
 //! Darkroom server. The router lives here so tests can call it without binding a port.
 
 pub mod config;
+mod contact;
 pub mod content;
 pub mod dotenv;
 mod favicon;
@@ -57,7 +58,10 @@ pub fn router() -> Router {
 
 /// All static GET/HEAD routes are resolved from the same swappable resource map.
 pub fn router_with(state: AppState) -> Router {
-    Router::new().fallback(pages::dispatch).with_state(state)
+    Router::new()
+        .fallback(pages::dispatch)
+        .layer(axum::extract::DefaultBodyLimit::max(contact::MAX_UNITS * 4))
+        .with_state(state)
 }
 
 /// Reads a port from the raw value of `PORT`.

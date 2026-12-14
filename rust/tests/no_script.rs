@@ -364,3 +364,22 @@ async fn discovered_names_are_data_in_the_gallery_and_directory_inventory() -> s
     check_inventory(state, paths).await;
     Ok(())
 }
+
+#[tokio::test]
+async fn contact_error_redisplay_keeps_submitted_markup_inert() {
+    let payload = "name=%22%3E%3Cimg+onerror%3Dx%3E&email=bad&message=%3C%2Ftextarea%3E%3Cscript%3Ex%3C%2Fscript%3E";
+    let request = Request::post("/contact")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(payload))
+        .expect("form");
+    let response = darkroom::router().oneshot(request).await.expect("router");
+    assert_eq!(response.status(), 200);
+    let body = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let found = check_bytes("/contact", &body).expect("UTF-8 response");
+    assert!(found.is_empty(), "{found:?}");
+}
