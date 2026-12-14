@@ -279,10 +279,15 @@ impl Library {
         let Ok(root) = files::root(&self.root) else {
             return false;
         };
-        match (self.photos.get(path), files::relative(&root, path)) {
-            (None, Err(e)) => e.kind() == io::ErrorKind::NotFound,
-            (Some(photo), Ok(file)) => Stamp::read(&file).is_ok_and(|s| s == photo.source),
-            _ => false,
+        if let Some(photo) = self.photos.get(path) {
+            return files::relative(&root, path)
+                .and_then(|file| Stamp::read(&file))
+                .is_ok_and(|s| s == photo.source);
+        }
+        match files::relative_type(&root, path) {
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+            Ok(fs::FileType::Directory) => self.directories.contains_key(path),
+            Ok(_) => false,
         }
     }
 }

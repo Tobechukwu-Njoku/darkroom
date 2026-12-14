@@ -92,22 +92,20 @@ impl Library {
         {
             let id = category["id"].as_str().expect("validated id").to_owned();
             let photos = category["photos"].as_array_mut().expect("validated photos");
-            // A curated URL must not bypass the write gate on the rendered
-            // copy, even if the editor has disabled automatic additions.
+            // Local tiles and their preloads require a discovered, ready image
+            // even when scanning for additional photos is disabled.
             photos.retain(|photo| {
-                !photo["src"]
+                photo["src"]
                     .as_str()
                     .and_then(local_path)
-                    .is_some_and(|path| self.uncertain(&path))
+                    .is_none_or(|path| self.photos.get(&path).is_some_and(|p| p.width > 0))
             });
             let mut configured = HashSet::new();
             for photo in photos.iter_mut() {
                 if let Some(path) = self.version(&mut photo["src"]) {
                     let source = &self.photos[&path];
-                    if source.width > 0 {
-                        photo["w"] = json!(source.width);
-                        photo["h"] = json!(source.height);
-                    }
+                    photo["w"] = json!(source.width);
+                    photo["h"] = json!(source.height);
                     configured.insert(path);
                 }
             }
@@ -221,6 +219,65 @@ mod tests {
         ] {
             assert_eq!(local_path(src), None, "{src}");
         }
+    }
+
+    #[test]
+    fn curated_local_photos_require_a_ready_file_and_recover_editor_fields() -> io::Result<()> {
+        use std::fs;
+        let root = tempfile::tempdir()?;
+        let (cfg, _) = crate::startup_at(&crate::jsenv::Env::empty(), root.path()).expect("config");
+        let dir = cfg.photos_dir.join("film");
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("hero.jpg");
+        let jpeg = include_bytes!("../../tests/fixtures/wide.jpeg");
+        let check = |ready: bool| -> io::Result<()> {
+            let library = Library::scan(&cfg, None, None)?;
+            for auto in [true, false] {
+                let source = json!({
+                    "autoScanFolders":auto,"about":{"photo":""},
+                    "categories":[{"id":"film","photos":[
+                        {"src":"./%69mages/film/hero.jpg","caption":"Custom","full":true,"feature":true,"isolate":true},
+                        {"src":"assets/placeholders/tile-3.svg","placeholder":true}
+                    ]}]
+                });
+                let mut rendered = source.clone();
+                library.populate(&mut rendered);
+                let photos = rendered["categories"][0]["photos"]
+                    .as_array()
+                    .expect("photos");
+                assert_eq!(
+                    photos.len(),
+                    usize::from(ready) + 1,
+                    "withhold missing, empty and directory sources before rendering"
+                );
+                assert_eq!(photos.last(), Some(&source["categories"][0]["photos"][1]));
+                if ready {
+                    assert!(
+                        photos[0]["src"]
+                            .as_str()
+                            .expect("version")
+                            .starts_with("images/film/hero.jpg?v=")
+                    );
+                    assert_eq!(photos[0]["caption"], "Custom");
+                    for flag in ["full", "feature", "isolate"] {
+                        assert_eq!(photos[0][flag], true);
+                    }
+                }
+            }
+            Ok(())
+        };
+        fs::write(&path, jpeg)?;
+        check(true)?;
+        fs::remove_file(&path)?;
+        check(false)?;
+        fs::create_dir(&path)?;
+        check(false)?;
+        fs::remove_dir(&path)?;
+        let mut open = fs::File::create(&path)?;
+        check(false)?;
+        io::Write::write_all(&mut open, jpeg)?;
+        drop(open);
+        check(true)
     }
 
     #[test]

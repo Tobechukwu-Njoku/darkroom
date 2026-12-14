@@ -1,6 +1,7 @@
 //! Header-only dimensions. JPEG's full image decoder buffers the entire input,
 //! so read only the markers before the first scan and pass TIFF data to image.
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::os::unix::fs::FileExt;
 
 use image::metadata::Orientation;
 use imagesize::ImageType;
@@ -13,7 +14,6 @@ pub(super) const MAX_CHUNKS: usize = 4096;
 // A data-only event can be a standalone truncate or a paused copy. Check
 // terminal markers or declared lengths without disturbing the probe offset.
 pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
-    use std::os::unix::fs::FileExt;
     let mut head = [0; 12];
     let mut tail = [0; 12];
     if size < 12
@@ -24,10 +24,10 @@ pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
     }
     if head.starts_with(&[255, 216]) {
         jpeg_complete(file).unwrap_or(false)
-    } else if head.starts_with(b"\x89PNG") {
-        tail == *b"\0\0\0\0IEND\xaeB\x60\x82"
-    } else if head.starts_with(b"GIF") {
-        tail.ends_with(b";")
+    } else if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        tail == *b"\0\0\0\0IEND\xaeB\x60\x82" && png_complete(file, size)
+    } else if matches!(&head[..6], b"GIF87a" | b"GIF89a") {
+        tail.ends_with(b";") && gif_complete(file, size).unwrap_or(false)
     } else if head.starts_with(b"RIFF") && &head[8..] == b"WEBP" {
         u64::from(u32::from_le_bytes(
             head[4..8].try_into().expect("RIFF length"),
@@ -39,6 +39,99 @@ pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
             && matches!(super::avif::geometry(&mut source, true), Ok(Some(_)))
             && source.rewind().is_ok()
     }
+}
+
+// An ancillary chunk can contain an entire IEND, including its CRC.
+fn png_complete(file: &std::fs::File, size: u64) -> bool {
+    let mut offset = 8;
+    let mut image = false;
+    for index in 0..MAX_CHUNKS {
+        let mut header = [0; 8];
+        if file.read_exact_at(&mut header, offset).is_err() {
+            return false;
+        }
+        let length = u32::from_be_bytes(header[..4].try_into().expect("chunk length"));
+        offset += 12 + u64::from(length);
+        if offset > size {
+            return false;
+        }
+        match &header[4..] {
+            b"IHDR" if index == 0 && length == 13 => (),
+            b"IHDR" => return false,
+            _ if index == 0 => return false,
+            b"IDAT" if length > 0 => image = true,
+            b"IEND" => return image && length == 0 && offset == size,
+            _ => (),
+        }
+    }
+    false
+}
+
+// The trailer byte is legal in palettes, extensions and compressed data.
+// Walk the block structure only for orphaned data events. Defer oversized
+// or ambiguous streams to close-write or atomic move.
+fn gif_complete(file: &std::fs::File, size: u64) -> io::Result<bool> {
+    fn byte(reader: &mut impl Read) -> io::Result<u8> {
+        let mut value = [0];
+        reader.read_exact(&mut value)?;
+        Ok(value[0])
+    }
+    fn palette(flags: u8) -> i64 {
+        if flags & 0x80 == 0 {
+            0
+        } else {
+            6 << (flags & 7)
+        }
+    }
+    let mut reader = BufReader::new(file);
+    reader.seek(SeekFrom::Start(10))?;
+    let global = palette(byte(&mut reader)?);
+    reader.seek_relative(2 + global)?;
+    let mut image = false;
+    let mut remaining = 262_144; // up to 255 bytes per data sub-block
+    for _ in 0..MAX_CHUNKS {
+        let block = byte(&mut reader)?;
+        match block {
+            0x3b => {
+                let at_end = reader.stream_position()? == size;
+                reader.rewind()?;
+                return Ok(image && at_end);
+            }
+            0x21 => reader.seek_relative(1)?, // extension label
+            0x2c => {
+                let mut descriptor = [0; 9];
+                reader.read_exact(&mut descriptor)?;
+                if descriptor[4..6] == [0, 0] || descriptor[6..8] == [0, 0] {
+                    return Ok(false);
+                }
+                reader.seek_relative(palette(descriptor[8]))?;
+                if !(2..=8).contains(&byte(&mut reader)?) {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
+        let mut payload = false;
+        loop {
+            let length = byte(&mut reader)?;
+            if length == 0 {
+                break;
+            }
+            if remaining == 0 {
+                return Ok(false);
+            }
+            remaining -= 1;
+            reader.seek_relative(i64::from(length))?;
+            payload = true;
+        }
+        if block == 0x2c {
+            if !payload {
+                return Ok(false);
+            }
+            image = true;
+        }
+    }
+    Ok(false)
 }
 
 // This exceptional check is only for a stable data event without close.
@@ -364,6 +457,68 @@ mod tests {
             };
             assert_eq!(dimensions(&mut crowded)?, None);
             assert!(crowded.bytes <= MAX_CHUNKS * 12 + 8192 && crowded.seeks <= MAX_CHUNKS + 8);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn gif_palette_and_extension_bytes_cannot_end_an_open_copy() -> io::Result<()> {
+        let mut gif = include_bytes!("../../tests/fixtures/wide.gif").to_vec();
+        gif[18] = b';'; // last channel of the global palette
+        let comment = b"\x21\xfe\x03ab;\0";
+        gif.splice(19..19, comment.iter().copied());
+        let mut file = tempfile::tempfile()?;
+        for (i, byte) in gif.iter().enumerate() {
+            file.seek(SeekFrom::End(0))?;
+            file.write_all(&[*byte])?;
+            assert_eq!(
+                complete(&file, file.metadata()?.len()),
+                i + 1 == gif.len(),
+                "at {} bytes require a GIF image block and a trailer outside its payload",
+                i + 1
+            );
+        }
+        file.set_len(19)?;
+        file.seek(SeekFrom::End(0))?;
+        file.write_all(b";")?;
+        assert!(!complete(&file, 20), "trailer without image");
+        Ok(())
+    }
+
+    #[test]
+    fn png_end_bytes_inside_a_chunk_cannot_end_an_open_copy() -> io::Result<()> {
+        let png = include_bytes!("../../tests/fixtures/rotated.png");
+        let mut file = tempfile::tempfile()?;
+        file.write_all(&png[..33])?; // signature and IHDR
+        file.write_all(b"\0\0\0\x10ruSt")?;
+        file.write_all(&png[png.len() - 12..])?;
+        assert!(
+            !complete(&file, file.metadata()?.len()),
+            "walk chunk boundaries before accepting IEND"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn standalone_completion_requires_the_full_image() -> io::Result<()> {
+        for bytes in [
+            include_bytes!("../../tests/fixtures/wide.jpeg").as_slice(),
+            include_bytes!("../../tests/fixtures/wide.gif"),
+            include_bytes!("../../tests/fixtures/rotated.png"),
+            include_bytes!("../../tests/fixtures/lossy.webp"),
+            include_bytes!("../../tests/fixtures/wide.avif"),
+        ] {
+            let mut file = tempfile::tempfile()?;
+            for length in [12, bytes.len() / 2, bytes.len() - 1, bytes.len()] {
+                file.rewind()?;
+                file.write_all(&bytes[..length])?;
+                assert_eq!(
+                    complete(&file, file.metadata()?.len()),
+                    length == bytes.len(),
+                    "header {:?} at {length}",
+                    &bytes[..8]
+                );
+            }
         }
         Ok(())
     }

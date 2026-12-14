@@ -177,6 +177,40 @@ fn incomplete_scans_keep_the_cache_and_reconcile_healthy_siblings() -> io::Resul
 }
 
 #[test]
+fn replacing_a_photo_with_a_directory_prunes_only_the_former_file() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (cfg, library, variant) = warm(root.path())?;
+    let path = cfg.photos_dir.join(PATH);
+    let unrelated = variant.with_extension("webp.bak");
+    disk::write(&unrelated, b"unrelated")?;
+    disk::remove_file(&path)?;
+    disk::create_dir(&path)?;
+    disk::write(path.join("child.png"), TALL)?;
+    disk::write(cfg.photos_dir.join("sibling.png"), TALL)?;
+    let cache = files::root(&cfg.cache_dir)?;
+    disk::set_permissions(&path, disk::Permissions::from_mode(0o000))?;
+    let partial = Library::scan(&cfg, Some(&library), None)?;
+    disk::set_permissions(&path, disk::Permissions::from_mode(0o700))?;
+    let (_, saved) = read_index(&cache)?;
+    assert!(saved.contains_key(PATH) && saved.contains_key("sibling.png"));
+    assert_eq!(disk::read(&variant)?, SMALL);
+    for previous in [Some(&partial), None] {
+        let current = Library::scan(&cfg, previous, None)?;
+        let (_, saved) = read_index(&cache)?;
+        assert!(current.directories.contains_key(PATH));
+        assert!(
+            !saved.contains_key(PATH),
+            "a confirmed directory must retire the former file"
+        );
+        assert!(saved.contains_key("film/tall.png/child.png"));
+        assert!(saved.contains_key("sibling.png"));
+        assert!(!variant.exists());
+        assert_eq!(disk::read(&unrelated)?, b"unrelated");
+    }
+    Ok(())
+}
+
+#[test]
 fn confirmed_changes_prune_even_rejected_variants_and_nothing_else() -> io::Result<()> {
     for replace in [false, true] {
         let root = tempfile::tempdir()?;

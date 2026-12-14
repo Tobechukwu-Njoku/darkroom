@@ -52,6 +52,23 @@ pub(super) fn relative(dir: &File, path: &str) -> io::Result<File> {
     }
 }
 
+/// Inspect the final component without following it or opening a special file.
+pub(super) fn relative_type(dir: &File, path: &str) -> io::Result<FileType> {
+    let parent;
+    let (dir, name) = match path.rsplit_once('/') {
+        Some((folder, name)) => {
+            parent = subdirectory(dir, folder)?;
+            (&parent, name)
+        }
+        None => (dir, path),
+    };
+    if !valid(name) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let stat = fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    Ok(FileType::from_raw_mode(stat.st_mode))
+}
+
 pub(super) fn subdirectory(dir: &File, path: &str) -> io::Result<File> {
     path.split('/')
         .try_fold(dir.try_clone()?, |parent, part| open(&parent, part, true))

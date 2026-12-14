@@ -838,28 +838,51 @@ async fn moving_an_open_copy_out_cannot_block_a_replacement_gallery() -> std::io
 #[tokio::test]
 async fn curated_overwrite_is_withheld_until_close_even_with_scan_disabled() -> std::io::Result<()>
 {
+    let bytes = with_thumbnail();
+    let pause = bytes.len() - JPEG.len() + 2;
+    assert!(bytes[..pause].ends_with(&[255, 217]));
+    check_curated_overwrite("jpg", JPEG, &bytes, pause, (16, 32)).await
+}
+
+#[tokio::test]
+async fn gif_palette_trailer_during_curated_overwrite_keeps_warm_cache() -> std::io::Result<()> {
+    let original = include_bytes!("../fixtures/wide.gif");
+    let mut replacement = *original;
+    replacement[18] = 59;
+    check_curated_overwrite("gif", original, &replacement, 19, (32, 16)).await
+}
+
+async fn check_curated_overwrite(
+    extension: &str,
+    original: &[u8],
+    replacement: &[u8],
+    pause: usize,
+    (width, height): (u32, u32),
+) -> std::io::Result<()> {
     use std::io::Write;
+    let name = format!("featured/1 me.{extension}");
+    let url = format!("/images/featured/1%20me.{extension}");
+    let versioned = format!("{url}?v=");
     for auto in [true, false] {
         let root = tempfile::tempdir()?;
         let dir = root.path().join("photos/featured");
         fs::create_dir_all(&dir)?;
-        let path = dir.join("1 me.jpg");
-        fs::write(&path, JPEG)?;
+        let path = root.path().join("photos").join(&name);
+        fs::write(&path, original)?;
         fs::create_dir(root.path().join("config"))?;
         fs::write(
             root.path().join("config/content.json"),
             serde_json::to_vec(&json!({
                 "autoScanFolders":auto,
                 "categories":[{"id":"featured","title":"Featured","layout":"film","photos":[
-                    {"src":"./images/featured/1%20me.jpg","alt":"Custom","caption":"Keep this","w":99,"h":77}
+                    {"src":format!(".{url}"),"alt":"Custom","caption":"Keep this","w":99,"h":77}
                 ]}]
             }))?,
         )?;
         let (cfg, state) = site(root.path());
-        let name = "featured/1 me.jpg";
         let mut manifest = index(&cfg);
-        let photo = &mut manifest[name];
-        let key = hash(&serde_json::to_vec(&("v3", name, &photo["source"]))?);
+        let photo = &mut manifest[&name];
+        let key = hash(&serde_json::to_vec(&("v3", &name, &photo["source"]))?);
         let file = format!("v3-{key}-1600.webp");
         let data = include_bytes!("../fixtures/lossy.webp");
         fs::write(cfg.cache_dir.join(&file), data)?;
@@ -875,49 +898,36 @@ async fn curated_overwrite_is_withheld_until_close_even_with_scan_disabled() -> 
         fs::write(dir.join("ready.txt"), "ready")?;
         wait_for(&app, "/images/featured/", "ready.txt").await;
         let initial = get(&app, "/").await;
-        assert_eq!(
-            initial
-                .text()
-                .matches(r#""/images/featured/1%20me.jpg?v="#)
-                .count(),
-            2
-        );
+        assert_eq!(initial.text().matches(&versioned).count(), 2);
         assert!(
             initial
                 .text()
                 .contains(r#"alt="Custom" width="32" height="16""#)
         );
         assert_eq!(initial.text().matches("<figure").count(), 1);
-        assert_eq!(
-            get(&app, "/images/featured/1%20me.jpg").await.body.as_ref(),
-            data
-        );
-        let bytes = with_thumbnail();
-        let (start, end) = bytes.split_at(bytes.len() - JPEG.len() + 2);
-        assert!(start.ends_with(&[255, 217]));
+        assert_eq!(get(&app, &url).await.body.as_ref(), data);
+        let (start, end) = replacement.split_at(pause);
         let mut writer = fs::File::create(path)?;
         writer.write_all(start)?;
         fs::write(dir.join("sibling.jpg"), JPEG)?;
         wait_for(&app, "/images/featured/", "sibling.jpg").await;
-        tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(1700)).await;
+        // Force another scan after the quiet interval, even on busy runners.
+        fs::write(dir.join("after-pause.txt"), "published")?;
+        wait_for(&app, "/images/featured/", "after-pause.txt").await;
         let partial = get(&app, "/").await;
-        assert!(!partial.text().contains("1%20me.jpg"));
-        assert_eq!(index(&cfg)[name], manifest[name]);
+        assert!(!partial.text().contains("1%20me."));
+        assert!(!partial.text().contains("Keep this"));
+        assert_eq!(index(&cfg)[&name], manifest[&name]);
         assert_eq!(fs::read(cfg.cache_dir.join(&file))?, data);
         assert_eq!(partial.text().contains("sibling.jpg"), auto);
-        assert_eq!(get(&app, "/images/featured/1%20me.jpg").await.body, start);
+        assert_eq!(get(&app, &url).await.body, start);
         writer.write_all(end)?;
         drop(writer);
-        wait_for(&app, "/", "1%20me.jpg?v=").await;
+        wait_for(&app, "/", &versioned).await;
         let complete = get(&app, "/").await;
         assert_ne!(initial.tag(), complete.tag());
-        assert_eq!(
-            complete
-                .text()
-                .matches(r#""/images/featured/1%20me.jpg?v="#)
-                .count(),
-            2
-        );
+        assert_eq!(complete.text().matches(&versioned).count(), 2);
         assert_eq!(
             complete.text().matches("<figure").count(),
             if auto { 2 } else { 1 }
@@ -928,12 +938,10 @@ async fn curated_overwrite_is_withheld_until_close_even_with_scan_disabled() -> 
                 .text()
                 .contains("<figcaption>Keep this</figcaption>")
         );
-        assert!(
-            complete
-                .text()
-                .contains(r#"alt="Custom" width="16" height="32""#)
-        );
-        assert_eq!(get(&app, "/images/featured/1%20me.jpg").await.body, bytes);
+        assert!(complete.text().contains(&format!(
+            r#"alt="Custom" width="{width}" height="{height}""#
+        )));
+        assert_eq!(get(&app, &url).await.body, replacement);
         task.abort();
         let _ = task.await;
     }
