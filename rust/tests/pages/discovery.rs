@@ -340,8 +340,14 @@ async fn primary_avif_geometry_drives_listing_and_markup() -> std::io::Result<()
     Ok(())
 }
 
+fn two_media_boxes() -> Vec<u8> {
+    let avif = include_bytes!("../fixtures/wide.avif");
+    let start = avif.windows(4).position(|b| b == b"mdat").expect("media") - 4;
+    [avif.as_slice(), &avif[start..]].concat()
+}
+
 #[tokio::test]
-async fn matching_display_size_does_not_authorize_transformed_avif_derivatives()
+async fn matching_display_size_does_not_authorize_unsupported_avif_derivatives()
 -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/featured");
@@ -354,7 +360,9 @@ async fn matching_display_size_does_not_authorize_transformed_avif_derivatives()
     mirror[transform..transform + 4].copy_from_slice(b"imir");
     let mut rotated = TURN.to_vec();
     rotated[transform + 4] = 2; // 180 degrees preserves both dimensions
+    let multiple = two_media_boxes();
     let cases = [
+        ("multiple", JPEG, multiple.as_slice(), 1),
         (
             "crop",
             include_bytes!("../fixtures/square.jpeg").as_slice(),
@@ -594,6 +602,47 @@ async fn untrusted_manifest_cannot_select_or_prune_an_unrelated_file() -> std::i
     refresh(root.path(), &state);
     assert_eq!(fs::read(outside)?, SMALL);
     assert_eq!(index(&cfg), json!({}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn backslashes_in_curated_image_routes_cannot_displace_the_preload() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("valid.jpg"), JPEG)?;
+    fs::create_dir(root.path().join("config"))?;
+    for auto in [false, true] {
+        for prefix in ["images", "%69mages"] {
+            let photos = [
+                format!("./{prefix}/featured/bad%5Cname.jpg"),
+                format!(r"./{prefix}/featured/bad\name.jpg"),
+                "images/featured/valid.jpg".to_owned(),
+            ]
+            .map(|src| json!({"src":src,"w":1,"h":1}));
+            fs::write(
+                root.path().join("config/content.json"),
+                serde_json::to_vec(&json!({
+                    "autoScanFolders":auto,
+                    "categories":[{"id":"featured","title":"Featured","layout":"film","photos":photos}]
+                }))?,
+            )?;
+            let (_, state) = site(root.path());
+            let app = router_with(state);
+            let page = get(&app, "/").await;
+            let html = page.text();
+            assert_eq!(
+                html.matches("<figure").count(),
+                1,
+                "reject both backslashes under {prefix}, scan={auto}"
+            );
+            assert!(
+                html.contains(r#"rel="preload" as="image" href="/images/featured/valid.jpg?v="#)
+            );
+            assert!(html.contains(r#"src="/images/featured/valid.jpg?v="#));
+            assert_eq!(html.matches("/images/featured/valid.jpg?v=").count(), 2);
+        }
+    }
     Ok(())
 }
 
@@ -894,6 +943,38 @@ async fn an_open_copy_cannot_become_the_preload_while_another_drop_publishes() -
         get(&app, "/images/featured/1-incoming.jpg").await.body,
         JPEG
     );
+    task.abort();
+    let _ = task.await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn moved_gallery_checks_each_avif_before_publication() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let task = tokio::spawn(state.watch(cfg.clone())?);
+    let incoming = root.path().join("staged");
+    fs::create_dir(&incoming)?;
+    let avif = two_media_boxes();
+    fs::write(incoming.join("multiple.avif"), &avif)?;
+    fs::write(incoming.join("partial.avif"), &avif[..avif.len() - 1])?;
+    fs::write(incoming.join("wide.jpeg"), JPEG)?;
+    fs::rename(incoming, dir)?;
+    wait_for(&app, "/", "wide.jpeg?v=").await;
+    assert_eq!(get(&app, "/images/featured/multiple.avif").await.body, avif);
+    let page = get(&app, "/").await;
+    let disk = index(&cfg);
+    assert!(!page.text().contains("partial.avif"));
+    assert!(disk.get("featured/partial.avif").is_none());
+    assert!(
+        page.text().contains("/images/featured/multiple.avif?v="),
+        "a complete multi-box original must publish with its JPEG sibling"
+    );
+    assert_eq!(disk["featured/multiple.avif"]["width"], 32);
+    assert_eq!(disk["featured/multiple.avif"]["height"], 16);
     task.abort();
     let _ = task.await;
     Ok(())

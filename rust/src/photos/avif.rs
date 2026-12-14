@@ -22,14 +22,21 @@ impl Geometry {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Check {
+    Header,
+    CompleteOriginal,
+    Derivative,
+}
+
 pub(super) fn geometry(
     reader: &mut (impl Read + Seek),
-    require_payload: bool,
+    check: Check,
 ) -> io::Result<Option<Geometry>> {
     let size = reader.seek(SeekFrom::End(0))?;
     let mut offset = 0;
     let mut metadata = None;
-    let mut media = None;
+    let mut media = Vec::new();
     // Skip media by offset. Never allocate or loop according to the file size.
     for _ in 0..1024 {
         if offset == size {
@@ -48,6 +55,9 @@ pub(super) fn geometry(
         match length {
             0 => length = size - offset,
             1 => {
+                if size - offset < 16 {
+                    return Ok(None);
+                }
                 let mut large = [0; 8];
                 reader.read_exact(&mut large)?;
                 length = u64::from_be_bytes(large);
@@ -65,16 +75,16 @@ pub(super) fn geometry(
                 reader.read_exact(&mut data)?;
                 metadata = Some(data);
             }
-            b"mdat" if !require_payload => (),
-            b"mdat" if media.is_none() => media = Some(start..offset),
-            b"meta" | b"mdat" => return Ok(None),
+            b"meta" => return Ok(None),
+            b"mdat" if check != Check::Header => media.push(start..offset),
             _ => (),
         }
     }
-    if offset != size || (require_payload && media.is_none()) {
+    if offset != size || (check == Check::Derivative && media.len() != 1) {
         return Ok(None);
     }
-    Ok(metadata.and_then(|meta| primary(&meta, media.as_ref())))
+    let payloads = (check != Check::Header).then_some(media.as_slice());
+    Ok(metadata.and_then(|meta| primary(&meta, payloads)))
 }
 
 fn number(data: &mut &[u8], width: usize) -> Option<u64> {
@@ -88,7 +98,7 @@ fn next_box<'a>(input: &mut &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
     Some((tag, input.split_off(..len.checked_sub(8)?)?))
 }
 
-fn primary(mut meta: &[u8], media: Option<&Range<u64>>) -> Option<Geometry> {
+fn primary(mut meta: &[u8], media: Option<&[Range<u64>]>) -> Option<Geometry> {
     meta.split_off(..4)?; // FullBox version and flags
     let mut id = None;
     let mut locations = None;
@@ -117,7 +127,7 @@ fn primary(mut meta: &[u8], media: Option<&Range<u64>>) -> Option<Geometry> {
     display(properties?, id)
 }
 
-fn extents(mut data: &[u8], id: u64, media: &Range<u64>) -> Option<()> {
+fn extents(mut data: &[u8], id: u64, media: &[Range<u64>]) -> Option<()> {
     let version = data.split_off(..4)?[0];
     let id_size = match version {
         0 | 1 => 2,
@@ -168,7 +178,10 @@ fn extents(mut data: &[u8], id: u64, media: &Range<u64>) -> Option<()> {
             data.split_off(..index)?;
             let begin = start.checked_add(number(&mut data, offset)?)?;
             let bytes = number(&mut data, length)?;
-            if bytes == 0 || begin < media.start || begin.checked_add(bytes)? > media.end {
+            // File order gives disjoint, sorted ranges. Each extent must fit
+            // one payload, never spanning a box header or a gap between boxes.
+            let payload = media.get(media.partition_point(|range| range.end <= begin))?;
+            if bytes == 0 || begin < payload.start || begin.checked_add(bytes)? > payload.end {
                 return None;
             }
         }
@@ -322,7 +335,11 @@ mod tests {
         ] {
             let mut bytes = crop.to_vec();
             bytes[at] = value;
-            assert_eq!(geometry(&mut Cursor::new(bytes), true)?, None, "byte {at}");
+            assert_eq!(
+                geometry(&mut Cursor::new(bytes), Check::Derivative)?,
+                None,
+                "byte {at}"
+            );
         }
         Ok(())
     }

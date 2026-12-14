@@ -3,6 +3,7 @@
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::os::unix::fs::FileExt;
 
+use super::avif::{self, Check};
 use image::metadata::Orientation;
 use imagesize::ImageType;
 
@@ -36,7 +37,10 @@ pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
     } else {
         let mut source = file;
         &head[4..8] == b"ftyp"
-            && matches!(super::avif::geometry(&mut source, true), Ok(Some(_)))
+            && matches!(
+                avif::geometry(&mut source, Check::CompleteOriginal),
+                Ok(Some(_))
+            )
             && source.rewind().is_ok()
     }
 }
@@ -228,7 +232,7 @@ fn parse(input: impl Read + Seek) -> Option<Dimensions> {
     let mut reader = BufReader::with_capacity(1024, input);
     let kind = imagesize::reader_type(&mut reader).ok()?;
     if matches!(kind, ImageType::Heif(_)) {
-        return Some(super::avif::geometry(&mut reader, false).ok()??.display);
+        return Some(avif::geometry(&mut reader, Check::Header).ok()??.display);
     }
     let (mut w, mut h, orientation) = if kind == ImageType::Jpeg {
         reader.seek(SeekFrom::Start(2)).ok()?;
@@ -458,6 +462,34 @@ mod tests {
             assert_eq!(dimensions(&mut crowded)?, None);
             assert!(crowded.bytes <= MAX_CHUNKS * 12 + 8192 && crowded.seeks <= MAX_CHUNKS + 8);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn avif_completion_requires_each_extent_inside_one_media_payload() -> io::Result<()> {
+        let avif = include_bytes!("../../tests/fixtures/wide.avif");
+        let locate = |tag: &[u8]| avif.windows(4).position(|p| p == tag).expect("box");
+        let media = locate(b"mdat") - 4;
+        let base = locate(b"iloc") + 16; // four-byte base offset of the single extent
+        let first = u32::try_from(media + 8).expect("small fixture");
+        let second = u32::try_from(avif.len() + 8).expect("small fixture");
+        let mut file = tempfile::tempfile()?;
+        file.write_all(avif)?;
+        file.write_all(&avif[media..])?;
+        let size = file.metadata()?.len();
+        for (offset, expected) in [
+            (first, true),
+            (second, true),
+            (first + 1, false),  // spans the next box header
+            (second - 1, false), // starts in a box header
+            (second + 1, false), // runs past EOF
+        ] {
+            file.write_all_at(&offset.to_be_bytes(), base as u64)?;
+            assert_eq!(complete(&file, size), expected, "primary at {offset}");
+        }
+        file.write_all_at(&first.to_be_bytes(), base as u64)?;
+        file.set_len(size - 1)?;
+        assert!(!complete(&file, size - 1), "truncated second box");
         Ok(())
     }
 

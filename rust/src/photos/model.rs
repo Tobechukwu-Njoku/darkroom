@@ -18,11 +18,15 @@ pub(crate) fn encoded(path: &str) -> String {
 fn local_path(src: &str) -> ImageRoute {
     // Resolve dot segments exactly as the browser does for the root-relative
     // path emitted by the template. Never accept a new scheme or authority.
-    let Some(path) = super::image_path(src) else {
-        return ImageRoute::Other;
-    };
-    url::Url::parse(&format!("https://local.invalid/{path}"))
-        .map_or(ImageRoute::Rejected, |url| image_route(url.path()))
+    let path = src.trim_start_matches('/');
+    let route = url::Url::parse(&format!("https://local.invalid/{path}"))
+        .map_or(ImageRoute::Rejected, |url| image_route(url.path()));
+    // A URL parser normalizes literal backslashes to separators. Classify
+    // the route first, but never promote an unsafe input to a usable path.
+    match route {
+        ImageRoute::Local(_) if super::image_path(src).is_none() => ImageRoute::Rejected,
+        _ => route,
+    }
 }
 
 impl Photos for Library {
