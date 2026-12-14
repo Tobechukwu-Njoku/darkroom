@@ -2,18 +2,18 @@ use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
 
 use tokio::signal::unix::{SignalKind, signal};
 
-use darkroom::{AppState, StartupError, content::Content};
+use darkroom::{AppState, StartupError};
+use time::OffsetDateTime;
 
 /// What the process was asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Command {
     /// Serve the site.
     Serve,
-    /// Print the content model as `/content.js` serves it, then exit. `ci/content-diff.sh` uses
+    /// Print the content model in Node’s `/content.js` format, then exit. `ci/content-diff.sh` uses
     /// this to compare the model without a listener, and the startup checks in `tests/` use it to
     /// see a configuration accepted or refused.
     ContentJs,
@@ -108,7 +108,7 @@ async fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Command::Serve => match serve(cfg.port, content).await {
+        Command::Serve => match serve(cfg, content, env).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 tracing::error!("{e}");
@@ -118,18 +118,32 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn serve(port: u16, content: Content) -> std::io::Result<()> {
+async fn serve(
+    cfg: darkroom::config::Config,
+    content: darkroom::content::Content,
+    env: darkroom::jsenv::Env,
+) -> std::io::Result<()> {
+    let port = cfg.port;
+    let state = AppState::new(&cfg, content, OffsetDateTime::now_utc().year())?;
     // The Node server listens on every interface and takes only `PORT`; the container contract is unchanged.
     let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("listening on http://{}", listener.local_addr()?);
 
-    let state = AppState {
-        content: Arc::new(content),
+    let app = darkroom::router_with(state.clone());
+    let early_hints = cfg.http.early_hints;
+    let watcher = tokio::spawn(state.watch(cfg, env));
+    let result = if early_hints {
+        axum::serve(darkroom::hints::HintListener(listener), app)
+            .with_graceful_shutdown(shutdown())
+            .await
+    } else {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown())
+            .await
     };
-    axum::serve(listener, darkroom::router_with(state))
-        .with_graceful_shutdown(shutdown())
-        .await
+    watcher.abort();
+    result
 }
 
 /// Resolves on SIGTERM (what `docker stop` sends) or SIGINT.

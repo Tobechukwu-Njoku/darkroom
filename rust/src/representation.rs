@@ -1,0 +1,212 @@
+//! Build the wire representations once. Negotiation only borrows request fields and clones Bytes.
+use std::io::{self, Write};
+
+use axum::{
+    body::{Body, Bytes},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use flate2::{Compression, write::GzEncoder};
+use sha2::{Digest, Sha256};
+
+#[derive(Debug, Clone)]
+struct Variant {
+    bytes: Bytes,
+    tag: HeaderValue,
+    length: HeaderValue,
+    encoding: Option<&'static str>,
+}
+
+impl Variant {
+    fn new(bytes: Bytes, encoding: Option<&'static str>) -> Self {
+        // Hash the actual wire bytes so even an encoder upgrade invalidates stale validators.
+        let suffix = match encoding {
+            Some("br") => "-br",
+            Some(_) => "-gz",
+            None => "",
+        };
+        let tag = format!(
+            "\"{:x}{suffix}\"",
+            Bytes::copy_from_slice(&Sha256::digest(&bytes))
+        )
+        .parse()
+        .expect("quoted hex");
+        Self {
+            length: HeaderValue::from(bytes.len()),
+            bytes,
+            tag,
+            encoding,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Resource {
+    mime: &'static str,
+    pub(crate) cache: &'static str,
+    identity: Variant,
+    compressed: Option<[Variant; 2]>,
+}
+
+impl Resource {
+    pub(crate) fn binary(mime: &'static str, cache: &'static str, bytes: Bytes) -> Self {
+        Self {
+            mime,
+            cache,
+            identity: Variant::new(bytes, None),
+            compressed: None,
+        }
+    }
+
+    pub(crate) fn text(mime: &'static str, cache: &'static str, bytes: Bytes) -> io::Result<Self> {
+        let mut br = Vec::new();
+        let params = brotli::enc::BrotliEncoderParams {
+            quality: 11,
+            ..Default::default()
+        };
+        brotli::BrotliCompress(&mut bytes.as_ref(), &mut br, &params)?;
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::best());
+        gzip.write_all(&bytes)?;
+        Ok(Self {
+            compressed: Some([
+                Variant::new(br.into(), Some("br")),
+                Variant::new(gzip.finish()?.into(), Some("gzip")),
+            ]),
+            ..Self::binary(mime, cache, bytes)
+        })
+    }
+
+    pub(crate) fn is_text(&self) -> bool {
+        // Fail closed when adding a resource, even if it was accidentally left uncompressed.
+        !matches!(self.mime, "image/png" | "font/woff2")
+    }
+
+    fn select(&self, request: &HeaderMap) -> Option<&Variant> {
+        let mut br = None;
+        let mut gzip = None;
+        let mut star = None;
+        let mut identity = None;
+        for field in request.get_all(header::ACCEPT_ENCODING) {
+            let Ok(value) = field.to_str() else { continue };
+            for item in value.split(',') {
+                let (coding, weight) = item.split_once(';').map_or((item, 1000), |(coding, q)| {
+                    (coding, quality(q).unwrap_or(0))
+                });
+                let coding = coding.trim();
+                let slot = if coding.eq_ignore_ascii_case("br") {
+                    &mut br
+                } else if coding.eq_ignore_ascii_case("gzip")
+                    || coding.eq_ignore_ascii_case("x-gzip")
+                {
+                    &mut gzip
+                } else if coding.eq_ignore_ascii_case("identity") {
+                    &mut identity
+                } else if coding == "*" {
+                    &mut star
+                } else {
+                    continue;
+                };
+                // A repeated coding must not undo an explicit exclusion.
+                *slot = Some(slot.map_or(weight, |q: u16| q.min(weight)));
+            }
+        }
+        // Identity is the fallback unless explicitly weighted or forbidden (RFC 9110 §12.5.3).
+        if let Some([brotli, gz]) = &self.compressed {
+            let b = br.or(star).unwrap_or(0);
+            let g = gzip.or(star).unwrap_or(0);
+            if b.max(g) > 0 && b.max(g) >= identity.unwrap_or(0) {
+                return Some(if b >= g { brotli } else { gz });
+            }
+        }
+        (identity.unwrap_or(u16::from(star != Some(0))) > 0).then_some(&self.identity)
+    }
+
+    pub(crate) fn respond(&self, request: &HeaderMap, status: StatusCode, head: bool) -> Response {
+        let Some(variant) = self.select(request) else {
+            return (
+                StatusCode::NOT_ACCEPTABLE,
+                [(header::VARY, "Accept-Encoding")],
+            )
+                .into_response();
+        };
+        let unchanged = status == StatusCode::OK && matches_tag(request, &variant.tag);
+        let mut response = Response::new(if unchanged || head {
+            Body::empty()
+        } else {
+            Body::from(variant.bytes.clone())
+        });
+        *response.status_mut() = if unchanged {
+            StatusCode::NOT_MODIFIED
+        } else {
+            status
+        };
+        let headers = response.headers_mut();
+        headers.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(self.cache));
+        headers.insert(header::ETAG, variant.tag.clone());
+        // A 304 may only advertise the full selected length. Otherwise axum inserts zero.
+        headers.insert(header::CONTENT_LENGTH, variant.length.clone());
+        if !unchanged {
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(self.mime));
+            if let Some(encoding) = variant.encoding {
+                headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static(encoding));
+            }
+        }
+        response
+    }
+}
+
+// Parse qvalues as thousandths, refusing non-HTTP float syntax and extra parameters.
+fn quality(parameter: &str) -> Option<u16> {
+    let (key, value) = parameter.split_once('=')?;
+    if !key.trim().eq_ignore_ascii_case("q") {
+        return None;
+    }
+    let value = value.trim();
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    if fraction.len() > 3 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    match whole {
+        "1" if fraction.bytes().all(|b| b == b'0') => Some(1000),
+        "0" => Some(
+            fraction
+                .bytes()
+                .zip([100, 10, 1])
+                .map(|(b, scale)| u16::from(b - b'0') * scale)
+                .sum(),
+        ),
+        _ => None,
+    }
+}
+
+// If-None-Match uses weak comparison on GET/HEAD. Commas inside an opaque tag are data.
+fn matches_tag(headers: &HeaderMap, tag: &HeaderValue) -> bool {
+    headers.get_all(header::IF_NONE_MATCH).iter().any(|value| {
+        let mut list = value.as_bytes().trim_ascii();
+        if list == b"*" {
+            return true;
+        }
+        while !list.is_empty() {
+            if let Some(next) = list.strip_prefix(b",") {
+                list = next.trim_ascii_start();
+                continue;
+            }
+            let candidate = list.strip_prefix(b"W/").unwrap_or(list);
+            let Some(opaque) = candidate.strip_prefix(b"\"") else {
+                break;
+            };
+            let Some(end) = opaque.iter().position(|&b| b == b'"') else {
+                break;
+            };
+            list = opaque[end + 1..].trim_ascii_start();
+            if !list.is_empty() && !list.starts_with(b",") {
+                break;
+            }
+            if &candidate[..end + 2] == tag.as_bytes() {
+                return true;
+            }
+        }
+        false
+    })
+}

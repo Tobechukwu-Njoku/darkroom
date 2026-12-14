@@ -1,14 +1,27 @@
-# Every path the Rust server serves, one per line. `cargo test` requests each through the router and CI
-# requests each from the running release build; both require a 2xx and run the no-script check
-# (tests/no_script.rs) over the response. A PR that adds a route adds it here.
+# Every text resource in the default page map. tests/no_script.rs asserts exact equality.
+/
+/index.html
+/featured
+/fauna
+/people
+/landscape
+/urban
+/film
+/about
+/contact
+/thanks
+/sitemap
 /healthz
-# Retired with the pre-rendered pages (design §5.1); it exists only so the two servers' content
-# models can be diffed live (checklist item 15, ci/content-diff.sh).
-/content.js
-# The placeholder tiles, embedded in the binary (ci/gen-placeholders.py).
+/assets/Inter-OFL.txt
 /assets/placeholders/tile-1.svg
 /assets/placeholders/tile-2.svg
 /assets/placeholders/tile-3.svg
 /assets/placeholders/tile-4.svg
 /assets/placeholders/tile-5.svg
 /assets/placeholders/tile-6.svg
+/assets/tile-1.f192c1808381128e1954ee9cda99c9ed.svg
+/assets/tile-2.bdd07538b5211d0e75351b8ea6a6cf34.svg
+/assets/tile-3.05310aeb2f9283016d471a75eb6f6a4c.svg
+/assets/tile-4.f6451749353fd8730b5add9c43ed3cdb.svg
+/assets/tile-5.895eb8fb5e8bb742e7e062395fcb553c.svg
+/assets/tile-6.16ad7de3e33ce015af652ce692b35525.svg

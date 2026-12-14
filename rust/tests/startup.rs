@@ -7,7 +7,7 @@
 //! - 13: `GALLERIES` naming nothing that exists no longer yields an empty `categories`.
 //!
 //! The binary is invoked as `darkroom content-js`, which resolves the configuration exactly as
-//! serving does and then prints the model, and once as a server so the route is covered too.
+//! serving does and then prints the model, and also as a server with optional Early Hints on and off.
 
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -628,7 +628,13 @@ fn galleries_naming_nothing_known_still_renders() {
 
 /// The same two items over a real listener, which is what items 13 and 16 ask for.
 #[test]
-fn the_served_route_shows_the_same_model() {
+fn the_served_page_shows_the_same_model() {
+    for early in [false, true] {
+        check_served_page(early);
+    }
+}
+
+fn check_served_page(early: bool) {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("content.json"), r#"{"slogan":"served"}"#).expect("write");
 
@@ -637,6 +643,7 @@ fn the_served_route_shows_the_same_model() {
         .env("CONFIG_DIR", dir.path())
         .env("PHOTOS_DIR", dir.path().join("no-photos"))
         .env("GALLERIES", "nope")
+        .env("EARLY_HINTS", early.to_string())
         // Port 0 lets the kernel pick, and the startup line reports which.
         .env("PORT", "0")
         .env("NO_COLOR", "1")
@@ -671,33 +678,32 @@ fn the_served_route_shows_the_same_model() {
         panic!("the server never reported a port");
     };
 
-    let body = http_get(port, "/content.js");
+    let body = http_get(port, "/");
+    let retired = http_get(port, "/content.js");
     let _ = child.kill();
     let _ = child.wait();
-
-    let json = body
-        .split_once("\r\n\r\n")
-        .map_or_else(String::new, |(_, b)| b.to_owned());
-    assert!(
-        body.starts_with("HTTP/1.1 200 "),
-        "unexpected response: {body:?}"
-    );
-    assert!(body.contains("cache-control: no-store"), "{body:?}");
-    let model: Value = serde_json::from_str(
-        json.strip_prefix("window.PORTFOLIO = ")
-            .and_then(|s| s.strip_suffix(";\n"))
-            .unwrap_or_else(|| panic!("unexpected body: {json:?}")),
-    )
-    .expect("the model is JSON");
-    assert_eq!(
-        model["slogan"], "served",
-        "content.json applies to the route too"
-    );
-    assert_eq!(
-        model["categories"].as_array().map(Vec::len),
-        Some(6),
-        "and the empty-GALLERIES fix applies to the route too"
-    );
+    assert!(retired.starts_with("HTTP/1.1 404 "));
+    let response = if early {
+        let (hint, response) = body.split_once("\r\n\r\n").expect("hint");
+        assert!(hint.starts_with("HTTP/1.1 103 Early Hints\r\nLink: </assets/InterVariable."));
+        let url = hint
+            .split_once('<')
+            .expect("link")
+            .1
+            .split_once('>')
+            .expect("url")
+            .0;
+        assert!(response.contains(&format!("href=\"{url}\"")));
+        response
+    } else {
+        &body
+    };
+    assert!(response.starts_with("HTTP/1.1 200 "));
+    assert!(response.contains("cache-control: no-cache"));
+    assert!(response.contains(">served</span>"));
+    for id in darkroom::content::default_gallery_ids() {
+        assert!(response.contains(&format!("href=\"/{id}\"")));
+    }
 }
 
 /// One request, with no HTTP client dependency.

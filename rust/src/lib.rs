@@ -3,21 +3,22 @@
 pub mod config;
 pub mod content;
 pub mod dotenv;
+pub mod hints;
 pub mod jsenv;
+mod pages;
 pub mod photos;
 pub mod placeholders;
+mod representation;
+mod templates;
 pub mod vars;
 
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::LazyLock;
 
-use axum::{
-    Router,
-    http::{HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
-    routing::get,
-};
+pub use pages::AppState;
+
+use axum::Router;
 
 use crate::config::Config;
 use crate::content::{Content, ContentError, Diagnostic};
@@ -30,82 +31,32 @@ pub const DEFAULT_PORT: u16 = 8080;
 /// Body of `GET /healthz`.
 pub const HEALTHZ_BODY: &str = "ok\n";
 
-/// Everything a request needs. One `ArcSwap` replaces this when the page map becomes swappable;
-/// until then it is built once at startup.
-#[derive(Debug, Clone)]
-pub struct AppState {
-    /// The content model.
-    pub content: Arc<Content>,
-}
-
-/// Every route the server answers, with the content built from an empty environment and no photos.
-///
-/// Tests and the no-script check call this, so it must not read the process environment or the
-/// filesystem: the model it serves is the one `defaults.json` alone describes.
+/// Build the bundled site without inspecting the filesystem or process environment.
 ///
 /// # Panics
-///
-/// The embedded default configuration must be valid.
+/// The embedded default configuration must be valid and compressible.
+#[must_use]
+pub fn default_state() -> AppState {
+    let cfg = Config::from_env(&Env::empty(), &content::default_gallery_ids())
+        .expect("valid built-in configuration");
+    AppState::prepare(
+        content::build(&cfg, &NoPhotos),
+        time::OffsetDateTime::now_utc().year(),
+        axum::body::Bytes::from_static(pages::ICON),
+        false,
+    )
+    .expect("valid embedded site")
+}
+
+/// The bundled site, shared across requests in router tests.
 pub fn router() -> Router {
-    let content = content::build(
-        &Config::from_env(&Env::empty(), &content::default_gallery_ids())
-            .expect("valid built-in configuration"),
-        &NoPhotos,
-    );
-    router_with(AppState {
-        content: Arc::new(content),
-    })
+    static STATE: LazyLock<AppState> = LazyLock::new(default_state);
+    router_with(STATE.clone())
 }
 
-/// Every route the server answers, over a given state.
+/// All static GET/HEAD routes are resolved from the same swappable resource map.
 pub fn router_with(state: AppState) -> Router {
-    Router::new()
-        .route("/healthz", get(healthz))
-        // Retired as soon as pages are rendered server-side (design §5.1). It exists in this
-        // change only so `ci/content-diff.sh` can compare the two servers' models live, which is
-        // checklist item 15 and the whole reason config and content ship before the pages.
-        .route("/content.js", get(content_js))
-        .route("/assets/placeholders/{file}", get(placeholder))
-        .with_state(state)
-}
-
-async fn healthz() -> &'static str {
-    HEALTHZ_BODY
-}
-
-async fn content_js(
-    axum::extract::State(state): axum::extract::State<AppState>,
-) -> impl IntoResponse {
-    (
-        [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/javascript; charset=utf-8"),
-            ),
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-        ],
-        state.content.to_content_js(),
-    )
-}
-
-async fn placeholder(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
-    let Some(tile) = placeholders::by_path(&format!("assets/placeholders/{file}")) else {
-        return (StatusCode::NOT_FOUND, "Not Found").into_response();
-    };
-    (
-        [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static(placeholders::CONTENT_TYPE),
-            ),
-            (
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("public, max-age=86400"),
-            ),
-        ],
-        tile.bytes,
-    )
-        .into_response()
+    Router::new().fallback(pages::dispatch).with_state(state)
 }
 
 /// Reads a port from the raw value of `PORT`.
@@ -285,20 +236,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn content_js_serves_the_model_the_node_route_does() {
-        let (status, headers, body) = get_path("/content.js").await;
-        assert_eq!(status, StatusCode::OK);
-        assert!(
-            headers.contains(&"cache-control: no-store".to_owned()),
-            "{headers:?}"
-        );
-        assert!(
-            headers.contains(&"content-type: text/javascript; charset=utf-8".to_owned()),
-            "{headers:?}"
-        );
-        let text = String::from_utf8(body).expect("utf-8");
-        assert!(text.starts_with("window.PORTFOLIO = {\n"));
-        assert!(text.ends_with("};\n"));
+    async fn javascript_routes_are_retired() {
+        for path in ["/content.js", "/app.js", "/style.css"] {
+            let (status, _, body) = get_path(path).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(body, b"Not Found");
+        }
     }
 
     #[tokio::test]
