@@ -41,7 +41,11 @@ impl Photos for Library {
 }
 
 impl Library {
-    pub(crate) fn listings(&self, routes: &mut HashMap<String, Resource>) -> io::Result<()> {
+    pub(crate) fn listings(
+        &self,
+        routes: &mut HashMap<String, Resource>,
+        previous: Option<&HashMap<String, Resource>>,
+    ) -> io::Result<()> {
         for (folder, entries) in &self.directories {
             let files = entries
                 .iter()
@@ -65,8 +69,13 @@ impl Library {
             // The script inventory also parses JSON as HTML. Keep filenames data
             // even if someone opens the response with the wrong content type.
             let json = serde_json::to_string(&files)?.replace('<', "\\u003c");
-            let listing = Resource::text("application/json", "no-store", json.into())?;
             let path = format!("/images/{}", encoded(folder));
+            let listing = Resource::refresh_text(
+                previous.and_then(|old| old.get(&path)),
+                "application/json",
+                "no-store",
+                json.into(),
+            )?;
             if !folder.is_empty() {
                 routes.insert(format!("{path}/"), listing.clone());
             }
@@ -86,6 +95,11 @@ impl Library {
             let mut configured = HashSet::new();
             for photo in photos.iter_mut() {
                 if let Some(path) = self.version(&mut photo["src"]) {
+                    let source = &self.photos[&path];
+                    if source.width > 0 {
+                        photo["w"] = json!(source.width);
+                        photo["h"] = json!(source.height);
+                    }
                     configured.insert(path);
                 }
             }
@@ -173,6 +187,34 @@ fn annotate(tile: &mut Value, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn curated_geometry_keeps_editorial_fields() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let (cfg, _) = crate::startup_at(&crate::jsenv::Env::empty(), root.path()).expect("config");
+        std::fs::create_dir_all(cfg.photos_dir.join("film"))?;
+        std::fs::write(
+            cfg.photos_dir.join("film/1.webp"),
+            include_bytes!("../../tests/fixtures/rotated.webp"),
+        )?;
+        let library = Library::scan(&cfg, None, None)?;
+        let mut model = json!({
+            "autoScanFolders":false, "about":{"photo":""},
+            "categories":[{"id":"film","photos":[{
+                "src":"images/film/1.webp","w":32,"h":16,"caption":"Custom",
+                "full":true,"feature":true,"isolate":true
+            }]}]
+        });
+        library.populate(&mut model);
+        let photo = &model["categories"][0]["photos"][0];
+        assert_eq!(photo["w"], 16);
+        assert_eq!(photo["h"], 32);
+        assert_eq!(photo["caption"], "Custom");
+        for flag in ["full", "feature", "isolate"] {
+            assert_eq!(photo[flag], true);
+        }
+        Ok(())
+    }
 
     #[test]
     fn flags_and_alt_follow_scan_folders() {

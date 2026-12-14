@@ -387,6 +387,9 @@ fn verify(
     let mut reader = BufReader::new(&file);
     let kind = imagesize::reader_type(&mut reader).map_err(invalid_header)?;
     let dimensions = kind.reader_size(&mut reader).map_err(invalid_header)?;
+    if kind == imagesize::ImageType::Webp && metadata::exif_chunk(&mut reader, kind)?.is_some() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     if !matches!(
         (kind, variant.format.as_str()),
         (imagesize::ImageType::Webp, "webp")

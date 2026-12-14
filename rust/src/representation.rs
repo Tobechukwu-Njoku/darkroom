@@ -49,6 +49,24 @@ pub(crate) struct Resource {
 }
 
 impl Resource {
+    // Compression dominates refresh time. Reuse all three representations
+    // together only when their complete identity input and headers match.
+    pub(crate) fn refresh_text(
+        previous: Option<&Self>,
+        mime: &'static str,
+        cache: &'static str,
+        bytes: Bytes,
+    ) -> io::Result<Self> {
+        if let Some(old) = previous
+            && old.mime == mime
+            && old.cache == cache
+            && old.identity.bytes == bytes
+        {
+            return Ok(old.clone());
+        }
+        Self::text(mime, cache, bytes)
+    }
+
     pub(crate) fn photo(mime: &'static str, size: u64, tag: &str) -> Self {
         Self {
             mime,

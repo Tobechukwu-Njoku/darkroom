@@ -108,6 +108,46 @@ async fn listing_dimensions_and_orientations() -> std::io::Result<()> {
 }
 
 #[tokio::test]
+async fn jpeg_fill_bytes_preserve_dimensions_and_exif_through_rendering() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let mut wide = JPEG.to_vec();
+    wide.insert(2, 0xff);
+    let mut rotated = oriented(6);
+    rotated.splice(2..2, [0xff, 0xff]);
+    let sof = rotated
+        .windows(2)
+        .position(|p| p == [0xff, 0xc0])
+        .expect("baseline JPEG");
+    rotated.insert(sof, 0xff);
+    fs::write(dir.join("wide.jpeg"), &wide)?;
+    fs::write(dir.join("turned.jpeg"), &rotated)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state);
+    let listing: Value = serde_json::from_slice(&get(&app, "/images/featured/").await.body)?;
+    assert_eq!(
+        listing,
+        json!([
+            {"name":"turned.jpeg","type":"file","isLandscape":false},
+            {"name":"wide.jpeg","type":"file","isLandscape":true}
+        ])
+    );
+    assert_eq!(index(&cfg)["featured/turned.jpeg"]["orientation"], 6);
+    let page = get(&app, "/").await;
+    assert!(page.text().contains(r#"alt="wide" width="32" height="16""#));
+    assert!(
+        page.text()
+            .contains(r#"alt="turned" width="16" height="32""#)
+    );
+    assert_eq!(
+        get(&app, "/images/featured/turned.jpeg").await.body,
+        rotated
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn urls_and_paths_stay_under_the_root_even_after_swaps() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/about");
@@ -243,6 +283,35 @@ async fn drop_replace_remove_refreshes_every_encoding_and_portrait() -> std::io:
 }
 
 #[tokio::test]
+async fn a_webp_with_matching_raw_size_but_rotated_pixels_falls_back() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = "featured/wide.jpeg";
+    fs::create_dir_all(root.path().join("photos/featured"))?;
+    fs::write(root.path().join("photos").join(path), JPEG)?;
+    let (cfg, state) = site(root.path());
+    let mut manifest = index(&cfg);
+    let photo = &mut manifest[path];
+    let key = hash(&serde_json::to_vec(&("v3", path, &photo["source"]))?);
+    let file = format!("v3-{key}-1600.webp");
+    let data = include_bytes!("../fixtures/rotated.webp");
+    let raw = imagesize::blob_size(data).expect("raw WebP dimensions");
+    assert_eq!((raw.width, raw.height), (32, 16));
+    fs::write(cfg.cache_dir.join(&file), data)?;
+    photo["variants"] =
+        json!([{"file":file,"hash":hash(data),"bytes":data.len(),"w":1600,"format":"webp"}]);
+    fs::write(
+        cfg.cache_dir.join("manifest.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    refresh(root.path(), &state);
+    let response = get(&router_with(state), "/images/featured/wide.jpeg?w=1600").await;
+    assert_eq!(response.headers["content-type"], "image/jpeg");
+    assert_eq!(response.body, JPEG);
+    assert_eq!(index(&cfg)[path]["variants"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
 async fn partial_ladder_survives_restart_and_never_requires_encoding() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let path = "featured/tall.png";
@@ -372,17 +441,20 @@ async fn curated_content_and_explicit_portrait_survive_discovery() -> std::io::R
     let (cfg, _) = startup_at(&env, root.path()).expect("config");
     fs::create_dir(&cfg.config_dir)?;
     for auto in [true, false] {
+        let curated = dir.join("1 me #.jpg");
+        fs::write(&curated, JPEG)?;
         fs::write(
             cfg.content_json(),
             serde_json::to_vec(&json!({
                 "autoScanFolders": auto,
                 "categories":[{"id":"film","title":"Film","layout":"film","photos":[
-                    {"src":"images/film/1%20me%20%23.jpg","alt":"Curated","w":32,"h":16,"caption":"Custom"}
+                    {"src":"images/film/1%20me%20%23.jpg","alt":"Curated","w":99,"h":77,"caption":"Custom","full":true}
                 ]}]
             }))?,
         )?;
         let (_, content) = startup_at(&env, root.path()).expect("override");
-        let app = router_with(AppState::new(&cfg, content, 2026)?);
+        let state = AppState::new(&cfg, content.clone(), 2026)?;
+        let app = router_with(state.clone());
         let about = get(&app, "/about").await;
         assert!(about.text().contains("/images/film/1%20me%20%23.jpg?v="));
         let page = get(&app, "/").await;
@@ -391,6 +463,30 @@ async fn curated_content_and_explicit_portrait_survive_discovery() -> std::io::R
             if auto { 3 } else { 1 }
         );
         assert!(page.text().contains("<figcaption>Custom</figcaption>"));
+        assert!(
+            page.text()
+                .contains(r#"alt="Curated" width="32" height="16""#)
+        );
+        fs::write(curated, oriented(6))?;
+        state.refresh(&cfg, content, 2026)?;
+        let updated = get(&app, "/").await;
+        assert_ne!(page.tag(), updated.tag());
+        assert!(
+            updated
+                .text()
+                .contains(r#"alt="Curated" width="16" height="32""#)
+        );
+        assert!(updated.text().contains("<figcaption>Custom</figcaption>"));
+        let revision = |body: &str| {
+            body.split("1%20me%20%23.jpg?v=")
+                .nth(1)
+                .expect("revision")
+                .split('"')
+                .next()
+                .expect("versioned URL")
+                .to_owned()
+        };
+        assert_ne!(revision(page.text()), revision(updated.text()));
         if auto {
             assert!(
                 page.text().find("2-first").expect("first")

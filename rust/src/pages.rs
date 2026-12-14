@@ -56,24 +56,38 @@ struct Pages {
 }
 
 impl Pages {
-    fn render(content: Content, year: i32, icon: Bytes, photos: Library) -> io::Result<Self> {
+    fn render(
+        content: Content,
+        year: i32,
+        icon: Bytes,
+        photos: Library,
+        previous: Option<&Self>,
+    ) -> io::Result<Self> {
         let mut routes = HashMap::new();
-        photos.listings(&mut routes)?;
+        let cached = |path: &str| previous.and_then(|old| old.routes.get(path));
+        photos.listings(&mut routes, previous.map(|old| &old.routes))?;
         let site = Site::new(&content.model, year);
-        let page = |html: maud::Html| Resource::text(HTML, "no-cache", html.into_string().into());
+        let page = |path: &str, html: maud::Html| {
+            Resource::refresh_text(cached(path), HTML, "no-cache", html.into_string().into())
+        };
         for (index, category) in site.galleries.iter().enumerate() {
-            let resource = page(site.gallery(index, category))?;
+            let id = category["id"].as_str().expect("validated gallery");
+            let path = format!("/{id}");
+            let resource = page(&path, site.gallery(index, category))?;
             if index == 0 {
                 routes.insert("/".into(), resource.clone());
                 routes.insert("/index.html".into(), resource.clone());
             }
-            let id = category["id"].as_str().expect("validated gallery");
-            routes.insert(format!("/{id}"), resource);
+            routes.insert(path, resource);
         }
-        routes.insert("/about".into(), page(site.about())?);
-        routes.insert("/contact".into(), page(site.contact())?);
-        routes.insert("/thanks".into(), page(site.thanks())?);
-        routes.insert("/sitemap".into(), page(site.sitemap())?);
+        for (path, html) in [
+            ("/about", site.about()),
+            ("/contact", site.contact()),
+            ("/thanks", site.thanks()),
+            ("/sitemap", site.sitemap()),
+        ] {
+            routes.insert(path.into(), page(path, html)?);
+        }
         routes.insert(
             "/healthz".into(),
             Resource::text(PLAIN, "no-store", HEALTHZ_BODY.into())?,
@@ -90,15 +104,22 @@ impl Pages {
         );
         routes.insert(
             "/assets/Inter-OFL.txt".into(),
-            Resource::text(PLAIN, DAY, include_str!("../assets/OFL.txt").into())?,
+            Resource::refresh_text(
+                cached("/assets/Inter-OFL.txt"),
+                PLAIN,
+                DAY,
+                include_str!("../assets/OFL.txt").into(),
+            )?,
         );
         for tile in placeholders::TILES {
-            let mut resource = Resource::text(
+            let path = tile_path(tile);
+            let mut resource = Resource::refresh_text(
+                cached(&path),
                 placeholders::CONTENT_TYPE,
                 IMMUTABLE,
                 Bytes::from_static(tile.bytes),
             )?;
-            routes.insert(tile_path(tile), resource.clone());
+            routes.insert(path, resource.clone());
             resource.cache = DAY;
             routes.insert(format!("/{}", tile.path), resource);
         }
@@ -145,7 +166,7 @@ impl AppState {
         Ok(Self {
             icons,
             pages: Arc::new(ArcSwap::from_pointee(Pages::render(
-                content, year, icon, photos,
+                content, year, icon, photos, None,
             )?)),
             hsts: cfg.is_some_and(|cfg| cfg.http.hsts_enabled),
         })
@@ -183,8 +204,13 @@ impl AppState {
         {
             return Ok(());
         }
-        self.pages
-            .store(Arc::new(Pages::render(content, year, icon, photos)?));
+        self.pages.store(Arc::new(Pages::render(
+            content,
+            year,
+            icon,
+            photos,
+            Some(&current),
+        )?));
         Ok(())
     }
 
@@ -239,7 +265,9 @@ impl AppState {
                 tracing::warn!("keeping previous pages after refresh failure: {e}");
             }
             tokio::select! {
-                () = wake.notified() => tokio::time::sleep(Duration::from_millis(250)).await,
+                // The 250 ms publication target includes scanning, rendering and
+                // compression. Spend only the first 20 ms collecting a burst.
+                () = wake.notified() => tokio::time::sleep(Duration::from_millis(20)).await,
                 () = tokio::time::sleep(writes.next_poll()) => {}
             }
         }
