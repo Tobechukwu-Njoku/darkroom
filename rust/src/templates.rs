@@ -1,5 +1,6 @@
 //! Static documents. The only unescaped strings are the bundled CSS and constant ruleset.
 mod gallery;
+mod social;
 
 use maud::{DOCTYPE, Html, html};
 use serde_json::Value;
@@ -196,6 +197,13 @@ impl<'a> Site<'a> {
 
     fn profile(&self) -> Html {
         let about = &self.model["about"];
+        let mut socials = items(self.model, "socials")
+            .iter()
+            .filter_map(|social| {
+                let kind = text(social, "type");
+                social_url(kind, text(social, "url")).map(|url| (kind, url))
+            })
+            .peekable();
         html! {
             (picture(about, "160px", &html! {
             img.portrait loading="lazy" src=(original(about, "photo")) alt="Portrait of the photographer"
@@ -204,11 +212,10 @@ impl<'a> Site<'a> {
             h2 { (text(self.model, "name")) }
             p { (text(about, "location")) }
             p.bio { (text(about, "bio")) }
-            ul.socials {
-                @for social in items(self.model, "socials") {
-                    @let kind = text(social, "type");
-                    @if let Some(url) = social_url(kind, text(social, "url")) {
-                        li { a href=(url) { (kind) } }
+            @if socials.peek().is_some() {
+                ul.socials role="list" {
+                    @for (kind, url) in socials {
+                        li { (social::link(kind, &url)) }
                     }
                 }
             }

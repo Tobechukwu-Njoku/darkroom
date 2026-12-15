@@ -442,6 +442,100 @@ fn override_ids_cannot_shadow_routes_or_introduce_path_syntax() {
     }
 }
 
+#[tokio::test]
+async fn about_renders_named_decorative_icons_for_every_configured_social() {
+    let socials = [
+        ("INSTAGRAM", "Instagram"),
+        ("X", "X"),
+        ("FACEBOOK", "Facebook"),
+        ("LINKEDIN", "LinkedIn"),
+        ("BEHANCE", "Behance"),
+        ("FLICKR", "Flickr"),
+        ("YOUTUBE", "YouTube"),
+        ("500PX", "500px"),
+        ("LINKTREE", "Linktree"),
+        ("EMAIL", "Email"),
+    ];
+    let root = tempfile::tempdir().expect("root");
+    let mut env = Env::empty();
+    let web_url = "https://example.test/profile?a=1&b=2";
+    for (kind, _) in socials {
+        env.set(&format!("SOCIAL_{kind}"), web_url);
+    }
+    env.set("SOCIAL_EMAIL", "MAILTO:photo@example.test");
+    let (cfg, model) = startup_at(&env, root.path()).expect("model");
+    let app = router_with(AppState::new(&cfg, model, 2026).expect("site"));
+    for path in ["/about", "/"] {
+        let page = get(&app, path).await;
+        assert_eq!(page.code, 200);
+        let (_, list) = page
+            .text()
+            .split_once(r#"<ul class="socials" role="list">"#)
+            .expect("social list");
+        let (list, _) = list.split_once("</ul>").expect("end of list");
+        let mut links = list.split("<li>").skip(1);
+        for (kind, name) in socials {
+            let href = if kind == "EMAIL" {
+                "mailto:photo@example.test"
+            } else {
+                "https://example.test/profile?a=1&amp;b=2"
+            };
+            let link = links.next().expect("social link");
+            assert!(link.starts_with(&format!(r#"<a href="{href}" aria-label="{name}"><svg "#)));
+            assert!(link.contains(r#"aria-hidden="true" focusable="false" viewBox="0 0 24 24""#));
+            assert!(link.contains(r#"stroke="currentColor""#));
+            assert!(link.ends_with("</svg></a></li>"));
+        }
+        assert_eq!(links.next(), None);
+    }
+}
+
+#[tokio::test]
+async fn about_escapes_unknown_social_labels_and_omits_empty_lists() {
+    let root = tempfile::tempdir().expect("root");
+    let config = root.path().join("config");
+    std::fs::create_dir(&config).expect("config");
+    let rejected = serde_json::json!([
+        {"type": "instagram", "url": "javascript:alert(1)"},
+        {"type": "email", "url": "invalid-email"},
+        {"type": "portfolio", "url": "//example.test"}
+    ]);
+
+    for (socials, visible) in [
+        (serde_json::json!([]), false),
+        (rejected.clone(), false),
+        (
+            serde_json::json!([
+                rejected[0], rejected[1], rejected[2],
+                {"type": "<Portfolio> & prints", "url": "HTTPS://Example.TEST"}
+            ]),
+            true,
+        ),
+    ] {
+        std::fs::write(
+            config.join("content.json"),
+            serde_json::json!({ "socials": socials }).to_string(),
+        )
+        .expect("override");
+        let (cfg, model) = startup_at(&Env::empty(), root.path()).expect("model");
+        let app = router_with(AppState::new(&cfg, model, 2026).expect("site"));
+        for path in ["/about", "/"] {
+            let page = get(&app, path).await;
+            assert_eq!(page.code, 200);
+            assert_eq!(page.text().contains(r#"class="socials""#), visible);
+            assert!(!page.text().contains("javascript:alert"));
+            assert!(!page.text().contains("invalid-email"));
+            if visible {
+                assert!(page.text().contains(concat!(
+                    r#"<ul class="socials" role="list">"#,
+                    r#"<li><a href="https://example.test/">&lt;Portfolio&gt; &amp; prints</a></li>"#,
+                    "</ul>",
+                )));
+            }
+        }
+    }
+}
+
 /// Stable HTML covering the shell, escaping, complete configured photo list and form semantics.
 /// Exclude only the bundled stylesheet. Regenerate with `UPDATE_GOLDEN=1 cargo test --test pages`.
 #[tokio::test]
