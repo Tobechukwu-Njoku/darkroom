@@ -678,10 +678,17 @@ fn check_served_page(early: bool) {
         panic!("the server never reported a port");
     };
 
+    let health = Command::new(env!("CARGO_BIN_EXE_darkroom"))
+        .env_clear()
+        .env("PORT", port.to_string())
+        .arg("--healthcheck")
+        .output()
+        .expect("run healthcheck");
     let body = http_get(port, "/");
     let retired = http_get(port, "/content.js");
     let _ = child.kill();
     let _ = child.wait();
+    assert!(health.status.success(), "{health:?}");
     assert!(retired.starts_with("HTTP/1.1 404 "));
     let response = if early {
         let (hint, response) = body.split_once("\r\n\r\n").expect("hint");

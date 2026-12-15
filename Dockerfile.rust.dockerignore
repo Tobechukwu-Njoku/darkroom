@@ -1,0 +1,8 @@
+**
+!defaults.json
+!assets/icon.png
+!assets/placeholders/**
+!rust/Cargo.toml
+!rust/Cargo.lock
+!rust/assets/**
+!rust/src/**

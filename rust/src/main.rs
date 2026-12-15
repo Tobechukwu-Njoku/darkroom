@@ -1,3 +1,5 @@
+mod runtime;
+
 use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -21,8 +23,7 @@ enum Command {
     Check,
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     // Logs go to stderr so that `content-js` can put the model, and nothing else, on stdout.
     // `docker logs` shows both streams, so the container's output is unchanged.
     tracing_subscriber::fmt()
@@ -30,6 +31,15 @@ async fn main() -> ExitCode {
         .with_writer(std::io::stderr)
         .init();
 
+    if let Err(error) = runtime::drop_privileges() {
+        tracing::error!("cannot set process credentials: {error}");
+        return ExitCode::FAILURE;
+    }
+
+    run()
+}
+
+fn run() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let mut command = args.next();
     let app_root = if command.as_deref().is_some_and(|arg| arg == "--app-root") {
@@ -46,8 +56,19 @@ async fn main() -> ExitCode {
         None => Command::Serve,
         Some(arg) if arg == "content-js" => Command::ContentJs,
         Some(arg) if arg == "check" => Command::Check,
+        Some(arg) if arg == "--healthcheck" => {
+            return match runtime::healthcheck() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    tracing::error!("healthcheck failed: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Some(other) => {
-            tracing::error!("unknown command {other:?}; expected `content-js`, `check` or nothing");
+            tracing::error!(
+                "unknown command {other:?}; expected `content-js`, `check`, `--healthcheck` or nothing"
+            );
             return ExitCode::FAILURE;
         }
     };
@@ -109,7 +130,7 @@ async fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Command::Serve => match serve(cfg, content).await {
+        Command::Serve => match serve(cfg, content) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 tracing::error!("{e}");
@@ -119,10 +140,24 @@ async fn main() -> ExitCode {
     }
 }
 
+#[tokio::main]
 async fn serve(
-    cfg: darkroom::config::Config,
+    mut cfg: darkroom::config::Config,
     content: darkroom::content::Content,
 ) -> std::io::Result<()> {
+    runtime::check_readable(&cfg.photos_dir);
+    runtime::check_readable(&cfg.config_dir);
+    let fallback = runtime::cache_fallback(&cfg.cache_dir);
+    if let Some(temp) = &fallback {
+        cfg.cache_dir = temp.path().to_owned();
+    }
+    tracing::info!(
+        "serving {} (photos: {}, uid={} gid={})",
+        content.model["name"],
+        cfg.photos_dir.display(),
+        rustix::process::geteuid().as_raw(),
+        rustix::process::getegid().as_raw()
+    );
     let port = cfg.port;
     let early_hints = cfg.http.early_hints;
     rayon::ThreadPoolBuilder::new()
