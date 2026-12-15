@@ -52,26 +52,6 @@ fn run() -> ExitCode {
     } else {
         PathBuf::from(".")
     };
-    let command = match command.as_deref() {
-        None => Command::Serve,
-        Some(arg) if arg == "content-js" => Command::ContentJs,
-        Some(arg) if arg == "check" => Command::Check,
-        Some(arg) if arg == "--healthcheck" => {
-            return match runtime::healthcheck() {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    tracing::error!("healthcheck failed: {error}");
-                    ExitCode::FAILURE
-                }
-            };
-        }
-        Some(other) => {
-            tracing::error!(
-                "unknown command {other:?}; expected `content-js`, `check`, `--healthcheck` or nothing"
-            );
-            return ExitCode::FAILURE;
-        }
-    };
 
     let env = match darkroom::environment_at(&app_root) {
         Ok(env) => env,
@@ -84,6 +64,26 @@ fn run() -> ExitCode {
                 } else {
                     dotenv.display().to_string()
                 }
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    let command = match command.as_deref() {
+        None => Command::Serve,
+        Some(arg) if arg == "content-js" => Command::ContentJs,
+        Some(arg) if arg == "check" => Command::Check,
+        Some(arg) if arg == "--healthcheck" => {
+            return match runtime::healthcheck(darkroom::parse_port(env.raw("PORT"))) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    tracing::error!("healthcheck failed: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Some(other) => {
+            tracing::error!(
+                "unknown command {other:?}; expected `content-js`, `check`, `--healthcheck` or nothing"
             );
             return ExitCode::FAILURE;
         }

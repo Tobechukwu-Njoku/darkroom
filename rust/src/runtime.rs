@@ -102,9 +102,8 @@ pub fn cache_fallback(dir: &Path) -> Option<TempDir> {
     }
 }
 
-/// Check the rendered route map without loading site settings or starting any workers.
-pub fn healthcheck() -> io::Result<()> {
-    let port = darkroom::parse_port(std::env::var("PORT").ok().as_deref());
+/// Check the rendered route map without loading content or starting any workers.
+pub fn healthcheck(port: u16) -> io::Result<()> {
     let timeout = Duration::from_secs(2);
     let mut stream = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), timeout)?;
     stream.set_read_timeout(Some(timeout))?;

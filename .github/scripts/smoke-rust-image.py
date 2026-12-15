@@ -22,14 +22,19 @@ def inspect_image(image, arch, root):
     assert info["Architecture"] == arch
     config = info["Config"]
     assert config["User"] == "99:100"
+    assert config["WorkingDir"] == "/app"
     assert config["Healthcheck"]["Test"] == ["CMD", "/darkroom", "--healthcheck"]
     assert "8080/tcp" in config["ExposedPorts"]
-    # Docker can supply missing paths at runtime. Inspect the sole layer itself.
+    # Docker can supply missing paths at runtime. Inspect the staged filesystem.
     archive = f"preview-{arch}.tar"
     docker("save", "-o", archive, image)
     with tarfile.open(archive) as saved:
         (manifest,) = json.load(saved.extractfile("manifest.json"))
-        (layer,) = manifest["Layers"]
+        layer, *extra = manifest["Layers"]
+        # WORKDIR can emit an empty layer even when /app already exists.
+        for name in extra:
+            with tarfile.open(fileobj=saved.extractfile(name)) as workdir:
+                assert not workdir.getmembers(), name
         with tarfile.open(fileobj=saved.extractfile(layer)) as fs:
             assert sorted(fs.getnames()) == ["app", "app/.cache", "config", "darkroom", "photos", "tmp"]
             for name, mode in [("photos", 0o755), ("config", 0o755), ("app/.cache", 0o775), ("tmp", 0o1777)]:
@@ -138,7 +143,8 @@ def smoke(image, arch, root):
               "alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"]
     try:
         docker(*helper, "sh", "-ec", "chown 99:100 /cache && chmod 775 /cache")
-        with serve(image, *mounts, "-v", f"{cache}:/app/.cache", "-e", "PUID=1234") as (base, log, _):
+        with serve(image, *mounts, "-v", f"{cache}:/app/.cache",
+                   "-e", "CACHE_DIR=.cache", "-e", "PUID=1234") as (base, log, _):
             assert "PUID/PGID ignored" in log and "uid=99 gid=100" in log
             assert "Camera Test" in log and "/photos" in log and "/config/content.json" in log
             assert "contact form is OFF" in log and "temporary cache" not in log
