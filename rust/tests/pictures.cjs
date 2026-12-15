@@ -28,7 +28,15 @@ async function check(browser, layout, width, javaScriptEnabled) {
     });
     if (!image?.naturalWidth) throw Error('Missing hinted image');
     const slot = hint.getAttribute('imagesizes');
-    const pixels = parseFloat(slot) * (slot.endsWith('vw') ? innerWidth / 100 : 1);
+    // The book layouts use the same responsive sizes list on the hint and
+    // the picture. Compare the chosen candidate to the actual image width.
+    // Film retains a separate hint for each strip breakpoint.
+    const book = image.closest('.book');
+    if (book && image.parentNode.querySelector('source').sizes !== slot) {
+      throw Error('Preload and picture disagree about slot sizes');
+    }
+    const pixels = book ? image.getBoundingClientRect().width
+      : parseFloat(slot) * (slot.endsWith('vw') ? innerWidth / 100 : 1);
     const entries = candidates.split(', ').map(candidate => candidate.split(' '));
     const [url] = entries.find(([, w]) => parseInt(w, 10) >= pixels) ?? entries.at(-1);
     return { src: image.currentSrc, expected: new URL(url, location.href).href };
