@@ -53,7 +53,7 @@ fn sizes_attr(sizes: &Sizes) -> String {
         .join(", ")
 }
 
-mod masonry;
+mod book;
 
 struct Photo<'a> {
     data: &'a Value,
@@ -78,12 +78,8 @@ impl<'a> Photo<'a> {
     }
 
     fn tile(&self, style: &str, numbered: bool, sizes: Sizes) -> Html {
-        self.render_tile(style, numbered, sizes, self.n == 1)
-    }
-
-    fn render_tile(&self, style: &str, numbered: bool, sizes: Sizes, hinted: bool) -> Html {
-        // WebKit with scripting enabled fetches a preloaded lazy image twice.
-        // Only potential preload winners in the single gallery list are eager.
+        // WebKit can fetch a preloaded lazy image twice.
+        let hinted = self.n == 1;
         let loading = if hinted { "eager" } else { "lazy" };
         let attr = sizes_attr(&sizes);
         self.sizes.set(sizes).expect("one tile per photo");
@@ -153,23 +149,12 @@ pub(super) fn render(category: &Value, mark: bool) -> (Html, Html) {
         .map(|(i, p)| Photo::new(p, i, mark))
         .collect();
     let layout = text(category, "layout");
-    let mut winners = Vec::new();
-    let tiles = match layout {
-        "people" => people(&photos),
-        "landscape" => landscape(&photos),
-        "urban" => urban(&photos),
-        "film" => film(&photos),
-        _ => masonry::render(&photos, layout == "featured", &mut winners),
-    };
-    let preload = if winners.is_empty() {
-        photos.first().map_or_else(|| html! {}, |p| hint(p, &[]))
+    let tiles = if layout == "film" {
+        film(&photos)
     } else {
-        html! {
-            @for (i, photo) in photos.iter().enumerate() {
-                @if winners.contains(&i) { (hint(photo,&winners)) }
-            }
-        }
+        book::render(&photos, layout)
     };
+    let preload = photos.first().map_or_else(|| html! {}, hint);
     (
         preload,
         html! {
@@ -183,215 +168,16 @@ pub(super) fn render(category: &Value, mark: bool) -> (Html, Html) {
     )
 }
 
-fn hint(photo: &Photo, winners: &[usize]) -> Html {
+fn hint(photo: &Photo) -> Html {
     let sizes = photo.sizes.get().expect("rendered tile");
-    let selected = |i: usize| winners.is_empty() || winners[i] == photo.n - 1;
     let Some(source) = items(photo.data, "sources").first() else {
-        let query = (!(0..sizes.len()).all(selected)).then(|| {
-            (0..sizes.len())
-                .filter(|&i| selected(i))
-                .map(|i| media(sizes, i))
-                .collect::<Vec<_>>()
-                .join(", ")
-        });
-        return html! { link rel="preload" as="image" href=(&photo.src) fetchpriority="high" media=[query]; };
+        return html! { link rel="preload" as="image" href=(&photo.src) fetchpriority="high"; };
     };
     html! {
         @for (i,(_,size)) in sizes.iter().enumerate() {
-            @if selected(i) {
-                link rel="preload" as="image" type=(text(source,"type"))
-                    media=(media(sizes,i)) imagesrcset=(text(source,"srcset"))
-                    imagesizes=(size) fetchpriority="high";
-            }
-        }
-    }
-}
-
-// Consume a run from the front, clamping the last group to the remaining frames.
-fn groups<'a, 'p>(
-    mut photos: &'a [Photo<'p>],
-    mut size: impl FnMut(usize, &[Photo]) -> usize,
-) -> impl Iterator<Item = &'a [Photo<'p>]> {
-    (0..).map_while(move |i| {
-        if photos.is_empty() {
-            return None;
-        }
-        let count = size(i, photos).clamp(1, photos.len());
-        photos.split_off(..count)
-    })
-}
-
-fn people(photos: &[Photo]) -> Html {
-    let rhythm = if photos.len() <= 4 {
-        &[2, 1, 1][..]
-    } else {
-        &[2, 1, 2, 2, 1][..]
-    };
-    let sittings = groups(photos, |i, _| rhythm[i % rhythm.len()]);
-    html! {
-        div.spread {
-            @for (i,sitting) in sittings.enumerate() {
-                div.sitting {
-                    @for (j,p) in sitting.iter().enumerate() {
-                        (portrait(p, i%5, sitting.len()==1, j==1))
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn portrait(p: &Photo, beat: usize, solo: bool, second: bool) -> Html {
-    let (pair_width, solo_width, phone) = if p.ratio < 0.9 {
-        (31, 36, if second { 65 } else { 74 })
-    } else if p.ratio > 1.1 {
-        (46, 58, 93)
-    } else {
-        (38, 43, 76)
-    };
-    let (wide, left, right, down) = if solo {
-        (
-            solo_width,
-            [18, 43, 11, 24, 18][beat].min(100 - solo_width),
-            0,
-            0,
-        )
-    } else if second {
-        (
-            pair_width - 3,
-            0,
-            [3, 0, 5, 2, 0][beat],
-            [14, 0, 7, 18, 0][beat],
-        )
-    } else {
-        (pair_width, [4, 0, 0, 5, 0][beat], 0, 0)
-    };
-    let side = if p.n.is_multiple_of(2) {
-        "end"
-    } else {
-        "start"
-    };
-    let style = format!(
-        "--wide:{wide}%;--left:{left}%;--right:{right}%;--down:{down}%;--phone:{phone}%;--side:flex-{side}"
-    );
-    p.tile(
-        &style,
-        false,
-        capped(vec![(0, f64::from(phone)), (641, f64::from(wide))], 1450),
-    )
-}
-
-fn scene_sizes(scene: &[Photo], j: usize, sum: f64, short: bool) -> Sizes {
-    if scene[0].ratio > 2.05 {
-        return fixed("100vw");
-    }
-    let ratio = scene[j].ratio;
-    let wide = slot(100. * ratio / sum);
-    if scene.len() == 3 {
-        let phone = if j == 0 {
-            slot(88.)
-        } else {
-            slot(100. * ratio / (sum - scene[0].ratio))
-        };
-        vec![(0, phone), (641, wide)]
-    } else if short {
-        vec![(0, format!("{:.4}vw", 100. * ratio / sum)), (641, wide)]
-    } else {
-        fixed(&wide)
-    }
-}
-
-fn landscape(photos: &[Photo]) -> Html {
-    let scenes = groups(photos, |_, rest| {
-        rest.iter().take(3).take_while(|p| p.ratio < 0.9).count()
-    });
-    html! {
-        div.reel.short[photos.len() <= 4] {
-            @for (i,scene) in scenes.enumerate() {
-                @let sum = scene.iter().map(|p|p.ratio).sum::<f64>();
-                div.scene.pano[scene[0].ratio > 2.05].trio[scene.len()==3] style={"--sum:" (sum)} {
-                    @for (j,p) in scene.iter().enumerate() {
-                        @let short = i==0 && photos.len()<=4;
-                        @let sizes = scene_sizes(scene, j, sum, short);
-                        (p.tile("",false,sizes))
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Balance a tall photo against the combined height of the other two.
-// Only the first two can span both rows without reversing reading order.
-fn cluster(group: &[Photo]) -> Html {
-    let right = group[1].ratio < group[0].ratio;
-    let tower = group[usize::from(right)].ratio;
-    let stack = (group[usize::from(!right)].ratio.recip() + group[2].ratio.recip()).recip();
-    let share = (tower / (tower + stack)).clamp(0.31, 0.69);
-    let left = if right { 1. - share } else { share };
-    html! {
-        div.cluster.right[right] style={"--left:" (left) "fr;--right:" (1.-left) "fr"} {
-            @for (i,p) in group.iter().enumerate() {
-                @let share = if i==0 || (i==2 && right) {left} else {1.-left};
-                (p.tile("",false,capped(vec![(0,99.*share)],1850)))
-            }
-        }
-    }
-}
-
-fn duo_sizes(beat: usize, wide: f64, phone: f64) -> Sizes {
-    let share = wide * [0.988, 0.938, 0.918][beat % 3];
-    if beat.is_multiple_of(3) {
-        capped(vec![(0, share)], 1850)
-    } else {
-        capped(vec![(0, phone), (641, share)], 1850)
-    }
-}
-
-fn duo(group: &[Photo], beat: usize) -> Html {
-    let a = &group[0];
-    if group.len() == 1 {
-        let solo = if a.ratio > 1.1 { 79. } else { 48. };
-        return html! { div.single style={"--solo:" (solo) "%"} {
-            (a.tile("",false,capped(vec![(0,solo)],1850)))
-        } };
-    }
-    let b = &group[1];
-    let bias = if beat.is_multiple_of(2) { 0.06 } else { -0.06 };
-    let left = (a.ratio / (a.ratio + b.ratio) + bias).clamp(0.31, 0.69);
-    let offset = [8, 2, 12, 4][beat % 4];
-    html! {
-        div class={"duo beat-" (beat%3)} style={"--offset:" (offset) "%"} {
-            (a.tile(&format!("--share:{}",100.*left),false,duo_sizes(beat,100.*left,96.)))
-            (b.tile(&format!("--share:{}",100.*(1.-left)),false,duo_sizes(beat,100.*(1.-left),79.)))
-        }
-    }
-}
-
-fn urban(photos: &[Photo]) -> Html {
-    // Split at isolates first. An ordinary run of three ends in a cluster,
-    // so packing a pair never leaves a false isolate behind.
-    let runs = photos.chunk_by(|a, b| a.data["isolate"] != true && b.data["isolate"] != true);
-    let blocks = runs.flat_map(|run| {
-        groups(run, |i, rest| {
-            if rest.len() == 3 || (rest.len() > 5 && i % 3 != 0) {
-                3
-            } else {
-                2
-            }
-        })
-    });
-    let mut beats = 0..;
-    html! {
-        div.sequence {
-            @for group in blocks {
-                @if group[0].data["isolate"]==true {
-                    div.island style={"--r:" (group[0].ratio)} { (group[0].tile("",false,capped(vec![(0,82.),(641,65.)],1662))) }
-                } @else {
-                    @let beat = beats.next().expect("unbounded");
-                    @if group.len()==3 { (cluster(group)) } @else { (duo(group,beat)) }
-                }
-            }
+            link rel="preload" as="image" type=(text(source,"type"))
+                media=(media(sizes,i)) imagesrcset=(text(source,"srcset"))
+                imagesizes=(size) fetchpriority="high";
         }
     }
 }
@@ -512,36 +298,75 @@ mod tests {
     }
 
     #[test]
-    fn flagged_portraits_replace_every_seventh_landscape() {
-        let mut photos = frames(&[
-            60, 110, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150,
-        ]);
-        let plain = markup("featured", &photos);
-        assert_eq!(group_sizes(&plain, "pack"), [8, 6]);
-        assert_eq!(group_sizes(&plain, "full"), [1, 1]);
-        photos[0]["full"] = json!(true);
-        let explicit = markup("featured", &photos);
-        assert_eq!(group_sizes(&explicit, "pack"), [15]);
-        assert_eq!(group_sizes(&explicit, "full"), [1]);
-        assert_eq!(explicit.matches("--x3:").count(), 15);
-        photos[1]["full"] = json!(true);
-        assert_eq!(group_sizes(&markup("featured", &photos), "full"), [1, 1]);
-        assert_eq!(group_sizes(&markup("fauna", &photos), "pack"), [16]);
+    fn spreads_follow_shape_and_leave_panoramas_whole() {
+        let photos = frames(&[67, 150, 178, 75, 78, 560, 64, 69, 72]);
+        let featured = markup("featured", &photos);
+        assert!(featured.contains("class=\"line stack\""));
+        assert_eq!(group_sizes(&featured, "line"), [3, 2, 1, 3]);
+        let fauna = markup("fauna", &photos);
+        assert_eq!(group_sizes(&fauna, "line"), [2, 3, 1, 3]);
+        assert_eq!(
+            group_sizes(&markup("custom", &photos), "line"),
+            group_sizes(&fauna, "line")
+        );
+        assert_eq!(
+            group_sizes(&markup("people", &photos[..5]), "line"),
+            [2, 1, 2]
+        );
+        assert_eq!(
+            group_sizes(&markup("landscape", &photos[3..]), "line"),
+            [2, 1, 3]
+        );
+        assert_eq!(group_sizes(&markup("urban", &photos[..5]), "line"), [3, 2]);
     }
 
     #[test]
-    fn pairs_solos_and_triptychs_preserve_sequence() {
-        let photos = frames(&[150, 150, 70, 80, 75, 90, 206, 60, 60]);
-        let short = markup("people", &photos[..4]);
-        assert_eq!(group_sizes(&short, "sitting"), [2, 1, 1]);
-        assert!(short.contains("--wide:46%") && short.contains("--wide:43%"));
+    fn captions_and_emphasis_survive_without_a_stack_or_reordering() {
+        let mut photos = frames(&[67, 150, 178, 65, 75]);
+        photos[2]["caption"] = json!("A long caption & a <view>");
+        let urban = markup("urban", &photos[..3]);
+        assert!(!urban.contains("line stack"));
         assert_eq!(
-            group_sizes(&markup("people", &photos), "sitting"),
-            [2, 1, 2, 2, 1, 1]
+            urban.matches("A long caption &amp; a &lt;view&gt;").count(),
+            2
         );
-        let scenes = markup("landscape", &photos);
-        assert_eq!(group_sizes(&scenes, "scene"), [1, 1, 3, 1, 1, 2]);
-        assert!(scenes.contains("scene trio") && scenes.contains("scene pano"));
+        photos[1]["full"] = json!(true);
+        photos[2]["full"] = json!(true);
+        let body = markup("featured", &photos);
+        assert_eq!(group_sizes(&body, "line"), [1, 1, 1, 2]);
+        assert_eq!(group_sizes(&body, "line accent"), [1, 1]);
+    }
+
+    #[test]
+    fn first_picture_and_preload_share_the_responsive_slot() {
+        let mut photos = frames(&[67, 150, 178, 75, 78]);
+        photos[0]["src"] = json!("images/featured/first.jpg?v=1");
+        photos[0]["sources"] =
+            json!([{"type":"image/webp","srcset":"first.webp 800w","detail":"first.webp"}]);
+        for layout in [
+            "featured",
+            "fauna",
+            "people",
+            "landscape",
+            "urban",
+            "custom",
+        ] {
+            let (head, body) = render(&json!({"photos":photos,"layout":layout}), false);
+            let head = head.into_string();
+            assert_eq!(head.matches("as=\"image\"").count(), 1);
+            let sizes = head
+                .split_once("imagesizes=\"")
+                .expect("slot")
+                .1
+                .split('"')
+                .next()
+                .expect("lengths");
+            assert!(sizes.contains("svh") && sizes.contains("vw"));
+            assert!(
+                body.into_string()
+                    .contains(&format!("srcset=\"first.webp 800w\" sizes=\"{sizes}\""))
+            );
+        }
     }
 
     #[test]
@@ -553,10 +378,7 @@ mod tests {
             photos[i]["caption"] = json!("City & <light>");
         }
         let urban = markup("urban", &photos);
-        assert_eq!(group_sizes(&urban, "island"), [1, 1, 1]);
-        assert_eq!(group_sizes(&urban, "cluster"), [3, 3]);
-        assert_eq!(group_sizes(&urban, "duo"), [2]);
-        assert_eq!(group_sizes(&urban, "single"), [1]);
+        assert_eq!(urban.matches("class=\"line accent\"").count(), 3);
         let roll = markup("film", &photos);
         assert!(roll.contains("--desk:4;--tab:2"));
         assert_eq!(group_sizes(&roll, "strip"), [3, 5, 1]);

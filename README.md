@@ -85,7 +85,7 @@ photos/
 - By default, real photos replace placeholders in each gallery. Set `SHOW_PLACEHOLDERS=false`
   to hide empty galleries. If all are empty, placeholders keep the site visible.
 - Add a layout flag to the file name, before the extension:
-  - `--full` (Featured): spans the full width as a visual break
+  - `--full` (Featured): give a photo its own row, sized to fit the screen
   - `--isolate` (Urban): set apart on its own with breathing room
   - `--feature` (Film): singled out with extra negative space
 
