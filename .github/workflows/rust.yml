@@ -1,38 +1,10 @@
 name: Rust
 
-# Checks the Rust rewrite in rust/. Separate from docker.yml so the Node image job stays as it was.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'rust/**'
-      - '.github/workflows/rust.yml'
-      - '.env.example'
-      - 'README.md'
-      - 'unraid/Darkroom.xml'
-      - 'server.js'
-      - 'mailer.js'
-      - 'defaults.json'
-      - 'assets/placeholders/**'
-  pull_request:
-    paths:
-      - 'rust/**'
-      - '.github/workflows/rust.yml'
-      - '.env.example'
-      - 'README.md'
-      - 'unraid/Darkroom.xml'
-      - 'server.js'
-      - 'mailer.js'
-      - 'defaults.json'
-      - 'assets/placeholders/**'
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 defaults:
   run:
@@ -47,6 +19,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check rollback handling without registry access
+        run: python3 ../.github/scripts/test_preserve_node.py
 
       # rust-toolchain.toml pins the compiler; rustup installs it on first use.
       - name: Toolchain

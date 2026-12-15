@@ -1,12 +1,12 @@
 # Darkroom
 
-A dark, glassmorphism photography portfolio: six galleries with their own layouts, a slide-out
-About panel, a lightbox, and a contact form that emails you through Gmail. Photos are resized
-to WebP on the fly and cached.
+Darkroom serves a photography portfolio from a folder of photos. One Rust binary renders
+six gallery layouts, a photo viewer, About and Contact pages. Everything works with
+JavaScript disabled. The only script element contains browser speculation rules as JSON.
+Fonts, styles and placeholder images ship with the site.
 
-One container serves one portfolio. Everything personal (name, slogan, bio, location, social
-links, gallery names, contact address) is set with environment variables, and photos come from
-a folder, so the same image works for anyone. Run a second container for a second person.
+Run one container per portfolio. If you're coming from the Node image, read
+[Upgrading from Node](#upgrading-from-node) before updating.
 
 ```
 ghcr.io/tobechukwu-njoku/darkroom:latest     (linux/amd64, linux/arm64)
@@ -15,8 +15,10 @@ ghcr.io/tobechukwu-njoku/darkroom:latest     (linux/amd64, linux/arm64)
 ## Quick start
 
 ```bash
-docker run -d --name portfolio -p 8080:8080 \
-  -v /path/to/photos:/photos \
+mkdir -p photos config
+docker run -d --name portfolio -p 127.0.0.1:8080:8080 \
+  -v "$PWD/photos:/photos:ro" -v "$PWD/config:/config:ro" \
+  -v portfolio-cache:/app/.cache \
   -e SITE_NAME="Ada Lovelace" \
   -e SITE_SLOGAN="Light, patience and a little luck" \
   -e ABOUT_CITY="London" -e ABOUT_COUNTRY="England" \
@@ -27,16 +29,42 @@ docker run -d --name portfolio -p 8080:8080 \
 Open http://localhost:8080. Until you add photos, every gallery shows stand-in images marked
 "Placeholder".
 
-**Unraid:** download the template from the Unraid terminal, then Docker → Add Container →
-Template: *Darkroom*. Every setting below appears as a field.
+For **Unraid**, download the template from the terminal, then select Docker → Add Container →
+Darkroom. Back up any existing template before replacing it. Add gallery title and tagline
+variables as extra fields.
 
 ```bash
 wget -O /boot/config/plugins/dockerMan/templates-user/my-Darkroom.xml \
   https://raw.githubusercontent.com/Tobechukwu-Njoku/darkroom/main/unraid/Darkroom.xml
 ```
 
-**Docker Compose:** see [`docker-compose.yml`](docker-compose.yml), which runs two portfolios
-side by side.
+[Docker Compose](docker-compose.yml) shows two sites on loopback ports 8080 and 8081.
+Create the photos and config folders for each, then run `docker compose up -d`.
+Adjust the host binding if your proxy runs elsewhere.
+
+### Mounts and health
+
+The image runs as **99:100**. Give that user read and directory traversal access to
+`/photos` and optional `/config`. Give it write access to a separate `/app/.cache`
+per site. A new named volume inherits the image's directory permissions. For a bind
+mount, set ownership on the host first. If the cache is unwritable, check the logs
+for a temporary cache under `/tmp`. Those files disappear on restart.
+
+To use another identity, set Docker's `--user UID:GID`. Alternatively, start with
+`--user 0:0` and pass positive numeric `PUID` and `PGID` in the process environment.
+The binary drops privileges before reading `.env`. Invalid IDs or a failed drop stop
+startup. Non-root starts ignore these variables.
+
+The scratch image has **no shell**. Use `docker logs portfolio` and
+`docker exec portfolio /darkroom --healthcheck`. Docker runs the same check against
+`GET /healthz` on the configured port and expects HTTP 200 with `ok` and a newline.
+Health indicates the server is answering, even while derivatives are being prepared.
+If you supply `--app-root /site` for a custom `.env`, match it in the Compose healthcheck.
+
+```yaml
+healthcheck:
+  test: ["CMD", "/darkroom", "--app-root", "/site", "--healthcheck"]
+```
 
 ## Photos
 
@@ -53,15 +81,29 @@ photos/
   film/      03-roll--feature.jpg
 ```
 
-- Photos are shown in file-name order, so number them (`01-`, `02-`, …).
-- A gallery with photos shows only those; an empty one shows placeholders, or is hidden when
-  `SHOW_PLACEHOLDERS=false`.
+- Number photos to set their file-name order (`01-`, `02-`, …).
+- By default, real photos replace placeholders in each gallery. Set `SHOW_PLACEHOLDERS=false`
+  to hide empty galleries. If all are empty, placeholders keep the site visible.
 - Add a layout flag to the file name, before the extension:
   - `--full` (Featured): spans the full width as a visual break
   - `--isolate` (Urban): set apart on its own with breathing room
   - `--feature` (Film): singled out with extra negative space
-- JPEG, PNG and WebP are resized and cached in `/app/.cache` (mount it to keep the cache across
-  updates). Metadata, including GPS, is stripped from what visitors download.
+
+**Remove sensitive metadata such as GPS coordinates before upload.** Visitors can
+download the original files. Treat the entire photos directory as public.
+
+Darkroom serves originals immediately and prepares smaller JPEG, PNG and WebP
+photos in the background as WebP and then AVIF. Requested widths are 400, 800, 1200,
+1600, 2000 and 2400 px with a 2400 px height limit and no enlargement. GIF, AVIF,
+inputs above 128 MiB or 100 megapixels and failed decodes keep their originals.
+Darkroom converts supported RGB profiles to sRGB before resizing. If a detected
+profile is unsupported, Darkroom keeps the original. Tiles and the viewer can also
+use the original for detail between sizes. Only derivatives have metadata stripped.
+
+Keep `CACHE_DIR` writable, persistent and separate from `PHOTOS_DIR`. Darkroom
+resumes from `manifest.json`. On first use it removes old Node cache entries directly
+in that directory (regular files named with 32 lowercase hex digits and `.webp`).
+Use a dedicated cache for each site.
 
 ## Settings
 
@@ -78,126 +120,150 @@ photos/
 | `GALLERIES` | `featured,fauna,people,landscape,urban,film` | Which galleries to show, in order |
 | `GALLERY_<ID>_TITLE` | per gallery | Rename a gallery, e.g. `GALLERY_FAUNA_TITLE=Wildlife` |
 | `GALLERY_<ID>_TAGLINE` | per gallery | The quote under a gallery's title |
-| `SHOW_PLACEHOLDERS` | `true` | `false` hides galleries that have no photos yet |
+| `SHOW_PLACEHOLDERS` | `true` | `false` hides empty galleries unless all are empty |
 | `MARK_PLACEHOLDERS` | `true` | Small "Placeholder" tag on stand-in photos |
 | `CONTACT_TO` | *(empty)* | Where contact-form messages go |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | *(empty)* | The Gmail account that sends them (see below) |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | `smtp.gmail.com`, `465`, `true` | Use another mail server instead of Gmail. The Rust preview rejects non-integer or out-of-range ports at startup |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | `smtp.gmail.com`, `465`, `true` | Use another mail server instead of Gmail. Darkroom rejects non-integer or out-of-range ports at startup |
 | `TRUST_PROXY` | `false` | Enable only behind a trusted proxy that replaces visitor-supplied forwarding headers (see below) |
 | `PORT` | `8080` | Port inside the container |
-
-### Running the Rust preview from another directory
-
-Pass `darkroom --app-root /path/to/site` to set the directory containing `.env` and the default
-`photos`, `config` and `.cache` paths. Without the flag, the Rust server uses the working
-directory as its app root. Explicit relative values for `PHOTOS_DIR`, `CONFIG_DIR` and
-`CACHE_DIR` resolve from the working directory, including values set in `.env`.
-The flag also precedes the `check` and `content-js` commands.
-
-On Unix, the Rust preview selects filename collation from the first present variable among
-`LC_ALL`, `LC_MESSAGES` and `LANG` in the inherited environment. It canonicalizes locale aliases
-using bundled ICU4X data. The default and tested locale pairs match Node 22.24.0 on Linux.
-Other locale aliases and Unicode collation data can differ across ICU versions and platforms.
-
-### Rust preview settings
-
-The Node image ignores these settings. The Rust server enables the first two only for
-the exact value `true`, with no surrounding whitespace.
-
-| Variable | Default | What it does |
-|---|---|---|
+| `PHOTOS_DIR`, `CONFIG_DIR`, `CACHE_DIR` | `/photos`, `/config`, `/app/.cache` in Docker | Photo library, optional overrides and writable cache |
 | `HSTS_ENABLED` | `false` | Sends `Strict-Transport-Security` for one year. Enable only on HTTPS-only sites |
 | `EARLY_HINTS` | `false` | May send a font-only 103 on the first HTML response of a fresh HTTP/1.1 connection |
 | `TRUST_PROXY_HOPS` | `1` | Entries to skip from the right of `X-Forwarded-For`. Integers clamp to 1–32, invalid input falls back to 1 |
 | `TRUSTED_PROXIES` | loopback, RFC 1918, `fc00::/7` | Comma-separated CIDRs for the immediate proxy. An empty or invalid list trusts no peers |
 | `ENCODE_CONCURRENCY` | `2` | Background image workers. Integers clamp to 1–8, invalid input falls back to 2 |
-| `PUID`, `PGID` | *(unset)* | Reserved for the future container user and group |
+| `PUID`, `PGID` | *(unset)* | User and group for privilege dropping on a root start only (defaults to 99:100) |
 
-The Rust preview serves originals immediately and prepares smaller JPEG, PNG and WebP
-photos in the background as WebP and then AVIF. Requested widths are 400, 800, 1200,
-1600, 2000 and 2400 px with a 2400 px height limit and no enlargement. GIF, AVIF,
-inputs above 128 MiB or 100 megapixels and failed decodes keep their originals.
-The preview converts supported RGB profiles to sRGB before resizing. If a detected
-profile is unsupported, the preview keeps the original. Tiles and the viewer can also
-use the original for detail between sizes. Only derivatives have metadata stripped.
-Remove sensitive metadata before uploading.
-
-Keep `CACHE_DIR` writable, persistent and separate from `PHOTOS_DIR`. The Rust server
-resumes from `manifest.json`. On first use it removes old Node cache entries directly
-in that directory (regular files named with 32 lowercase hex digits and `.webp`).
-Use a dedicated cache for each site.
-
-Gallery IDs are `featured`, `fauna`, `people`, `landscape`, `urban` and `film`; each has its
-own layout.
+Use exactly `true` to enable `HSTS_ENABLED`, `EARLY_HINTS` or `TRUST_PROXY`.
+On Unix the inherited `LC_ALL`, `LC_MESSAGES` or `LANG` (first present) determines
+filename collation. Locale aliases and Unicode ordering can vary across ICU versions.
 
 ## Contact form
 
-The form needs three settings: `CONTACT_TO`, `GMAIL_USER` and `GMAIL_APP_PASSWORD`. Until all
+The form needs `CONTACT_TO`, `GMAIL_USER` and `GMAIL_APP_PASSWORD`. Until all
 three are set, it tells visitors messages can't be sent right now, and the log says why.
 
-`GMAIL_APP_PASSWORD` is not your Gmail password. On the sending Google account, turn on
+Use an app password for `GMAIL_APP_PASSWORD`. On the sending Google account, turn on
 2-Step Verification, then create one under Google Account → Security → App passwords. Messages
-arrive as normal emails; replying answers the visitor directly. Each visitor can send at most 5
+go to your inbox. Replying answers the visitor directly. Each visitor can send at most 5
 messages per 15 minutes. Keep implicit TLS enabled. Use `SMTP_SECURE=false` only with an
 isolated test server because it sends credentials and messages over plain TCP.
 
-The Rust preview accepts a native form at `/contact`. A successful submission redirects
+Darkroom accepts a native form at `/contact`. A successful submission redirects
 to `/thanks`. Errors appear with the submitted values on the contact page. JSON clients
 can still post `name`, `email` and `message` to `/api/contact`. Both paths share a sliding
 limit per IP address. Valid attempts count even if delivery fails or the limit is reached.
 At 4,096 active addresses, new addresses must wait until a slot expires.
 
-## Full control: your own content.js
+## Upgrading from Node
 
-For captions or a hand-picked photo order, mount a folder at `/config` containing a
-`content.js`; it replaces everything generated from the settings. The easiest start is the
-file the server generates for you:
+1. Save the old image reference, environment, mounts and any `content.js`. Keep the
+   original config and cache available for rollback. Try one site with a new dedicated
+   cache first. Check permissions, remove shell-based healthchecks and review proxy
+   trust. Existing environment-only sites need no content file.
+2. Pull `ghcr.io/tobechukwu-njoku/darkroom:latest`. Convert custom content as described
+   below. Test your mounts and settings with
+   `docker run --rm` using the same flags as your site and `check` after the image name.
+   This validates configuration without starting the server. Inspect the logs and
+   verify the actual photos after starting it.
+3. Recreate the container. Check health, the first gallery, viewer, About and Contact before switching other sites.
+   Update links and proxy rules to allow the new page paths.
 
-```bash
-curl http://localhost:8080/content.js > config/content.js
+### Converting content.js to content.json
+
+Darkroom warns about a mounted `/config/content.js` and ignores it. It no longer serves
+`/content.js`, `/app.js` or `/style.css`. For a legacy `window.PORTFOLIO = {...};` file,
+copy just the object to `/config/content.json`. Use strict JSON with double-quoted
+keys and strings. Remove comments, trailing commas and executable expressions.
+
+Each supplied **top-level** field replaces the generated field. Omit fields to keep
+their environment defaults. For example, `{"name":"Ada"}` changes only the name.
+Supplying `categories` replaces the entire gallery list. To show just one curated
+gallery in the given order, put a photo at `/photos/urban/tower.jpg` and use
+
+```json
+{
+  "autoScanFolders": false,
+  "categories": [{
+    "id": "urban", "title": "City", "layout": "urban",
+    "photos": [{
+      "src": "images/urban/tower.jpg", "w": 3, "h": 4,
+      "alt": "Clock tower", "caption": "Big Ben, 2024", "isolate": true
+    }]
+  }]
+}
 ```
 
-Photos in it are listed per gallery, for example
-`{ src: 'images/urban/tower.jpg', w: 3, h: 4, alt: 'Clock tower', isolate: true, caption: 'Big Ben, 2024' }`
-(`images/` maps to `/photos`; `w` and `h` only need the right proportions).
+Use local paths under `images/` and positive dimensions. With `autoScanFolders` enabled,
+additional photos in each gallery folder are appended. Malformed JSON or an invalid
+model stops startup. Keep mail credentials in the environment. A square `favicon.png`
+in `/config` replaces the built-in icon.
 
-A `favicon.png` in the same `/config` folder replaces the built-in camera icon used for the browser tab and phone home-screen icon (a square PNG, 180 px or larger).
+### Links and viewer controls
+
+Replace `/#fauna` with `/fauna` and `/#about` with `/about`. Browsers never send
+fragments to the server, so old hash links open the first gallery. Both `/` and
+`/index.html` serve that gallery. Each enabled gallery has its own path, as do
+`/contact`, `/thanks` and `/sitemap`. Image links under `/images/` still accept
+`?w=` but use available sizes or the original. The viewer uses fragments such as
+`/urban#shot-2`. Use Previous, Next and Close. Swipe and arrow scrolling depend on
+browser support. Escape does not close the viewer.
+
+### Rollback
+
+Pull `ghcr.io/tobechukwu-njoku/darkroom:node-final`, set that image in your
+container definition and recreate with the saved Node settings, mounts and
+`content.js`. Remove any Rust-specific command or healthcheck override. To pin
+the exact multi-platform Node index, use
+
+```text
+ghcr.io/tobechukwu-njoku/darkroom@sha256:2374dee55111bb2d5645666bf473a21c2af8da6e34a478b4af98ad9a36759315
+```
 
 ## Behind a reverse proxy
 
 Point the proxy at port 8080. Restrict direct access to that port and set `TRUST_PROXY=true`
-only if the proxy removes untrusted forwarding headers. Node trusts the headers from any
-peer when enabled. In Rust, narrow `TRUSTED_PROXIES` to your proxy addresses, for example
-`192.0.2.10/32`. Both servers otherwise use the socket address when proxy trust is off.
+only if the proxy removes untrusted forwarding headers. Narrow `TRUSTED_PROXIES` to your proxy addresses, for example
+`192.0.2.10/32`. Darkroom uses the socket address when proxy trust is off.
 
-Rust prefers one valid `X-Real-IP` from a trusted peer. Ensure it carries the visitor address
-or remove it. Otherwise Rust combines repeated `X-Forwarded-For` fields, skips the configured
+Darkroom prefers one valid `X-Real-IP` from a trusted peer. Ensure it carries the visitor address
+or remove it. Otherwise Darkroom combines repeated `X-Forwarded-For` fields, skips the configured
 number of entries from the right and takes the next address. With the default skip of one,
 `192.0.2.20, 192.0.2.10` selects `192.0.2.20`. Check the chain your proxy actually writes.
 A missing, short or malformed chain falls back to the socket address.
 
 ## Run it without Docker
 
-Node 20 or newer:
+On Linux, install rustup, a C compiler, pkg-config and NASM on x86-64. The toolchain
+is pinned in `rust/rust-toolchain.toml`. From the repository root run
 
 ```bash
-npm ci
-cp .env.example .env      # fill it in
-node server.js            # photos are read from ./photos
+cp .env.example .env
+mkdir -p photos config
+(cd rust && cargo build --release --locked)
+rust/target/release/darkroom check
+rust/target/release/darkroom
 ```
 
-## Updating
+The working directory is the default app root for `.env`, `photos`, `config` and
+`.cache`. To change it, pass `--app-root /path/to/site` before any command. Explicit
+relative directory settings resolve from the working directory. Process variables
+take precedence over `.env`.
 
-Pull the new image and recreate the container (on Unraid: *Check for Updates*, then
-*Apply update*). Your photos and settings live outside the image.
+## Development and updates
 
-## Development
+Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and
+`cargo test --locked` inside `rust/`. Build the container with `docker build -t darkroom .`
+from the repository root. The optional Playwright tests in `rust/tests/` use Node
+on the test machine only.
 
-`index.html`, `style.css` and `app.js` are the page and its six layouts; `server.js` builds the
-content from the settings, serves and resizes photos, and handles the contact form;
-`mailer.js` sends mail with no extra packages; `defaults.json` holds each gallery's default
-title, tagline and placeholder photos. Pushes to `main` build and publish the image with
-GitHub Actions (`.github/workflows/docker.yml`).
+[CI](.github/workflows/docker.yml) checks the Rust release and smoke-tests native
+amd64 and arm64 images. Only the current main build promotes the tested images to
+`:latest`, after verifying `:node-final`. Revision tags use `:sha-xxxxxxx` and version
+tags such as `v1.2.3` publish `:1.2.3` and `:1.2`. The earlier `:rust-preview` stays
+available. To update, pull and recreate your container with its existing settings
+and volumes.
 
 ## Licence
 

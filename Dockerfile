@@ -1,29 +1,42 @@
-FROM node:22-alpine
+# Build on the target platform so musl-gcc also builds the vendored C libraries natively.
+FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS build
+RUN set -eu; \
+    case "$(dpkg --print-architecture)" in \
+        amd64) target=x86_64-unknown-linux-musl; extra=nasm ;; \
+        arm64) target=aarch64-unknown-linux-musl; extra= ;; \
+        *) exit 1 ;; \
+    esac; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends musl-tools $extra; \
+    rm -rf /var/lib/apt/lists/*; \
+    rustup target add "$target"; \
+    echo "$target" > /target-triple
 
-LABEL org.opencontainers.image.title="darkroom" \
-      org.opencontainers.image.description="Dark, glassmorphism photography portfolio. One site per container, configured entirely by environment variables." \
-      org.opencontainers.image.source="https://github.com/Tobechukwu-Njoku/darkroom" \
+WORKDIR /src/rust
+COPY defaults.json /src/
+COPY assets/icon.png /src/assets/
+COPY assets/placeholders /src/assets/placeholders
+COPY rust/Cargo.toml rust/Cargo.lock ./
+COPY rust/assets assets
+COPY rust/src src
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    set -eu; \
+    target="$(cat /target-triple)"; \
+    cargo build --locked --release --target "$target"; \
+    install -Dm755 "target/$target/release/darkroom" /rootfs/darkroom; \
+    install -d -o 99 -g 100 -m 0755 /rootfs/photos /rootfs/config; \
+    install -d -o 99 -g 100 -m 0775 /rootfs/app/.cache; \
+    install -d -m 1777 /rootfs/tmp
+
+FROM scratch
+LABEL org.opencontainers.image.source="https://github.com/Tobechukwu-Njoku/darkroom" \
       org.opencontainers.image.licenses="MIT"
-
+COPY --from=build /rootfs/ /
 WORKDIR /app
-
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
-
-COPY index.html style.css app.js server.js mailer.js defaults.json ./
-COPY assets/icon.png ./assets/icon.png
-COPY assets/placeholders/ ./assets/placeholders/
-
-# Photos and an optional content.js override are mounted here. No VOLUME on
-# purpose: an unmounted path should not silently become an anonymous volume.
-ENV PORT=8080 \
-    PHOTOS_DIR=/photos \
-    CONFIG_DIR=/config \
-    CACHE_DIR=/app/.cache
-RUN mkdir -p /photos /config /app/.cache
-
+ENV PORT=8080 PHOTOS_DIR=/photos CONFIG_DIR=/config CACHE_DIR=/app/.cache
+USER 99:100
 EXPOSE 8080
-HEALTHCHECK --interval=60s --timeout=5s --start-period=15s \
-  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT}/" || exit 1
-
-CMD ["node", "server.js"]
+ENTRYPOINT ["/darkroom"]
+# If the server uses --app-root /site, match it in the Compose healthcheck:
+# test: ["CMD", "/darkroom", "--app-root", "/site", "--healthcheck"]
+HEALTHCHECK --interval=60s --timeout=5s --start-period=15s CMD ["/darkroom", "--healthcheck"]

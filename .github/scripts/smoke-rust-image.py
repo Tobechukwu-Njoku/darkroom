@@ -26,7 +26,7 @@ def inspect_image(image, arch, root):
     assert config["Healthcheck"]["Test"] == ["CMD", "/darkroom", "--healthcheck"]
     assert "8080/tcp" in config["ExposedPorts"]
     # Docker can supply missing paths at runtime. Inspect the staged filesystem.
-    archive = f"preview-{arch}.tar"
+    archive = f"image-{arch}.tar"
     docker("save", "-o", archive, image)
     with tarfile.open(archive) as saved:
         (manifest,) = json.load(saved.extractfile("manifest.json"))
@@ -129,6 +129,7 @@ def smoke(image, arch, root):
     inspect_image(image, arch, root)
     photos, config, cache = (root / key for key in ["photos", "config", "cache"])
     config.mkdir()
+    (config / "content.js").write_text('window.PORTFOLIO = {"name":"Legacy"};')
     (config / "content.json").write_text('{"name":"Camera Test"}')
     for folder in ["featured", "fauna", "people", "landscape", "urban", "film", "about"]:
         dest = photos / folder
@@ -148,7 +149,13 @@ def smoke(image, arch, root):
             assert "PUID/PGID ignored" in log and "uid=99 gid=100" in log
             assert "Camera Test" in log and "/photos" in log and "/config/content.json" in log
             assert "contact form is OFF" in log and "temporary cache" not in log
+            assert "/config/content.js is no longer read" in log
             check_pages(base, photos)
+            for n in range(1, 7):
+                path = f"/assets/placeholders/tile-{n}.svg"
+                with urllib.request.urlopen(base + path, timeout=5) as response:
+                    assert response.headers.get_content_type() == "image/svg+xml", path
+                    assert response.read() == Path(path[1:]).read_bytes(), path
             manifest = (cache / "manifest.json").stat()
             assert (manifest.st_uid, manifest.st_gid) == (99, 100)
         with serve(image, *mounts, "-v", f"{cache}:/app/.cache:ro", "--user", "0:0",

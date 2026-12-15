@@ -1,80 +1,117 @@
 name: Docker image
 
-# Builds the image on every push to main and on version tags, and publishes it to
-# GitHub Container Registry as ghcr.io/<owner>/darkroom. Pull requests only build, and only
-# for amd64: arm64 under QEMU is the slow half and is still built on main and tags.
 on:
+  pull_request:
   push:
     branches: [main]
     tags: ['v*']
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
 
-# A newer push to the same PR supersedes its running build: PR runs share a group keyed on the ref.
-# Every other run (main, tags, manual) gets a group of its own, keyed on the run id, so publishes neither
-# cancel nor queue behind one another - a queue has one slot, and a rerun of an older run would evict a
-# pending newer commit's publish entirely. This matches the behaviour before this file had a concurrency
-# group at all.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: darkroom-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  image:
-    runs-on: ubuntu-latest
+  check:
+    uses: ./.github/workflows/rust.yml
+
+  test:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      IMAGE: localhost/darkroom:smoke-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Image name (registry names must be lowercase)
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/darkroom" >> "$GITHUB_ENV"
-
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
-        if: github.event_name != 'pull_request'
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+      - name: Build on the target architecture
+        run: docker build --provenance=false --platform linux/${{ matrix.arch }} -t "$IMAGE" .
+      - name: Inspect and exercise the scratch image
+        run: python3 .github/scripts/smoke-rust-image.py "$IMAGE" ${{ matrix.arch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'push' && !github.event.deleted && github.repository == 'Tobechukwu-Njoku/darkroom'
+        with:
+          name: image-${{ matrix.arch }}
+          path: image-${{ matrix.arch }}.tar
+          if-no-files-found: error
+          retention-days: 1
 
+  publish:
+    needs: [check, test]
+    if: >-
+      github.event_name == 'push' && !github.event.deleted &&
+      github.repository == 'Tobechukwu-Njoku/darkroom' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    # Checks can finish out of order. A late older build must not evict the
+    # current main build while both are waiting for a publisher to finish.
+    concurrency:
+      group: publish-darkroom-${{ github.ref }}
+      queue: max
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/tobechukwu-njoku/darkroom
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: image-*
+          path: images
+          merge-multiple: true
+      - name: Assemble the two tested archives
+        run: |
+          set -euo pipefail
+          podman manifest create localhost/darkroom
+          for arch in amd64 arm64; do
+            podman manifest add localhost/darkroom "docker-archive:$PWD/images/image-$arch.tar"
+          done
+          podman manifest inspect localhost/darkroom |
+            jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64", "linux/arm64"]'
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.IMAGE }}
+          flavor: latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,format=short
+      - name: Publish revision and version tags, then promote current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          while IFS= read -r tag; do
+            [[ $tag == "$IMAGE:sha-"* || $tag == "$IMAGE:"[0-9]* ]] || exit 1
+            podman manifest push --all localhost/darkroom "docker://$tag"
+          done <<< "$TAGS"
 
-      - name: Build the Node image for smoke verification
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          platforms: linux/amd64
-          load: true
-          tags: darkroom:smoke
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha
-
-      - name: Smoke test the packaged Node image
-        run: bash .github/scripts/smoke-node-image.sh darkroom:smoke
-
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        if: github.event_name != 'pull_request'
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Every tested revision keeps its tag. Only current main can promote it.
+          [[ $GITHUB_REF == refs/heads/main ]] || exit 0
+          require_current_main() {
+            local head
+            head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+            if [[ $head != "$GITHUB_SHA" ]]; then
+              echo "main has moved, skipping promotion"
+              exit 0
+            fi
+          }
+          require_current_main
+          python3 .github/scripts/preserve_node.py
+          require_current_main
+          podman manifest push --all localhost/darkroom "docker://$IMAGE:latest"

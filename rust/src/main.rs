@@ -15,9 +15,7 @@ use time::OffsetDateTime;
 enum Command {
     /// Serve the site.
     Serve,
-    /// Print the content model in Node’s `/content.js` format, then exit. `ci/content-diff.sh` uses
-    /// this to compare the model without a listener, and the startup checks in `tests/` use it to
-    /// see a configuration accepted or refused.
+    /// Print the legacy content model for offline comparisons, then exit.
     ContentJs,
     /// Resolve the configuration, report it, and exit non-zero if it is unusable.
     Check,

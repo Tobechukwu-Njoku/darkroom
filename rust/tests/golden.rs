@@ -1,7 +1,4 @@
-//! Golden files for the content model: checklist items 8 and 22, and a record of the serialisation
-//! item 15 compares live.
-//!
-//! Keep the Node /content.js representation as an offline parity check during the migration.
+//! Golden files preserve the legacy /content.js representation as an offline parity check.
 //!
 //! Regenerate with `UPDATE_GOLDEN=1 cargo test --test golden`, and read the diff before committing
 //! it: a golden file nobody looks at proves only that the code did not change.
