@@ -237,7 +237,26 @@ body { isolation: isolate; overflow-wrap: anywhere; }
 .panel a, .site-footer a { text-decoration: underline; text-underline-offset: 4px; }
 .portrait { width: 160px; margin: 2rem auto; border-radius: var(--radius-md); }
 .bio { white-space: pre-line; }
-.socials { display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem; margin: 2rem 0; }
+.socials {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 1px;
+  list-style: none;
+  padding: 0;
+  margin: 1.5rem 0;
+}
+.socials li { min-width: 0; max-width: 100%; }
+.socials a {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+}
+.socials a:hover, .socials a:focus-visible { background-color: var(--line); }
+.socials svg { width: 24px; height: 24px; }
 fieldset { border: 0; padding: 0; min-width: 0; }
 label { display: block; text-align: left; margin: 1rem 0; }
 input, textarea, button { padding: .7rem; border: 1px solid var(--line); border-radius: var(--radius-sm); }
