@@ -119,6 +119,13 @@ impl Library {
             // Local tiles and their preloads require a discovered, ready image
             // even when scanning for additional photos is disabled.
             let mut configured = HashSet::new();
+            for photo in &mut *photos {
+                // This field belongs only to the rendering snapshot.
+                photo
+                    .as_object_mut()
+                    .expect("validated photo")
+                    .remove("sources");
+            }
             photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
                 ImageRoute::Other => true,
                 ImageRoute::Rejected => false,
@@ -126,6 +133,7 @@ impl Library {
                     let source = &self.photos[&path];
                     photo["w"] = json!(source.width);
                     photo["h"] = json!(source.height);
+                    photo["sources"] = source.sources(&path);
                     configured.insert(path);
                     true
                 }
@@ -142,6 +150,7 @@ impl Library {
                 }
                 let mut tile = json!({
                     "src": format!("images/{}?v={}", encoded(&path), &photo.revision(&path)[..32]),
+                    "sources": photo.sources(&path),
                     "w": photo.width,
                     "h": photo.height,
                 });
@@ -154,9 +163,11 @@ impl Library {
             }
         }
         let about = &mut model["about"];
+        about["sources"] = Value::Null;
         let portrait = self.version(&mut about["photo"]);
         if let ImageRoute::Local(path) = portrait {
             let photo = &self.photos[&path];
+            about["sources"] = photo.sources(&path);
             about["w"] = json!(photo.width);
             about["h"] = json!(photo.height);
         } else if portrait == ImageRoute::Rejected
@@ -188,6 +199,41 @@ impl Library {
             &photo.revision(path)[..32]
         ));
         route
+    }
+}
+
+impl super::manifest::Photo {
+    fn sources(&self, path: &str) -> Value {
+        let mut sources = Vec::new();
+        for format in ["avif", "webp"] {
+            let mut candidates = Vec::new();
+            let mut last = 0;
+            for v in self.variants.iter().filter(|v| v.format == format) {
+                // Portrait rungs can have identical pixel widths. HTML
+                // descriptors name real pixels and must be unique.
+                let width = self.fit(v.w).0;
+                if width > last {
+                    candidates.push(format!(
+                        "/images/{}?w={}&format={format}&hash={} {width}w",
+                        encoded(path),
+                        v.w,
+                        v.hash
+                    ));
+                    last = width;
+                }
+            }
+            if !candidates.is_empty() {
+                // Only canonical encoded paths and hex revisions may reach
+                // the viewer's CSS URL, never a curated query or fragment.
+                let detail = format!(
+                    "/images/{}?w=1600&v={}",
+                    encoded(path),
+                    &self.revision(path)[..32]
+                );
+                sources.push(json!({"type":format!("image/{format}"), "srcset":candidates.join(", "), "detail":detail}));
+            }
+        }
+        Value::Array(sources)
     }
 }
 

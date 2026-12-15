@@ -62,7 +62,9 @@
 <aside class="panel glass" id="panel-about" popover aria-label="About">
 <button class="close" type="button" popovertarget="panel-about" popovertargetaction="hide" aria-label="Close About" autofocus>×</button>
 <h2 class="intro__title">About</h2>
+<picture>
 <img class="portrait" loading="lazy" src="/assets/tile-3.05310aeb2f9283016d471a75eb6f6a4c.svg" alt="Portrait of the photographer">
+</picture>
 <h2>Black &amp; White</h2>
 <p>
 </p>
@@ -101,14 +103,18 @@
 <div class="strip">
 <figure class="ph" style="--r:1.5;">
 <a class="frame" id="tile-1" href="#shot-1" aria-label="View photo 1, Pier">
+<picture>
 <img loading="lazy" src="/assets/tile-1.f192c1808381128e1954ee9cda99c9ed.svg" alt="Pier" width="900" height="600">
+</picture>
 <span class="ph__tag">Placeholder</span>
 </a>
 <span class="num" aria-hidden="true">01</span>
 </figure>
 <figure class="ph" style="--r:0.6666666666666666;">
 <a class="frame" id="tile-2" href="#shot-2" aria-label="View photo 2, Boat">
+<picture>
 <img loading="lazy" src="/assets/tile-3.05310aeb2f9283016d471a75eb6f6a4c.svg" alt="Boat" width="600" height="900">
+</picture>
 </a>
 <span class="num" aria-hidden="true">02</span>
 <figcaption>Sail &amp; sky</figcaption>
@@ -119,7 +125,9 @@
 <div class="viewer" role="region" aria-label="Photo viewer">
 <div class="shot" id="shot-1" tabindex="-1" role="group" aria-label="Photo 1 of 2">
 <a class="close" href="#tile-1" aria-label="Close viewer and return to photograph">×</a>
-<img loading="lazy" src="/assets/tile-1.f192c1808381128e1954ee9cda99c9ed.svg" alt="Pier">
+<picture>
+<img loading="lazy" fetchpriority="low" src="/assets/tile-1.f192c1808381128e1954ee9cda99c9ed.svg" alt="Pier">
+</picture>
 <div class="controls">
 <a class="prev" href="#shot-2" aria-label="Previous photograph">‹</a>
 <div class="legend">
@@ -130,7 +138,9 @@
 </div>
 <div class="shot" id="shot-2" tabindex="-1" role="group" aria-label="Photo 2 of 2">
 <a class="close" href="#tile-2" aria-label="Close viewer and return to photograph">×</a>
-<img loading="lazy" src="/assets/tile-3.05310aeb2f9283016d471a75eb6f6a4c.svg" alt="Boat">
+<picture>
+<img loading="lazy" fetchpriority="low" src="/assets/tile-3.05310aeb2f9283016d471a75eb6f6a4c.svg" alt="Boat">
+</picture>
 <div class="controls">
 <a class="prev" href="#shot-1" aria-label="Previous photograph">‹</a>
 <div class="legend">

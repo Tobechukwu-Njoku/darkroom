@@ -128,6 +128,7 @@ struct Selected {
     stamp: Stamp,
     mime: &'static str,
     tag: String,
+    cache: &'static str,
 }
 
 impl Library {
@@ -145,7 +146,23 @@ impl Library {
             .filter(|photo| photo.source == stamp)
             .map_or(&[][..], |photo| photo.variants.as_slice());
         let w = snapped(query);
-        for variant in variants.iter().filter(|v| v.w >= w) {
+        let param = |name: &str| {
+            url::form_urlencoded::parse(query.as_bytes())
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value)
+        };
+        let format = param("format");
+        let hash = param("hash");
+        let fallback = if hash.is_some() {
+            "no-store"
+        } else {
+            "public, max-age=86400"
+        };
+        let original = param("original").is_some();
+        for variant in variants
+            .iter()
+            .filter(|v| !original && v.w >= w && format.as_ref().is_none_or(|f| f == &v.format))
+        {
             if let Ok(file) = files::source(&self.cache, &variant.file)
                 && let Ok(stamp) = Stamp::read(&file)
                 && Some(stamp) == variant.stamp
@@ -155,6 +172,11 @@ impl Library {
                     stamp,
                     mime: mime(&variant.file),
                     tag: variant.hash.clone(),
+                    cache: if hash.as_deref() == Some(&variant.hash) {
+                        "public, max-age=31536000, immutable"
+                    } else {
+                        fallback
+                    },
                 });
             }
         }
@@ -163,6 +185,7 @@ impl Library {
             stamp,
             mime: mime(path),
             tag: format!("{}-{w}", source_key(path, stamp)),
+            cache: fallback,
         })
     }
 
@@ -176,8 +199,13 @@ impl Library {
         let selected = tokio::task::spawn_blocking(move || self.select(&path, &query))
             .await
             .ok()??;
-        let mut response = Resource::photo(selected.mime, selected.stamp.size, &selected.tag)
-            .respond(request, StatusCode::OK, head);
+        let mut response = Resource::photo(
+            selected.mime,
+            selected.stamp.size,
+            &selected.tag,
+            selected.cache,
+        )
+        .respond(request, StatusCode::OK, head);
         if !head && response.status() == StatusCode::OK {
             *response.body_mut() = stream(selected.file, selected.stamp);
         }

@@ -3,7 +3,55 @@
 use maud::{Html, html};
 use serde_json::Value;
 
-use super::{image_url, items, text};
+use super::{items, original, picture, text};
+use std::cell::OnceCell;
+
+// (minimum viewport width, CSS slot width), in ascending breakpoint order.
+// Both the preload scanner and picture use the same computed geometry.
+type Sizes = Vec<(u32, String)>;
+
+// Use plain lengths for the preload scanner too. WebKit falls back to
+// 100vw for nested min()/clamp() expressions inside sizes.
+fn slot(percent: f64) -> String {
+    format!("{:.4}vw", 0.94 * percent)
+}
+
+fn capped(mut slots: Vec<(u32, f64)>, cap: u32) -> Sizes {
+    let percent = slots.last().expect("nonempty slots").1;
+    let mut sizes: Sizes = slots.drain(..).map(|(min, p)| (min, slot(p))).collect();
+    sizes.push((
+        cap + 80,
+        format!("{:.2}px", percent * f64::from(cap) / 100.),
+    ));
+    sizes
+}
+
+fn fixed(size: &str) -> Sizes {
+    vec![(0, size.to_owned())]
+}
+
+fn media(sizes: &Sizes, i: usize) -> String {
+    let min = sizes[i].0;
+    match sizes.get(i + 1) {
+        Some((max, _)) => format!("({min}px <= width < {max}px)"),
+        None => format!("(min-width: {min}px)"),
+    }
+}
+
+fn sizes_attr(sizes: &Sizes) -> String {
+    sizes
+        .iter()
+        .rev()
+        .map(|(min, size)| {
+            if *min == 0 {
+                size.clone()
+            } else {
+                format!("(min-width: {min}px) {size}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 mod masonry;
 
@@ -13,6 +61,7 @@ struct Photo<'a> {
     ratio: f64,
     src: String,
     marked: bool,
+    sizes: OnceCell<Sizes>,
 }
 
 impl<'a> Photo<'a> {
@@ -22,19 +71,24 @@ impl<'a> Photo<'a> {
             data,
             n: index + 1,
             ratio,
-            src: image_url(text(data, "src")),
+            src: original(data, "src"),
+            sizes: OnceCell::new(),
             marked: mark && data["placeholder"] == true,
         }
     }
 
-    fn tile(&self, style: &str, numbered: bool) -> Html {
+    fn tile(&self, style: &str, numbered: bool, sizes: Sizes) -> Html {
+        let attr = sizes_attr(&sizes);
+        self.sizes.set(sizes).expect("one tile per photo");
         let alt = text(self.data, "alt");
         let caption = text(self.data, "caption");
         html! {
             figure.ph style={"--r:" (self.ratio) ";" (style)} {
                 a.frame id={"tile-" (self.n)} href={"#shot-" (self.n)}
                     aria-label={"View photo " (self.n) @if !alt.is_empty() { ", " (alt) }} {
-                    img loading="lazy" src=(&self.src) alt=(alt) width=(self.data["w"]) height=(self.data["h"]);
+                    (picture(self.data, &attr, &html! {
+                        img loading="lazy" src=(&self.src) alt=(alt) width=(self.data["w"]) height=(self.data["h"]);
+                    }))
                     @if self.marked { span.ph__tag { "Placeholder" } }
                 }
                 @if numbered { span.num aria-hidden="true" { (format!("{:02}", self.n)) } }
@@ -48,10 +102,19 @@ impl<'a> Photo<'a> {
         let prev = if n == 1 { count } else { n - 1 };
         let next = if n == count { 1 } else { n + 1 };
         let caption = text(self.data, "caption");
+        // Browsers disable native lazy loading when scripting is off.
+        // Share the tile request in that case, upgrading via CSS on open.
+        let sizes = sizes_attr(self.sizes.get().expect("rendered tile"));
+        let viewer = format!("(scripting: enabled) 100vw, {sizes}");
+        let detail = items(self.data, "sources")
+            .first()
+            .map(|source| format!("--detail:url(\"{}\")", text(source, "detail")));
         html! {
             div.shot id={"shot-" (n)} tabindex="-1" role="group" aria-label={"Photo " (n) " of " (count)} {
                 a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" { "×" }
-                img loading="lazy" src=(&self.src) alt=(text(self.data,"alt"));
+                (picture(self.data, &viewer, &html! {
+                    img loading="lazy" fetchpriority="low" style=[detail] src=(&self.src) alt=(text(self.data,"alt"));
+                }))
                 div.controls {
                     @if count > 1 {
                         a.prev href={"#shot-" (prev)} aria-label="Previous photograph" { "‹" }
@@ -76,13 +139,22 @@ pub(super) fn render(category: &Value, mark: bool) -> (Html, Html) {
         .map(|(i, p)| Photo::new(p, i, mark))
         .collect();
     let layout = text(category, "layout");
-    let mut preload = photos.first().map_or_else(|| html! {}, |p| hint(p, None));
+    let mut winners = Vec::new();
     let tiles = match layout {
         "people" => people(&photos),
         "landscape" => landscape(&photos),
         "urban" => urban(&photos),
         "film" => film(&photos),
-        _ => masonry::render(&photos, layout == "featured", &mut preload),
+        _ => masonry::render(&photos, layout == "featured", &mut winners),
+    };
+    let preload = if winners.is_empty() {
+        photos.first().map_or_else(|| html! {}, |p| hint(p, &[]))
+    } else {
+        html! {
+            @for (i, photo) in photos.iter().enumerate() {
+                @if winners.contains(&i) { (hint(photo,&winners)) }
+            }
+        }
     };
     (
         preload,
@@ -97,8 +169,28 @@ pub(super) fn render(category: &Value, mark: bool) -> (Html, Html) {
     )
 }
 
-fn hint(photo: &Photo, media: Option<&str>) -> Html {
-    html! { link rel="preload" as="image" href=(&photo.src) fetchpriority="high" media=[media]; }
+fn hint(photo: &Photo, winners: &[usize]) -> Html {
+    let sizes = photo.sizes.get().expect("rendered tile");
+    let selected = |i: usize| winners.is_empty() || winners[i] == photo.n - 1;
+    let Some(source) = items(photo.data, "sources").first() else {
+        let query = (!(0..sizes.len()).all(selected)).then(|| {
+            (0..sizes.len())
+                .filter(|&i| selected(i))
+                .map(|i| media(sizes, i))
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+        return html! { link rel="preload" as="image" href=(&photo.src) fetchpriority="high" media=[query]; };
+    };
+    html! {
+        @for (i,(_,size)) in sizes.iter().enumerate() {
+            @if selected(i) {
+                link rel="preload" as="image" type=(text(source,"type"))
+                    media=(media(sizes,i)) imagesrcset=(text(source,"srcset"))
+                    imagesizes=(size) fetchpriority="high";
+            }
+        }
+    }
 }
 
 // Consume a run from the front, clamping the last group to the remaining frames.
@@ -165,7 +257,34 @@ fn portrait(p: &Photo, beat: usize, solo: bool, second: bool) -> Html {
     } else {
         "start"
     };
-    p.tile(&format!("--wide:{wide}%;--left:{left}%;--right:{right}%;--down:{down}%;--phone:{phone}%;--side:flex-{side}"),false)
+    let style = format!(
+        "--wide:{wide}%;--left:{left}%;--right:{right}%;--down:{down}%;--phone:{phone}%;--side:flex-{side}"
+    );
+    p.tile(
+        &style,
+        false,
+        capped(vec![(0, f64::from(phone)), (641, f64::from(wide))], 1450),
+    )
+}
+
+fn scene_sizes(scene: &[Photo], j: usize, sum: f64, short: bool) -> Sizes {
+    if scene[0].ratio > 2.05 {
+        return fixed("100vw");
+    }
+    let ratio = scene[j].ratio;
+    let wide = slot(100. * ratio / sum);
+    if scene.len() == 3 {
+        let phone = if j == 0 {
+            slot(88.)
+        } else {
+            slot(100. * ratio / (sum - scene[0].ratio))
+        };
+        vec![(0, phone), (641, wide)]
+    } else if short {
+        vec![(0, format!("{:.4}vw", 100. * ratio / sum)), (641, wide)]
+    } else {
+        fixed(&wide)
+    }
 }
 
 fn landscape(photos: &[Photo]) -> Html {
@@ -174,10 +293,14 @@ fn landscape(photos: &[Photo]) -> Html {
     });
     html! {
         div.reel.short[photos.len() <= 4] {
-            @for scene in scenes {
+            @for (i,scene) in scenes.enumerate() {
                 @let sum = scene.iter().map(|p|p.ratio).sum::<f64>();
                 div.scene.pano[scene[0].ratio > 2.05].trio[scene.len()==3] style={"--sum:" (sum)} {
-                    @for p in scene { (p.tile("",false)) }
+                    @for (j,p) in scene.iter().enumerate() {
+                        @let short = i==0 && photos.len()<=4;
+                        @let sizes = scene_sizes(scene, j, sum, short);
+                        (p.tile("",false,sizes))
+                    }
                 }
             }
         }
@@ -194,15 +317,30 @@ fn cluster(group: &[Photo]) -> Html {
     let left = if right { 1. - share } else { share };
     html! {
         div.cluster.right[right] style={"--left:" (left) "fr;--right:" (1.-left) "fr"} {
-            @for p in group { (p.tile("",false)) }
+            @for (i,p) in group.iter().enumerate() {
+                @let share = if i==0 || (i==2 && right) {left} else {1.-left};
+                (p.tile("",false,capped(vec![(0,99.*share)],1850)))
+            }
         }
+    }
+}
+
+fn duo_sizes(beat: usize, wide: f64, phone: f64) -> Sizes {
+    let share = wide * [0.988, 0.938, 0.918][beat % 3];
+    if beat.is_multiple_of(3) {
+        capped(vec![(0, share)], 1850)
+    } else {
+        capped(vec![(0, phone), (641, share)], 1850)
     }
 }
 
 fn duo(group: &[Photo], beat: usize) -> Html {
     let a = &group[0];
     if group.len() == 1 {
-        return html! { div.single style={"--solo:" (if a.ratio>1.1 {79} else {48}) "%"} { (a.tile("",false)) } };
+        let solo = if a.ratio > 1.1 { 79. } else { 48. };
+        return html! { div.single style={"--solo:" (solo) "%"} {
+            (a.tile("",false,capped(vec![(0,solo)],1850)))
+        } };
     }
     let b = &group[1];
     let bias = if beat.is_multiple_of(2) { 0.06 } else { -0.06 };
@@ -210,8 +348,8 @@ fn duo(group: &[Photo], beat: usize) -> Html {
     let offset = [8, 2, 12, 4][beat % 4];
     html! {
         div class={"duo beat-" (beat%3)} style={"--offset:" (offset) "%"} {
-            (a.tile(&format!("--share:{}",100.*left),false))
-            (b.tile(&format!("--share:{}",100.*(1.-left)),false))
+            (a.tile(&format!("--share:{}",100.*left),false,duo_sizes(beat,100.*left,96.)))
+            (b.tile(&format!("--share:{}",100.*(1.-left)),false,duo_sizes(beat,100.*(1.-left),79.)))
         }
     }
 }
@@ -234,7 +372,7 @@ fn urban(photos: &[Photo]) -> Html {
         div.sequence {
             @for group in blocks {
                 @if group[0].data["isolate"]==true {
-                    div.island style={"--r:" (group[0].ratio)} { (group[0].tile("",false)) }
+                    div.island style={"--r:" (group[0].ratio)} { (group[0].tile("",false,capped(vec![(0,82.),(641,65.)],1662))) }
                 } @else {
                     @let beat = beats.next().expect("unbounded");
                     @if group.len()==3 { (cluster(group)) } @else { (duo(group,beat)) }
@@ -255,13 +393,23 @@ fn film(photos: &[Photo]) -> Html {
     } else {
         3
     };
+    // Strip padding and gaps are excluded from the exposed image area.
+    let strip = capped(
+        vec![
+            (0, 87.5),
+            (350, 43.),
+            (641, 85. / f64::from(tab)),
+            (1101, 85. / f64::from(desk)),
+        ],
+        1600,
+    );
     html! {
         div.roll style={"--desk:" (desk) ";--tab:" (tab)} {
             @for run in photos.chunk_by(|a,b| a.data["feature"]!=true && b.data["feature"]!=true) {
                 @if run[0].data["feature"]==true {
-                    div.print style={"--r:" (run[0].ratio)} { (run[0].tile("",false)) }
+                    div.print style={"--r:" (run[0].ratio)} { (run[0].tile("",false,capped(vec![(0,94.),(641,69.)],1566))) }
                 } @else {
-                    div.strip { @for p in run { (p.tile("",true)) } }
+                    div.strip { @for p in run { (p.tile("",true,strip.clone())) } }
                 }
             }
         }

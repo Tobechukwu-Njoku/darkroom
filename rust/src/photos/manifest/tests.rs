@@ -782,3 +782,84 @@ fn exhausted_orientation_search_cannot_authorize_cached_geometry() -> io::Result
     assert_eq!(checked.photos[name].variants.len(), 0);
     Ok(())
 }
+
+#[test]
+fn sweep_only_lowercase_v2_regular_files_once() -> io::Result<()> {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir()?;
+    let (cfg, _) = crate::startup_at(&Env::empty(), root.path()).expect("config");
+    disk::create_dir_all(&cfg.photos_dir)?;
+    let cache = &cfg.cache_dir;
+    disk::create_dir_all(cache.join("sub"))?;
+    let legacy = format!("{}.webp", "a".repeat(32));
+    let target = cache.join(&legacy);
+    disk::write(&target, b"obsolete")?;
+    let keep = [
+        format!("sub/{legacy}"),
+        format!("{}.webp", "b".repeat(31)),
+        format!("{}.webp", "c".repeat(33)),
+        format!("{}.webp", "A".repeat(32)),
+        format!("{}.png", "e".repeat(32)),
+        format!("{}.webp", "g".repeat(32)),
+    ];
+    for name in &keep {
+        disk::write(cache.join(name), b"keep")?;
+    }
+    let link = cache.join(format!("{}.webp", "d".repeat(32)));
+    symlink(&keep[0], &link)?;
+    let folder = cache.join(format!("{}.webp", "f".repeat(32)));
+    disk::create_dir(&folder)?;
+    Library::scan(&cfg, None, None)?;
+    assert!(!target.exists());
+    assert!(link.is_symlink() && folder.is_dir());
+    for name in &keep {
+        assert_eq!(disk::read(cache.join(name))?, b"keep");
+    }
+    disk::write(&target, b"new")?;
+    Library::scan(&cfg, None, None)?;
+    assert_eq!(disk::read(target)?, b"new");
+    assert!(read_disk(&files::root(cache)?)?.1.swept);
+    Ok(())
+}
+
+#[test]
+fn unpublished_and_outdated_encodes_never_enter_the_manifest() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (cfg, library, _) = warm(root.path())?;
+    let cache = files::root(&cfg.cache_dir)?;
+    let name = format!(
+        "v3-{}-2000.webp",
+        source_key(PATH, library.photos[PATH].source)
+    );
+    let path = cfg.cache_dir.join(name);
+    assert!(atomic_write(&cache, LARGE, |_| Err(io::ErrorKind::Interrupted.into())).is_err());
+    assert!(!path.exists());
+    disk::write(&path, b"orphan")?;
+    let restarted = Library::scan(&cfg, None, None)?;
+    assert_eq!(restarted.photos[PATH].variants.len(), 1);
+    publish(&library, PATH, 2000, "webp", LARGE)?;
+    let ready = Library::scan(&cfg, None, None)?;
+    assert_eq!(ready.photos[PATH].variants.len(), 2);
+    assert_eq!(disk::read(&path)?, LARGE);
+    let stamp = Stamp::read(&File::open(&path)?)?;
+    publish(&library, PATH, 2000, "webp", SMALL)?;
+    assert_eq!(Stamp::read(&File::open(path)?)?, stamp);
+    disk::write(cfg.photos_dir.join(PATH), b"replacement")?;
+    publish(&library, PATH, 800, "webp", SMALL)?;
+    assert_eq!(read_index(&cache)?.1[PATH].variants.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn overlapping_cache_cannot_sweep_originals() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (mut cfg, _) = crate::startup_at(&Env::empty(), root.path()).expect("config");
+    cfg.cache_dir = cfg.photos_dir.join("film");
+    disk::create_dir_all(&cfg.cache_dir)?;
+    let original = cfg.cache_dir.join(format!("{}.webp", "a".repeat(32)));
+    disk::write(&original, SMALL)?;
+    let library = Library::scan(&cfg, None, None)?;
+    assert!(!library.cache_ready);
+    assert_eq!(disk::read(original)?, SMALL);
+    Ok(())
+}

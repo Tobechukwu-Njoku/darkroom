@@ -13,7 +13,13 @@ arc-swap = "1"
 brotli = "8"
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false }
-image = { version = "0.25.10", default-features = false }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+fast_image_resize = { version = "6", features = ["image"] }
+webpx = { version = "0.4.1", default-features = false, features = ["encode", "std"] }
+# Keep the encoders serial inside each background worker.
+ravif = { version = "0.13", default-features = false }
+rgb = "0.8"
+rayon = "1"
 image-webp = "0.2.5"
 imagesize = { version = "0.14", default-features = false, features = ["gif", "jpeg", "png", "webp", "heif"] }
 ipnet = "2"
@@ -22,7 +28,7 @@ maud = "0.28"
 notify = { version = "8.2", default-features = false }
 percent-encoding = "2"
 png = "0.18"
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.11"
 time = "0.3"

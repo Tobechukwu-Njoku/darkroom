@@ -74,10 +74,10 @@ impl Resource {
         }
     }
 
-    pub(crate) fn photo(mime: &'static str, size: u64, tag: &str) -> Self {
+    pub(crate) fn photo(mime: &'static str, size: u64, tag: &str, cache: &'static str) -> Self {
         Self {
             mime,
-            cache: "public, max-age=86400",
+            cache,
             compressed: None,
             identity: Variant {
                 bytes: Bytes::new(),

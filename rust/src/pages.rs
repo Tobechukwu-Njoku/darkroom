@@ -293,14 +293,26 @@ impl AppState {
         Ok(async move {
             let _watcher = watcher;
             let inputs = Arc::new(cfg);
+            let mut pipeline = photos::Pipeline::new(inputs.encode_concurrency);
+            pipeline.reconcile(self.pages.load().photos.clone(), false);
             let mut contention = 0;
             loop {
-                tokio::select! {
+                pipeline.dispatch();
+                let delay = writes.next_poll(&mut contention);
+                let retry = tokio::select! {
+                    () = pipeline.completed() => {
+                        // Also publish when cache notifications are unavailable.
+                        wake.notify_one();
+                        continue;
+                    }
                     // One coalesced notification always reconciles all inputs.
                     // A second notification during the worker run stays pending.
-                    () = wake.notified() => tokio::time::sleep(Duration::from_millis(20)).await,
-                    () = tokio::time::sleep(writes.next_poll(&mut contention)) => {}
-                }
+                    () = wake.notified() => {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                        false
+                    },
+                    () = tokio::time::sleep(delay) => delay >= Duration::from_secs(30),
+                };
                 let cfg = inputs.clone();
                 let current = self.clone();
                 let observed = writes.clone();
@@ -315,6 +327,8 @@ impl AppState {
                 .await;
                 if let Err(e) = result.unwrap_or_else(|e| Err(io::Error::other(e))) {
                     tracing::warn!("keeping previous pages after refresh failure: {e}");
+                } else {
+                    pipeline.reconcile(self.pages.load().photos.clone(), retry);
                 }
             }
         })

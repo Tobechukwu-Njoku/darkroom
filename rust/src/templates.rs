@@ -32,6 +32,25 @@ fn image_url(src: &str) -> String {
     format!("/{path}")
 }
 
+fn picture(data: &Value, sizes: &str, fallback: &Html) -> Html {
+    html! {
+        picture {
+            @for source in items(data,"sources") {
+                source type=(text(source,"type")) srcset=(text(source,"srcset")) sizes=(sizes);
+            }
+            (fallback)
+        }
+    }
+}
+
+fn original(data: &Value, key: &str) -> String {
+    let mut url = image_url(text(data, key));
+    if !items(data, "sources").is_empty() {
+        url.insert_str(url.find('?').expect("versioned photo") + 1, "original&");
+    }
+    url
+}
+
 pub(crate) struct Site<'a> {
     model: &'a Value,
     pub galleries: Vec<&'a Value>,
@@ -178,8 +197,10 @@ impl<'a> Site<'a> {
     fn profile(&self) -> Html {
         let about = &self.model["about"];
         html! {
-            img.portrait loading="lazy" src=(image_url(text(about, "photo"))) alt="Portrait of the photographer"
+            (picture(about, "160px", &html! {
+            img.portrait loading="lazy" src=(original(about, "photo")) alt="Portrait of the photographer"
                 style=[about["h"].as_u64().map(|_| "height:auto")] width=[about["w"].as_u64()] height=[about["h"].as_u64()];
+            }))
             h2 { (text(self.model, "name")) }
             p { (text(about, "location")) }
             p.bio { (text(about, "bio")) }
