@@ -678,10 +678,28 @@ fn check_served_page(early: bool) {
         panic!("the server never reported a port");
     };
 
+    // Use the live listener's assigned port, with a different working directory
+    // so the healthcheck has to honor --app-root when it reads .env.
+    let dotenv = dir.path().join(".env");
+    std::fs::write(&dotenv, format!("PORT={port}\n")).expect("write healthcheck port");
+    let mut probe = Command::new(env!("CARGO_BIN_EXE_darkroom"));
+    probe
+        .env_clear()
+        .arg("--app-root")
+        .arg(dir.path())
+        .arg("--healthcheck");
+    let from_file = probe.output().expect("healthcheck from .env");
+    std::fs::write(dotenv, "PORT=0\n").expect("write conflicting port");
+    let inherited = probe
+        .env("PORT", port.to_string())
+        .output()
+        .expect("healthcheck with inherited PORT");
     let body = http_get(port, "/");
     let retired = http_get(port, "/content.js");
     let _ = child.kill();
     let _ = child.wait();
+    assert!(from_file.status.success(), "{from_file:?}");
+    assert!(inherited.status.success(), "{inherited:?}");
     assert!(retired.starts_with("HTTP/1.1 404 "));
     let response = if early {
         let (hint, response) = body.split_once("\r\n\r\n").expect("hint");

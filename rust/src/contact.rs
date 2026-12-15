@@ -187,12 +187,22 @@ fn field(value: &Value) -> String {
 
 impl Contact {
     pub(crate) fn new(cfg: Option<&Config>) -> Self {
+        let mailer = cfg.ok_or(Failure::Unavailable).and_then(Mailer::new);
+        if let Some(cfg) = cfg {
+            if mailer.is_ok() {
+                tracing::info!("contact form emails send from {:?}", cfg.mail.user);
+            } else {
+                tracing::info!(
+                    "contact form is OFF: check CONTACT_TO, GMAIL_USER and GMAIL_APP_PASSWORD"
+                );
+            }
+        }
         Self {
             proxies: cfg
                 .filter(|cfg| cfg.trust_proxy)
                 .map(|cfg| cfg.proxies.clone()),
             limiter: Limiter::default(),
-            mailer: cfg.ok_or(Failure::Unavailable).and_then(Mailer::new),
+            mailer,
         }
     }
 

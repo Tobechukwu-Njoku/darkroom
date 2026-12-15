@@ -29,9 +29,10 @@ maud = "0.28"
 notify = { version = "8.2", default-features = false }
 percent-encoding = "2"
 png = "0.18"
-rustix = { version = "1", features = ["fs", "process"] }
+rustix = { version = "1", features = ["fs", "process", "thread"] }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.11"
+tempfile = "3"
 time = "0.3"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 tracing = "0.1.44"
@@ -57,8 +58,6 @@ html5ever = "0.40.1"
 markup5ever_rcdom = "0.40.1"
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
-# Temporary CONFIG_DIR trees for the content.json override tests.
-tempfile = "3"
 
 [lints.rust]
 unsafe_code = "forbid"

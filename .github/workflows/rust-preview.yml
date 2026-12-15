@@ -1,0 +1,75 @@
+name: Rust preview image
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-preview-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      IMAGE: localhost/darkroom:smoke-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build on the target architecture
+        run: docker build --provenance=false --platform linux/${{ matrix.arch }} -f Dockerfile.rust -t "$IMAGE" .
+      - name: Inspect and exercise the scratch image
+        run: python3 .github/scripts/smoke-rust-image.py "$IMAGE" ${{ matrix.arch }}
+
+      # Transfer only the tested images from a push. PR jobs never log in or publish.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: preview-${{ matrix.arch }}
+          path: preview-${{ matrix.arch }}.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted && github.repository == 'Tobechukwu-Njoku/darkroom'
+    runs-on: ubuntu-24.04
+    concurrency: publish-rust-preview
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: preview-*
+          merge-multiple: true
+      - name: Publish the two tested images as a single preview tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          podman manifest create localhost/preview
+          for arch in amd64 arm64; do
+            podman manifest add localhost/preview "docker-archive:$PWD/preview-$arch.tar"
+          done
+          podman manifest inspect localhost/preview | jq -e '[.manifests[].platform.architecture] | sort == ["amd64", "arm64"]'
+          # An older run can finish later or be re-run after another merge.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ $head != "$GITHUB_SHA" ]]; then
+            echo "main has moved, skipping publication"
+            exit 0
+          fi
+          echo "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          podman manifest push --all localhost/preview docker://ghcr.io/tobechukwu-njoku/darkroom:rust-preview
