@@ -1,8 +1,5 @@
-//! The content model: what `server.js` builds in `buildContent()` and serves from `/content.js`.
-//!
-//! This is the contract both servers have to agree on, so it is built to serialise **byte for
-//! byte** like `JSON.stringify(model, null, 2)` (checklist item 15, and `ci/content-diff.sh`
-//! compares the two live). Three things make that work:
+//! The site content model. Offline golden tests preserve the legacy JSON.stringify(model, null, 2)
+//! serialisation for the content-js command. Three things make that work:
 //!
 //! - the model is a [`serde_json::Value`] with `preserve_order`, so key order is insertion order
 //!   exactly as JavaScript object literals give it;

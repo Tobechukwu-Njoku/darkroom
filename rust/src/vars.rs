@@ -1,14 +1,5 @@
-//! The one list of settings, and where each of them has to be documented.
-//!
-//! Settings are described in four places that can drift apart: `.env.example`, the README table,
-//! `unraid/Darkroom.xml` and the code. They have drifted — `MARK_PLACEHOLDERS`, `ABOUT_LOCATION`
-//! and the three `SMTP_*` variables were missing from the Unraid template, and the template is
-//! what an Unraid user fills the fields in from. This list is the authority, and
-//! `tests/docs_sync.rs` fails when any of the four disagrees with it, in either direction: a
-//! variable here that a file does not document, and a variable a file documents that is not here.
-//!
-//! Adding a setting therefore means adding it in five places, and the test says which one is
-//! missing. That is the point: it was HANDOFF item 5 and a prose rule for months.
+//! Registry of settings read by the server. The config tests check Rust lookups
+//! against this list and `tests/docs_sync.rs` compares the documentation in both directions.
 
 /// A place a setting is documented in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,8 +11,6 @@ pub enum Place {
     Readme,
     /// `unraid/Darkroom.xml`, as a `Config` element's `Target`.
     Unraid,
-    /// `server.js` or `mailer.js`, as `env('NAME')` or `process.env.NAME`.
-    NodeCode,
 }
 
 /// One setting.
@@ -29,8 +18,8 @@ pub enum Place {
 pub struct Var {
     /// The variable name. `GALLERY_<ID>_TITLE` stands for the whole family.
     pub name: &'static str,
-    /// Its default, for the report in the README. Not asserted on: the four files write defaults
-    /// in four formats, and checking the names is what catches drift.
+    /// Its default, for the report in the README. Not asserted on: the files write defaults
+    /// in different formats, and checking the names is what catches drift.
     pub default: &'static str,
     /// Places this variable is deliberately absent from, each with the reason. Anything not
     /// listed here is required.
@@ -54,33 +43,14 @@ impl Var {
     }
 }
 
-const PATH_VAR: &[(Place, &str)] = &[
-    (
-        Place::Readme,
-        "a container path, not a setting: the README documents the /photos, /config and \
-         /app/.cache mounts instead",
-    ),
-    (
-        Place::Unraid,
-        "the template exposes it as a Path mount, whose Target is the container path",
-    ),
-];
+const PATH_VAR: &[(Place, &str)] = &[(
+    Place::Unraid,
+    "the template exposes it as a Path mount, whose Target is the container path",
+)];
 
-const GALLERY_FAMILY: &[(Place, &str)] = &[
-    (
-        Place::Unraid,
-        "the name contains a gallery id, and an Unraid template cannot describe a family of \
-         variables; users add it as an extra variable",
-    ),
-    (
-        Place::NodeCode,
-        "server.js builds the name with a template literal, so there is no literal to find",
-    ),
-];
-
-const RUST_ONLY: &[(Place, &str)] = &[(
-    Place::NodeCode,
-    "added by the Rust server; the Node server never reads it",
+const GALLERY_FAMILY: &[(Place, &str)] = &[(
+    Place::Unraid,
+    "the name contains a gallery id, so users add it as an extra variable",
 )];
 
 /// Every setting the site has, in the order the README table lists them.
@@ -253,42 +223,40 @@ pub const VARS: &[Var] = &[
         default: "./.cache",
         exempt: PATH_VAR,
     },
-    // Added by the rewrite (design §1.4). Each is documented from this change on, so the four
-    // sets never diverge again, and each is read by the change that gives it an effect.
     Var {
         name: "HSTS_ENABLED",
         default: "false",
-        exempt: RUST_ONLY,
+        exempt: &[],
     },
     Var {
         name: "EARLY_HINTS",
         default: "false",
-        exempt: RUST_ONLY,
+        exempt: &[],
     },
     Var {
         name: "ENCODE_CONCURRENCY",
         default: "2",
-        exempt: RUST_ONLY,
+        exempt: &[],
     },
     Var {
         name: "TRUST_PROXY_HOPS",
         default: "1",
-        exempt: RUST_ONLY,
+        exempt: &[],
     },
     Var {
         name: "TRUSTED_PROXIES",
         default: "loopback, RFC 1918, fc00::/7",
-        exempt: RUST_ONLY,
+        exempt: &[],
     },
     Var {
         name: "PUID",
         default: "",
-        exempt: RUST_ONLY,
+        exempt: &[],
     },
     Var {
         name: "PGID",
         default: "",
-        exempt: RUST_ONLY,
+        exempt: &[],
     },
 ];
 

@@ -1,11 +1,13 @@
 # Two portfolios from the same image: one container per person (copy a block
-# for more). Each gets its own photos folder and its own settings. Put a reverse proxy
-# (Traefik, Pangolin, Caddy, nginx) in front for domains and HTTPS.
+# for more). Create each site's photos and config directories before starting.
+# The image runs as 99:100. Each named volume gets its own writable cache.
+# Host-local proxy example. Configure forwarding trust explicitly if needed.
+# The image supplies its own shell-free /darkroom --healthcheck.
 x-portfolio: &portfolio
   image: ghcr.io/tobechukwu-njoku/darkroom:latest
   restart: unless-stopped
   environment: &common
-    TRUST_PROXY: "true"
+    TRUST_PROXY: "false"
     GMAIL_USER: ${GMAIL_USER:-}
     GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
 
@@ -13,10 +15,11 @@ services:
   portfolio-ada:
     <<: *portfolio
     container_name: portfolio-ada
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]
     volumes:
-      - ./ada/photos:/photos
-      - ./ada/cache:/app/.cache
+      - ./ada/photos:/photos:ro
+      - ./ada/config:/config:ro
+      - ada-cache:/app/.cache
     environment:
       <<: *common
       SITE_NAME: Ada Lovelace
@@ -30,10 +33,11 @@ services:
   portfolio-grace:
     <<: *portfolio
     container_name: portfolio-grace
-    ports: ["8081:8080"]
+    ports: ["127.0.0.1:8081:8080"]
     volumes:
-      - ./grace/photos:/photos
-      - ./grace/cache:/app/.cache
+      - ./grace/photos:/photos:ro
+      - ./grace/config:/config:ro
+      - grace-cache:/app/.cache
     environment:
       <<: *common
       SITE_NAME: Grace Hopper
@@ -41,3 +45,7 @@ services:
       ABOUT_COUNTRY: USA
       GALLERIES: featured,people,urban
       CONTACT_TO: grace@example.com
+
+volumes:
+  ada-cache:
+  grace-cache:

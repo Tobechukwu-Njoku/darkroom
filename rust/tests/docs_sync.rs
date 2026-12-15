@@ -89,66 +89,11 @@ fn unraid() -> BTreeSet<String> {
         .collect()
 }
 
-/// The Node server: `env('NAME'`, `flag('NAME'` and `process.env.NAME`, plus the ten social
-/// variables, whose names `server.js` builds from its own `SOCIAL_TYPES` list with a template
-/// literal. Expanding that list here is what makes the social set agree four ways too.
-fn node_code() -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
-    for file in ["server.js", "mailer.js"] {
-        let text = read(file);
-        for (pattern, closing) in [
-            ("env('", Some('\'')),
-            ("flag('", Some('\'')),
-            ("process.env.", None),
-        ] {
-            let mut rest = text.as_str();
-            while let Some(at) = rest.find(pattern) {
-                rest = &rest[at + pattern.len()..];
-                let name: String = match closing {
-                    Some(quote) => rest.chars().take_while(|c| *c != quote).collect(),
-                    None => rest
-                        .chars()
-                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                        .collect(),
-                };
-                if is_variable_shaped(&name) {
-                    found.insert(canonical(&name).to_owned());
-                }
-            }
-        }
-        for kind in social_types(&text) {
-            found.insert(format!("SOCIAL_{}", kind.to_uppercase()));
-        }
-    }
-    found
-}
-
-/// The quoted members of a `const SOCIAL_TYPES = [...]` declaration, if the file has one.
-fn social_types(text: &str) -> Vec<String> {
-    let Some(at) = text.find("SOCIAL_TYPES") else {
-        return Vec::new();
-    };
-    let rest = &text[at..];
-    let Some(open) = rest.find('[') else {
-        return Vec::new();
-    };
-    let Some(close) = rest[open..].find(']') else {
-        return Vec::new();
-    };
-    rest[open..open + close]
-        .split('\'')
-        .skip(1)
-        .step_by(2)
-        .map(str::to_owned)
-        .collect()
-}
-
 fn sets() -> Vec<(Place, BTreeSet<String>)> {
     vec![
         (Place::EnvExample, env_example()),
         (Place::Readme, readme()),
         (Place::Unraid, unraid()),
-        (Place::NodeCode, node_code()),
     ]
 }
 
@@ -158,7 +103,6 @@ fn label(place: Place) -> &'static str {
         Place::EnvExample => ".env.example",
         Place::Readme => "the README settings table",
         Place::Unraid => "unraid/Darkroom.xml",
-        Place::NodeCode => "server.js / mailer.js",
     }
 }
 
@@ -220,10 +164,8 @@ fn each_reader_finds_a_plausible_number_of_settings() {
     }
 }
 
-/// The variables the rewrite adds (design §1.4) are documented from this change onward, before
-/// the code that reads them lands, so the four sets never diverge again.
 #[test]
-fn the_new_variables_are_documented_already() {
+fn container_and_proxy_settings_are_documented() {
     let found = sets();
     for name in [
         "HSTS_ENABLED",
