@@ -205,33 +205,42 @@ impl Library {
 impl super::manifest::Photo {
     fn sources(&self, path: &str) -> Value {
         let mut sources = Vec::new();
+        let widest = self
+            .variants
+            .iter()
+            .map(|v| self.fit(v.w).0)
+            .max()
+            .unwrap_or(0);
+        let url = format!("/images/{}", encoded(path));
         for format in ["avif", "webp"] {
             let mut candidates = Vec::new();
             let mut last = 0;
+            let mut detail = String::new();
             for v in self.variants.iter().filter(|v| v.format == format) {
                 // Portrait rungs can have identical pixel widths. HTML
                 // descriptors name real pixels and must be unique.
                 let width = self.fit(v.w).0;
                 if width > last {
-                    candidates.push(format!(
-                        "/images/{}?w={}&format={format}&hash={} {width}w",
-                        encoded(path),
-                        v.w,
-                        v.hash
-                    ));
+                    detail = format!("{url}?w={}&format={format}&hash={}", v.w, v.hash);
+                    candidates.push(format!("{detail} {width}w"));
                     last = width;
                 }
             }
-            if !candidates.is_empty() {
-                // Only canonical encoded paths and hex revisions may reach
-                // the viewer's CSS URL, never a curated query or fragment.
-                let detail = format!(
-                    "/images/{}?w=1600&v={}",
-                    encoded(path),
-                    &self.revision(path)[..32]
-                );
-                sources.push(json!({"type":format!("image/{format}"), "srcset":candidates.join(", "), "detail":detail}));
+            // Picture selects a format before considering any widths. A
+            // partial AVIF set must not mask the larger WebP candidates.
+            if last == 0 || (format == "avif" && last < widest) {
+                continue;
             }
+            // For a source inside the largest box, the last step is the
+            // original itself. A larger source still observes the height cap.
+            if last < self.width && self.fit(2400) == (self.width, self.height) {
+                detail = format!("{url}?original&v={}", &self.revision(path)[..32]);
+                candidates.push(format!("{detail} {}w", self.width));
+            }
+            // Only encoded paths and verified hashes reach the viewer's CSS.
+            sources.push(json!({
+                "type":format!("image/{format}"), "srcset":candidates.join(", "), "detail":detail
+            }));
         }
         Value::Array(sources)
     }
@@ -413,5 +422,71 @@ mod tests {
         let mut tile = json!({});
         annotate(&mut tile, "hill--fuller--featured--isolate2.JPG");
         assert_eq!(tile, json!({"alt":"hill2","isolate":true}));
+    }
+}
+
+#[cfg(test)]
+mod responsive_tests {
+    use super::super::{
+        files::Stamp,
+        manifest::{LADDER, Photo, Variant},
+    };
+    use std::io;
+
+    fn ladder(width: u32, webp: u32, avif: u32) -> io::Result<Photo> {
+        let mut photo = Photo {
+            source: Stamp::read(&tempfile::tempfile()?)?,
+            width,
+            height: 124,
+            orientation: 1,
+            variants: vec![],
+        };
+        for w in LADDER {
+            for (format, max) in [("webp", webp), ("avif", avif)] {
+                if w <= max {
+                    photo.variants.push(Variant {
+                        w,
+                        format: format.into(),
+                        file: String::new(),
+                        hash: "ab".repeat(32),
+                        bytes: 1,
+                        stamp: Some(photo.source),
+                    });
+                }
+            }
+        }
+        Ok(photo)
+    }
+
+    #[test]
+    fn partial_avif_cannot_displace_a_larger_webp() -> io::Result<()> {
+        for avif in [0, 400, 800, 1200] {
+            let sources = ladder(2450, 1200, avif)?.sources("photo.png");
+            let primary = &sources[0];
+            let format = if avif == 1200 { "avif" } else { "webp" };
+            assert_eq!(primary["type"], format!("image/{format}"));
+            assert!(primary["srcset"].as_str().expect("set").ends_with(" 1200w"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn viewer_keeps_the_largest_available_detail() -> io::Result<()> {
+        for (width, last, expected) in [
+            (799, 400, "?original"),
+            (1000, 800, "?original"),
+            (2450, 2000, "?w=2000&format=avif"),
+            (2450, 2400, "?w=2400&format=avif"),
+        ] {
+            let sources = ladder(width, last, last)?.sources("photo.png");
+            assert!(
+                sources[0]["detail"]
+                    .as_str()
+                    .expect("detail")
+                    .contains(expected),
+                "{width} {last}"
+            );
+        }
+        Ok(())
     }
 }

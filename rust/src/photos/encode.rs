@@ -7,7 +7,8 @@ use std::{
 };
 
 use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
-use image::{ImageReader, RgbaImage, metadata::Orientation};
+use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage, metadata::Orientation};
+use moxcms::{ColorProfile, DataColorSpace, Layout, ParsingOptions, TransformOptions};
 use rgb::FromSlice;
 use tokio::sync::mpsc;
 
@@ -80,7 +81,7 @@ impl Pipeline {
     pub(crate) fn reconcile(&mut self, library: Arc<Library>, retry: bool) {
         // Don't mark a new source as queued until the index can accept
         // output. A busy producer or missing mount will trigger a rescan.
-        if !library.cache_ready || (!retry && Arc::ptr_eq(&self.library, &library)) {
+        if !library.cache_ready() || (!retry && Arc::ptr_eq(&self.library, &library)) {
             return;
         }
         if retry {
@@ -158,16 +159,34 @@ fn eligible(path: &str, photo: &Photo, w: u32) -> bool {
 fn resize(bytes: &[u8], photo: &Photo, w: u32) -> io::Result<RgbaImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(photo.width.max(photo.height));
-    limits.max_image_height = limits.max_image_width;
-    reader.limits(limits);
-    let mut image = reader.decode().map_err(io::Error::other)?;
+    let raw = if photo.orientation >= 5 {
+        (photo.height, photo.width)
+    } else {
+        (photo.width, photo.height)
+    };
+    limits.max_image_width = Some(raw.0);
+    limits.max_image_height = Some(raw.1);
+    // Bound ancillary data, including compressed PNG profiles. The output
+    // buffer is accounted for separately, as in ImageReader::decode.
+    let mut header_limits = limits.clone();
+    header_limits.max_alloc = Some(16 * 1024 * 1024);
+    reader.limits(header_limits);
+    let mut decoder = reader.into_decoder().map_err(io::Error::other)?;
+    if decoder.dimensions() != raw {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    limits
+        .reserve(decoder.total_bytes())
+        .map_err(io::Error::other)?;
+    decoder.set_limits(limits).map_err(io::Error::other)?;
+    let icc = decoder.icc_profile().map_err(io::Error::other)?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(io::Error::other)?;
     let orientation =
         Orientation::from_exif(photo.orientation).ok_or(io::ErrorKind::InvalidData)?;
     image.apply_orientation(orientation);
-    let source = image.into_rgba8();
-    if source.dimensions() != (photo.width, photo.height) {
-        return Err(io::ErrorKind::InvalidData.into());
+    let mut source = image.into_rgba8();
+    if let Some(profile) = icc {
+        convert_to_srgb(&mut source, &profile)?;
     }
     let (width, height) = photo.fit(w);
     let mut output = RgbaImage::new(width, height);
@@ -179,6 +198,32 @@ fn resize(bytes: &[u8], photo: &Photo, w: u32) -> io::Result<RgbaImage> {
         .resize(&source, &mut output, &options)
         .map_err(io::Error::other)?;
     Ok(output)
+}
+
+// Convert straight-alpha pixels before filtering. Never label unconverted
+// wide-gamut samples as sRGB. An unsupported profile leaves the original.
+fn convert_to_srgb(image: &mut RgbaImage, icc: &[u8]) -> io::Result<()> {
+    let options = ParsingOptions {
+        max_profile_size: 4 * 1024 * 1024,
+        max_allowed_clut_size: 4 * 1024 * 1024,
+        ..ParsingOptions::default()
+    };
+    let profile =
+        ColorProfile::new_from_slice_with_options(icc, options).map_err(io::Error::other)?;
+    if profile.color_space != DataColorSpace::Rgb {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    let transform = profile
+        .create_in_place_transform_8bit(
+            Layout::Rgba,
+            &ColorProfile::new_srgb(),
+            TransformOptions::default(),
+        )
+        .map_err(io::Error::other)?;
+    for block in image.as_mut().chunks_mut(4096 * 4) {
+        transform.transform(block).map_err(io::Error::other)?;
+    }
+    Ok(())
 }
 
 // Pass only the oriented pixel plane. No container metadata is copied.
@@ -308,5 +353,36 @@ mod tests {
                 .any(|j| j.path == "first.png" && j.w == 400 && j.format == "webp")
         );
         Ok(())
+    }
+
+    fn profiled_png(icc: Vec<u8>) -> Vec<u8> {
+        use image::ImageEncoder;
+        let mut bytes = Vec::new();
+        let mut encoder = image::codecs::png::PngEncoder::new(&mut bytes);
+        encoder.set_icc_profile(icc).expect("ICC");
+        let pixels = RgbaImage::from_pixel(800, 32, Rgba([81, 168, 61, 153]));
+        encoder
+            .write_image(&pixels, 800, 32, image::ExtendedColorType::Rgba8)
+            .expect("PNG");
+        bytes
+    }
+
+    #[test]
+    fn convert_display_p3_before_stripping_the_profile() -> io::Result<()> {
+        let bytes = profiled_png(moxcms::ColorProfile::new_display_p3().encode().expect("P3"));
+        let pixels = resize(&bytes, &fixture(800, 32, 1), 400)?;
+        // sharp(p3).rotate().resize(400).raw() on this solid patch.
+        let pixel = pixels.get_pixel(200, 8);
+        for (channel, expected) in pixel.0.into_iter().zip([30, 170, 36, 153]) {
+            assert!(channel.abs_diff(expected) <= 4, "{pixel:?}");
+        }
+        assert_eq!(pixel[3], 153);
+        Ok(())
+    }
+
+    #[test]
+    fn unusable_profile_keeps_the_original() {
+        let bytes = profiled_png(vec![0; 256]);
+        assert!(resize(&bytes, &fixture(800, 32, 1), 400).is_err());
     }
 }

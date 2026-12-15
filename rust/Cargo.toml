@@ -21,6 +21,7 @@ ravif = { version = "0.13", default-features = false }
 rgb = "0.8"
 rayon = "1"
 image-webp = "0.2.5"
+moxcms = { version = "0.8.2", features = ["in_place"] }
 imagesize = { version = "0.14", default-features = false, features = ["gif", "jpeg", "png", "webp", "heif"] }
 ipnet = "2"
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }

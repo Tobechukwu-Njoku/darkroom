@@ -1486,3 +1486,54 @@ async fn watcher_publishes_only_finished_variants_and_repairs_a_missing_rung() -
     watch.abort();
     Ok(())
 }
+
+#[tokio::test]
+async fn between_rungs_keep_native_detail_in_preload_tiles_and_viewer() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    for width in [799, 1000] {
+        image::RgbaImage::new(width, 124)
+            .save(dir.join(format!("{width}--full.png")))
+            .expect("fixture");
+    }
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let watch = tokio::spawn(state.watch(cfg)?);
+    wait_for(&app, "/", "799--full.png?w=400&amp;format=webp").await;
+    wait_for(&app, "/", "1000--full.png?w=800&amp;format=webp").await;
+    for width in [799, 1000] {
+        let page = get(&app, "/").await;
+        let html = page.text();
+        for section in ["class=\"gallery\"", "class=\"viewer\""] {
+            let markup = html.split_once(section).expect("gallery or viewer").1;
+            let candidate = markup
+                .split("<source ")
+                .find(|s| {
+                    s.starts_with("type=")
+                        && s.split_once('>')
+                            .expect("source")
+                            .0
+                            .contains(&format!("{width}--full.png?"))
+                })
+                .expect("responsive source");
+            let srcset = candidate
+                .split_once("srcset=\"")
+                .expect("candidates")
+                .1
+                .split_once('"')
+                .expect("end")
+                .0;
+            assert!(
+                srcset.ends_with(&format!(" {width}w")),
+                "{section}: {srcset}"
+            );
+            assert!(srcset.contains("?original"));
+            if width == 799 {
+                assert!(html.contains(&format!("imagesrcset=\"{srcset}\"")));
+            }
+        }
+    }
+    watch.abort();
+    Ok(())
+}

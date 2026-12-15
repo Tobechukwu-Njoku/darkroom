@@ -117,7 +117,10 @@ The Rust preview serves originals immediately and prepares smaller JPEG, PNG and
 photos in the background as WebP and then AVIF. Requested widths are 400, 800, 1200,
 1600, 2000 and 2400 px with a 2400 px height limit and no enlargement. GIF, AVIF,
 inputs above 128 MiB or 100 megapixels and failed decodes keep their originals.
-Only derivatives have metadata stripped. Remove sensitive metadata before uploading.
+The preview converts supported RGB profiles to sRGB before resizing. If a detected
+profile is unsupported, the preview keeps the original. Tiles and the viewer can also
+use the original for detail between sizes. Only derivatives have metadata stripped.
+Remove sensitive metadata before uploading.
 
 Keep `CACHE_DIR` writable, persistent and separate from `PHOTOS_DIR`. The Rust server
 resumes from `manifest.json`. On first use it removes old Node cache entries directly

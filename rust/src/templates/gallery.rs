@@ -78,6 +78,13 @@ impl<'a> Photo<'a> {
     }
 
     fn tile(&self, style: &str, numbered: bool, sizes: Sizes) -> Html {
+        self.render_tile(style, numbered, sizes, self.n == 1)
+    }
+
+    fn render_tile(&self, style: &str, numbered: bool, sizes: Sizes, hinted: bool) -> Html {
+        // WebKit with scripting enabled fetches a preloaded lazy image twice.
+        // Only potential preload winners in the single gallery list are eager.
+        let loading = if hinted { "eager" } else { "lazy" };
         let attr = sizes_attr(&sizes);
         self.sizes.set(sizes).expect("one tile per photo");
         let alt = text(self.data, "alt");
@@ -87,7 +94,7 @@ impl<'a> Photo<'a> {
                 a.frame id={"tile-" (self.n)} href={"#shot-" (self.n)}
                     aria-label={"View photo " (self.n) @if !alt.is_empty() { ", " (alt) }} {
                     (picture(self.data, &attr, &html! {
-                        img loading="lazy" src=(&self.src) alt=(alt) width=(self.data["w"]) height=(self.data["h"]);
+                        img loading=(loading) src=(&self.src) alt=(alt) width=(self.data["w"]) height=(self.data["h"]);
                     }))
                     @if self.marked { span.ph__tag { "Placeholder" } }
                 }
@@ -106,9 +113,16 @@ impl<'a> Photo<'a> {
         // Share the tile request in that case, upgrading via CSS on open.
         let sizes = sizes_attr(self.sizes.get().expect("rendered tile"));
         let viewer = format!("(scripting: enabled) 100vw, {sizes}");
-        let detail = items(self.data, "sources")
-            .first()
-            .map(|source| format!("--detail:url(\"{}\")", text(source, "detail")));
+        let sources = items(self.data, "sources");
+        let detail = sources.first().map(|first| {
+            let url = text(first, "detail");
+            if sources.len() == 1 || url == text(&sources[1], "detail") {
+                format!("--detail:url(\"{url}\")")
+            } else {
+                let webp = text(&sources[1], "detail");
+                format!("--detail:image-set(url(\"{url}\") type(\"image/avif\"),url(\"{webp}\") type(\"image/webp\"))")
+            }
+        });
         html! {
             div.shot id={"shot-" (n)} tabindex="-1" role="group" aria-label={"Photo " (n) " of " (count)} {
                 a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" { "×" }

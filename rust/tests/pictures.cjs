@@ -12,8 +12,8 @@ const cases = {
   film: [320, 390, 768, 1440],
 };
 
-async function check(browser, layout, width) {
-  const page = await browser.newPage({ viewport: { width, height: 980 }, javaScriptEnabled: false });
+async function check(browser, layout, width, javaScriptEnabled) {
+  const page = await browser.newPage({ viewport: { width, height: 980 }, javaScriptEnabled });
   const requests = [];
   page.on('request', request => requests.push(request.url()));
   await page.goto(new URL('/' + layout, process.argv[2]).href);
@@ -44,10 +44,12 @@ async function check(browser, layout, width) {
     try {
       for (const [layout, widths] of Object.entries(cases)) {
         for (const width of widths) {
-          try {
-            await check(browser, layout, width);
-          } catch (cause) {
-            throw Error(engine.name() + ' ' + layout + ' at ' + width, { cause });
+          for (const scripting of [false, true]) {
+            try {
+              await check(browser, layout, width, scripting);
+            } catch (cause) {
+              throw Error(engine.name() + ' ' + layout + ' at ' + width + ', scripting ' + scripting, { cause });
+            }
           }
         }
       }

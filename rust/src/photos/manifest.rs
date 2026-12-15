@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs::File,
     io::{self, BufReader, Read, Seek, Write},
+    os::unix::fs::MetadataExt,
     path::PathBuf,
 };
 
@@ -99,13 +100,26 @@ struct DecodedWebp {
     size: (u32, u32),
 }
 
+// A bind mount can expose the same directory at unrelated absolute paths.
+// Identify the open directory, not the path used to reach it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct DirectoryId(u64, u64);
+
+impl DirectoryId {
+    fn read(dir: &File) -> io::Result<Self> {
+        let info = dir.metadata()?;
+        Ok(Self(info.dev(), info.ino()))
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Library {
     pub(super) root: PathBuf,
     pub(super) locale: Option<String>,
     pub(super) cache: PathBuf,
     pub(super) photos: Index,
-    pub(super) cache_ready: bool,
+    photo_dirs: BTreeSet<DirectoryId>,
+    cache_id: Option<DirectoryId>,
     pub(super) directories: BTreeMap<String, Vec<(String, Entry)>>,
     incomplete: BTreeSet<String>,
     decoded: VecDeque<DecodedWebp>,
@@ -210,6 +224,7 @@ impl Library {
                 incomplete.insert(folder);
                 continue;
             };
+            library.photo_dirs.insert(DirectoryId::read(&dir)?);
             let child = |name: &str| {
                 if folder.is_empty() {
                     name.to_owned()
@@ -259,20 +274,27 @@ impl Library {
                 .any(|(i, _)| self.incomplete.contains(&path[..i]))
     }
 
+    pub(super) fn cache_ready(&self) -> bool {
+        self.cache_id.is_some()
+    }
+
     fn reconcile(&mut self, writes: Option<&super::Writes>) -> io::Result<()> {
+        self.cache_id = None;
         std::fs::create_dir_all(&self.cache)?;
+        let cache = files::root(&self.cache)?;
+        let id = DirectoryId::read(&cache)?;
         // Never treat uploaded photographs as cache entries (or recursively
         // discover our own outputs) on an overlapping mount.
-        if self
-            .cache
-            .canonicalize()?
-            .starts_with(self.root.canonicalize()?)
+        if self.photo_dirs.contains(&id)
+            || self
+                .cache
+                .canonicalize()?
+                .starts_with(self.root.canonicalize()?)
         {
             return Err(io::Error::other(
                 "cache must be outside the photos directory",
             ));
         }
-        let cache = files::root(&self.cache)?;
         // All producers take this same exclusive directory lock before reading
         // the latest index, through atomic replacement and cleanup. Locking the
         // manifest inode itself would lose exclusion on rename. Never wait on
@@ -334,7 +356,7 @@ impl Library {
                 photo.variants = record.variants;
             }
         }
-        self.cache_ready = true;
+        self.cache_id = Some(id);
         for key in obsolete {
             // A rejected corrupt variant is no longer listed. Derive the finite
             // set of owned names, never a pathname supplied by the manifest.
@@ -638,6 +660,11 @@ pub(super) fn publish(
 ) -> io::Result<()> {
     let photo = &library.photos[path];
     let cache = files::root(&library.cache)?;
+    // A replacement directory may even carry a copy of the manifest.
+    // Only publish through the directory this generation reconciled.
+    if Some(DirectoryId::read(&cache)?) != library.cache_id {
+        return Err(io::Error::other("photo cache changed during encoding"));
+    }
     cache.lock()?;
     let (stamp, mut disk) = read_disk(&cache)?;
     let Some(record) = disk

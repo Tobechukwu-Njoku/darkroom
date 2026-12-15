@@ -859,7 +859,50 @@ fn overlapping_cache_cannot_sweep_originals() -> io::Result<()> {
     let original = cfg.cache_dir.join(format!("{}.webp", "a".repeat(32)));
     disk::write(&original, SMALL)?;
     let library = Library::scan(&cfg, None, None)?;
-    assert!(!library.cache_ready);
+    assert!(!library.cache_ready());
     assert_eq!(disk::read(original)?, SMALL);
+    Ok(())
+}
+
+#[test]
+fn cache_alias_cannot_sweep_a_discovered_directory() -> io::Result<()> {
+    for folder in ["", "featured", "nested/film"] {
+        let root = tempfile::tempdir()?;
+        let (cfg, _) = crate::startup_at(&Env::empty(), root.path()).expect("config");
+        let dir = cfg.photos_dir.join(folder);
+        disk::create_dir_all(&dir)?;
+        let name = format!("{}.webp", "f".repeat(32));
+        disk::write(dir.join(&name), SMALL)?;
+        let mut library = Library::scan(&cfg, None, None)?;
+        // Present the same directory under an unrelated absolute path,
+        // without requiring permission to create bind mounts in CI.
+        disk::rename(&dir, root.path().join("alias"))?;
+        disk::create_dir_all(&dir)?;
+        library.cache = root.path().join("alias");
+        let result = library.reconcile(None);
+        assert_eq!(disk::read(library.cache.join(name))?, SMALL);
+        assert!(!library.cache.join(INDEX).exists());
+        assert!(result.is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn cache_alias_cannot_receive_an_in_flight_variant() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (cfg, library, _) = warm(root.path())?;
+    let saved = disk::read(cfg.cache_dir.join(INDEX))?;
+    disk::rename(&cfg.cache_dir, root.path().join("old-cache"))?;
+    disk::create_dir(&cfg.cache_dir)?;
+    disk::write(cfg.cache_dir.join(INDEX), &saved)?;
+    let name = format!(
+        "v3-{}-2000.webp",
+        source_key(PATH, library.photos[PATH].source)
+    );
+    let original = cfg.cache_dir.join(name);
+    disk::write(&original, SMALL)?;
+    let _ = publish(&library, PATH, 2000, "webp", LARGE);
+    assert_eq!(disk::read(original)?.len(), SMALL.len());
+    assert_eq!(disk::read(cfg.cache_dir.join(INDEX))?, saved);
     Ok(())
 }

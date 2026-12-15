@@ -415,6 +415,7 @@ dependencies = [
  "mailparse",
  "markup5ever_rcdom",
  "maud",
+ "moxcms",
  "notify",
  "percent-encoding",
  "png",

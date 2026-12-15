@@ -157,7 +157,9 @@ fn wall(photos: &[Photo], weighted: bool, winners: &mut Vec<usize>) -> Html {
     html! {
         div.wall.compact[!weighted && photos.len()<=4] {
             div.pack style=(heights) {
-                @for ((photo,style),sizes) in photos.iter().zip(styles).zip(sizes) { (photo.tile(&style,false,sizes)) }
+                @for ((photo,style),sizes) in photos.iter().zip(styles).zip(sizes) {
+                    (photo.render_tile(&style,false,sizes,winners.contains(&(photo.n-1))))
+                }
             }
         }
     }
