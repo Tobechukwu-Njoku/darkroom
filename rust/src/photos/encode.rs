@@ -156,6 +156,8 @@ fn eligible(path: &str, photo: &Photo, w: u32) -> bool {
         })
 }
 
+const MAX_PROFILE: usize = 4 * 1024 * 1024;
+
 fn resize(bytes: &[u8], photo: &Photo, w: u32) -> io::Result<RgbaImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
@@ -171,6 +173,7 @@ fn resize(bytes: &[u8], photo: &Photo, w: u32) -> io::Result<RgbaImage> {
     let mut header_limits = limits.clone();
     header_limits.max_alloc = Some(16 * 1024 * 1024);
     reader.limits(header_limits);
+    let webp = reader.format() == Some(image::ImageFormat::WebP);
     let mut decoder = reader.into_decoder().map_err(io::Error::other)?;
     if decoder.dimensions() != raw {
         return Err(io::ErrorKind::InvalidData.into());
@@ -179,7 +182,19 @@ fn resize(bytes: &[u8], photo: &Photo, w: u32) -> io::Result<RgbaImage> {
         .reserve(decoder.total_bytes())
         .map_err(io::Error::other)?;
     decoder.set_limits(limits).map_err(io::Error::other)?;
-    let icc = decoder.icc_profile().map_err(io::Error::other)?;
+    let icc = if webp {
+        // image 0.25 does not forward Limits to image-webp's metadata
+        // reader. Bound the declared ICCP length before it allocates.
+        let mut metadata =
+            image_webp::WebPDecoder::new(Cursor::new(bytes)).map_err(io::Error::other)?;
+        metadata.set_memory_limit(MAX_PROFILE);
+        metadata.icc_profile().map_err(|error| match error {
+            image_webp::DecodingError::MemoryLimitExceeded => io::ErrorKind::FileTooLarge.into(),
+            other => io::Error::other(other),
+        })?
+    } else {
+        decoder.icc_profile().map_err(io::Error::other)?
+    };
     let mut image = DynamicImage::from_decoder(decoder).map_err(io::Error::other)?;
     let orientation =
         Orientation::from_exif(photo.orientation).ok_or(io::ErrorKind::InvalidData)?;
@@ -204,7 +219,7 @@ fn resize(bytes: &[u8], photo: &Photo, w: u32) -> io::Result<RgbaImage> {
 // wide-gamut samples as sRGB. An unsupported profile leaves the original.
 fn convert_to_srgb(image: &mut RgbaImage, icc: &[u8]) -> io::Result<()> {
     let options = ParsingOptions {
-        max_profile_size: 4 * 1024 * 1024,
+        max_profile_size: MAX_PROFILE,
         max_allowed_clut_size: 4 * 1024 * 1024,
         ..ParsingOptions::default()
     };
@@ -384,5 +399,34 @@ mod tests {
     fn unusable_profile_keeps_the_original() {
         let bytes = profiled_png(vec![0; 256]);
         assert!(resize(&bytes, &fixture(800, 32, 1), 400).is_err());
+    }
+
+    #[test]
+    fn webp_bounds_the_declared_profile_before_reading_it() -> io::Result<()> {
+        use image::ImageEncoder;
+        let mut bytes = Vec::new();
+        let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut bytes);
+        let profile = ColorProfile::new_display_p3().encode().expect("P3");
+        encoder.set_icc_profile(profile).expect("ICC");
+        let pixels = RgbaImage::from_pixel(800, 32, Rgba([81, 168, 61, 153]));
+        encoder
+            .write_image(&pixels, 800, 32, image::ExtendedColorType::Rgba8)
+            .expect("WebP");
+        let photo = fixture(800, 32, 1);
+        let output = resize(&bytes, &photo, 400)?;
+        let pixel = output.get_pixel(200, 8);
+        assert!(pixel[0].abs_diff(30) <= 4, "{pixel:?}");
+        assert_eq!(pixel[3], 153);
+
+        // No profile payload follows the new header. A read would hit EOF.
+        let tag = bytes.windows(4).position(|b| b == b"ICCP").expect("chunk");
+        bytes[tag..tag + 4].copy_from_slice(b"JUNK");
+        bytes.extend_from_slice(b"ICCP");
+        bytes.extend_from_slice(&(4 * 1024 * 1024 + 1_u32).to_le_bytes());
+        let length = u32::try_from(bytes.len() - 8).expect("small fixture");
+        bytes[4..8].copy_from_slice(&length.to_le_bytes());
+        let err = resize(&bytes, &photo, 400).expect_err("oversized ICC");
+        assert_eq!(err.kind(), io::ErrorKind::FileTooLarge, "{err}");
+        Ok(())
     }
 }

@@ -879,7 +879,8 @@ fn cache_alias_cannot_sweep_a_discovered_directory() -> io::Result<()> {
         disk::rename(&dir, root.path().join("alias"))?;
         disk::create_dir_all(&dir)?;
         library.cache = root.path().join("alias");
-        let result = library.reconcile(None);
+        let photos = DirectoryId::read(&files::root(&cfg.photos_dir)?)?;
+        let result = library.reconcile(None, photos, true, None);
         assert_eq!(disk::read(library.cache.join(name))?, SMALL);
         assert!(!library.cache.join(INDEX).exists());
         assert!(result.is_err());
@@ -904,5 +905,61 @@ fn cache_alias_cannot_receive_an_in_flight_variant() -> io::Result<()> {
     let _ = publish(&library, PATH, 2000, "webp", LARGE);
     assert_eq!(disk::read(original)?.len(), SMALL.len());
     assert_eq!(disk::read(cfg.cache_dir.join(INDEX))?, saved);
+    Ok(())
+}
+
+#[test]
+fn incomplete_inventory_defers_new_and_replaced_caches_until_recovery() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (cfg, _) = crate::startup_at(&Env::empty(), root.path()).expect("config");
+    let events = cfg.photos_dir.join("events");
+    disk::create_dir_all(events.join("featured"))?;
+    disk::write(cfg.photos_dir.join("sibling.png"), TALL)?;
+    disk::set_permissions(&events, disk::Permissions::from_mode(0o100))?;
+    let partial = Library::scan(&cfg, None, None)?;
+    assert!(partial.photos.contains_key("sibling.png"));
+    assert!(!partial.cache_ready());
+    assert!(!cfg.cache_dir.exists());
+
+    disk::set_permissions(&events, disk::Permissions::from_mode(0o700))?;
+    let verified = Library::scan(&cfg, Some(&partial), None)?;
+    assert!(verified.cache_ready());
+    disk::rename(&cfg.cache_dir, root.path().join("old-cache"))?;
+    // An unrelated mount path cannot establish that this is a distinct
+    // directory while a subtree is hidden. Even a prior approval is stale.
+    disk::create_dir(&cfg.cache_dir)?;
+    let original = cfg.cache_dir.join(format!("{}.webp", "f".repeat(32)));
+    disk::write(&original, SMALL)?;
+    disk::set_permissions(&events, disk::Permissions::from_mode(0o100))?;
+    let blocked = Library::scan(&cfg, Some(&verified), None)?;
+    disk::set_permissions(&events, disk::Permissions::from_mode(0o700))?;
+    assert!(!blocked.cache_ready());
+    assert_eq!(disk::read(&original)?, SMALL);
+    assert!(!cfg.cache_dir.join(INDEX).exists());
+    assert!(publish(&blocked, "sibling.png", 400, "webp", SMALL).is_err());
+
+    let recovered = Library::scan(&cfg, Some(&blocked), None)?;
+    assert!(recovered.cache_ready());
+    assert!(!original.exists());
+    assert!(cfg.cache_dir.join(INDEX).is_file());
+    Ok(())
+}
+
+#[test]
+fn unreadable_regular_photo_does_not_block_initial_cache_verification() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (cfg, _) = crate::startup_at(&Env::empty(), root.path()).expect("config");
+    disk::create_dir_all(&cfg.photos_dir)?;
+    let bad = cfg.photos_dir.join("unreadable.png");
+    disk::write(&bad, TALL)?;
+    disk::set_permissions(&bad, disk::Permissions::from_mode(0o000))?;
+    disk::write(cfg.photos_dir.join("sibling.png"), TALL)?;
+    let library = Library::scan(&cfg, None, None)?;
+    assert!(library.cache_ready());
+    assert!(
+        read_index(&files::root(&cfg.cache_dir)?)?
+            .1
+            .contains_key("sibling.png")
+    );
     Ok(())
 }

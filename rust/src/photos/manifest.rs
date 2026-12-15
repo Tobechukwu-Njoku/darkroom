@@ -112,6 +112,12 @@ impl DirectoryId {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Mounts {
+    photos: DirectoryId,
+    cache: DirectoryId,
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Library {
     pub(super) root: PathBuf,
@@ -119,7 +125,8 @@ pub(crate) struct Library {
     pub(super) cache: PathBuf,
     pub(super) photos: Index,
     photo_dirs: BTreeSet<DirectoryId>,
-    cache_id: Option<DirectoryId>,
+    verified: Option<Mounts>,
+    ready: bool,
     pub(super) directories: BTreeMap<String, Vec<(String, Entry)>>,
     incomplete: BTreeSet<String>,
     decoded: VecDeque<DecodedWebp>,
@@ -212,6 +219,9 @@ impl Library {
             }
             Err(e) => return Err(e),
         };
+        // A failed photo probe leaves the directory inventory intact. An
+        // unclassified entry or unreadable directory may hide a cache alias.
+        let mut complete = true;
         let incomplete = &mut library.incomplete;
         let mut pending = vec![String::new()];
         while let Some(folder) = pending.pop() {
@@ -221,6 +231,7 @@ impl Library {
                 files::subdirectory(&root, &folder)
             };
             let Ok(dir) = dir else {
+                complete = false;
                 incomplete.insert(folder);
                 continue;
             };
@@ -233,8 +244,10 @@ impl Library {
                 }
             };
             let Ok(entries) = files::visible(&dir, |name| {
+                complete = false;
                 incomplete.insert(child(name));
             }) else {
+                complete = false;
                 incomplete.insert(folder);
                 continue;
             };
@@ -257,7 +270,12 @@ impl Library {
             library.directories.insert(folder, entries);
         }
         if !incomplete.contains("")
-            && let Err(error) = library.reconcile(writes)
+            && let Err(error) = library.reconcile(
+                writes,
+                DirectoryId::read(&root)?,
+                complete,
+                previous.and_then(|p| p.verified),
+            )
         {
             // discover retained only variants verified for the same source.
             // Serving also checks each open variant against its verified stamp.
@@ -275,14 +293,31 @@ impl Library {
     }
 
     pub(super) fn cache_ready(&self) -> bool {
-        self.cache_id.is_some()
+        self.ready
     }
 
-    fn reconcile(&mut self, writes: Option<&super::Writes>) -> io::Result<()> {
-        self.cache_id = None;
-        std::fs::create_dir_all(&self.cache)?;
+    fn reconcile(
+        &mut self,
+        writes: Option<&super::Writes>,
+        photos: DirectoryId,
+        complete: bool,
+        previous: Option<Mounts>,
+    ) -> io::Result<()> {
+        self.ready = false;
+        self.verified = None;
+        // On a partial scan only an already verified pair can reconcile
+        // healthy siblings. Never create a directory to test its identity.
+        if complete {
+            std::fs::create_dir_all(&self.cache)?;
+        } else if previous.is_none() {
+            return Ok(());
+        }
         let cache = files::root(&self.cache)?;
         let id = DirectoryId::read(&cache)?;
+        let mounts = Mounts { photos, cache: id };
+        if !complete && previous != Some(mounts) {
+            return Ok(());
+        }
         // Never treat uploaded photographs as cache entries (or recursively
         // discover our own outputs) on an overlapping mount.
         if self.photo_dirs.contains(&id)
@@ -295,6 +330,9 @@ impl Library {
                 "cache must be outside the photos directory",
             ));
         }
+        // Keep verification across lock contention, but only authorize
+        // workers once this scan has reconciled the manifest.
+        self.verified = Some(mounts);
         // All producers take this same exclusive directory lock before reading
         // the latest index, through atomic replacement and cleanup. Locking the
         // manifest inode itself would lose exclusion on rename. Never wait on
@@ -356,7 +394,7 @@ impl Library {
                 photo.variants = record.variants;
             }
         }
-        self.cache_id = Some(id);
+        self.ready = true;
         for key in obsolete {
             // A rejected corrupt variant is no longer listed. Derive the finite
             // set of owned names, never a pathname supplied by the manifest.
@@ -662,7 +700,12 @@ pub(super) fn publish(
     let cache = files::root(&library.cache)?;
     // A replacement directory may even carry a copy of the manifest.
     // Only publish through the directory this generation reconciled.
-    if Some(DirectoryId::read(&cache)?) != library.cache_id {
+    let root = files::root(&library.root)?;
+    let mounts = Mounts {
+        photos: DirectoryId::read(&root)?,
+        cache: DirectoryId::read(&cache)?,
+    };
+    if !library.ready || Some(mounts) != library.verified {
         return Err(io::Error::other("photo cache changed during encoding"));
     }
     cache.lock()?;
@@ -683,7 +726,7 @@ pub(super) fn publish(
         return Ok(());
     }
     let file = format!("v3-{}-{w}.{format}", source_key(path, photo.source));
-    if Stamp::read(&files::source(&library.root, path)?)? != photo.source {
+    if Stamp::read(&files::relative(&root, path)?)? != photo.source {
         return Ok(());
     }
     // A crash between renames leaves a complete but unlisted file. A
