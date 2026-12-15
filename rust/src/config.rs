@@ -101,6 +101,8 @@ pub struct Config {
     pub config_dir: PathBuf,
     /// `CACHE_DIR`, resolved against the working directory.
     pub cache_dir: PathBuf,
+    /// Maximum number of low-priority image workers.
+    pub encode_concurrency: usize,
     /// `SITE_NAME`.
     pub site_name: String,
     /// `SITE_SLOGAN`.
@@ -206,6 +208,12 @@ impl Config {
             photo_locale: env.process_locale().map(str::to_owned),
             config_dir: resolve_dir(env.get_or_empty("CONFIG_DIR"), app_root, "config"),
             cache_dir: resolve_dir(env.get_or_empty("CACHE_DIR"), app_root, ".cache"),
+            encode_concurrency: env
+                .get("ENCODE_CONCURRENCY", "2")
+                .parse::<isize>()
+                .unwrap_or(2)
+                .clamp(1, 8)
+                .unsigned_abs(),
             site_name: env.get("SITE_NAME", "[Your Name]").to_owned(),
             site_slogan: env.get_or_empty("SITE_SLOGAN").to_owned(),
             about_bio: env.get("ABOUT_BIO", DEFAULT_BIO).to_owned(),
@@ -420,6 +428,17 @@ mod tests {
     use super::*;
 
     const KNOWN: [&str; 6] = ["featured", "fauna", "people", "landscape", "urban", "film"];
+
+    #[test]
+    fn bounded_encoding() {
+        assert_eq!(config(&[]).encode_concurrency, 2);
+        for (value, workers) in [("0", 1), ("-1", 1), ("3", 3), ("999", 8), ("many", 2)] {
+            assert_eq!(
+                config(&[("ENCODE_CONCURRENCY", value)]).encode_concurrency,
+                workers
+            );
+        }
+    }
 
     fn config(pairs: &[(&str, &str)]) -> Config {
         let mut env = Env::empty();

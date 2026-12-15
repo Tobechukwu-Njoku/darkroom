@@ -1,6 +1,6 @@
 //! All distances are percentages of the wall width. CSS picks one geometry
 //! per breakpoint without moving or duplicating any photo link.
-use super::{Photo, hint};
+use super::{Photo, fixed, slot};
 use maud::{Html, html};
 use std::fmt::Write;
 
@@ -104,7 +104,7 @@ fn fauna(photos: &[Photo], tracks: usize, gap: f64) -> Wall {
     }
 }
 
-fn wall(photos: &[Photo], weighted: bool, preload: &mut Html) -> Html {
+fn wall(photos: &[Photo], weighted: bool, winners: &mut Vec<usize>) -> Html {
     // Representative visible depths below the introduction in wall-width units.
     let breakpoints = if weighted {
         [
@@ -123,7 +123,7 @@ fn wall(photos: &[Photo], weighted: bool, preload: &mut Html) -> Html {
     };
     let mut heights = String::new();
     let mut styles = vec![String::new(); photos.len()];
-    let mut winners = Vec::new();
+    let mut sizes = vec![Vec::new(); photos.len()];
     for (i, (min, tracks, gap, depth)) in breakpoints.into_iter().enumerate() {
         let packed = if weighted {
             featured(photos, tracks, gap)
@@ -131,7 +131,13 @@ fn wall(photos: &[Photo], weighted: bool, preload: &mut Html) -> Html {
             fauna(photos, tracks, gap)
         };
         write!(heights, "--h{i}:{:.6}cqw;", packed.height).expect("string");
-        for (style, t) in styles.iter_mut().zip(&packed.tiles) {
+        for ((style, sizes), t) in styles.iter_mut().zip(&mut sizes).zip(&packed.tiles) {
+            let size = if !weighted && photos.len() <= 4 && min >= 1500 {
+                format!("{:.2}px", t.width * 10.8)
+            } else {
+                slot(t.width)
+            };
+            sizes.push((min, size));
             write!(
                 style,
                 "--x{i}:{:.6}%;--y{i}:{:.6}cqw;--w{i}:{:.6}%;",
@@ -145,34 +151,21 @@ fn wall(photos: &[Photo], weighted: bool, preload: &mut Html) -> Html {
                 .rev()
                 .max_by(|&a, &b| area(&packed.tiles[a]).total_cmp(&area(&packed.tiles[b])))
                 .expect("nonempty run");
-            if winners.last().is_none_or(|&(_, last)| last != winner) {
-                winners.push((min, winner));
-            }
+            winners.push(winner);
         }
-    }
-    if winners.len() > 1 {
-        *preload = html! {
-            @for (i,&(min,winner)) in winners.iter().enumerate() {
-                @let media = match winners.get(i+1) {
-                    Some((max,_)) => format!("({min}px <= width < {max}px)"),
-                    None => format!("(min-width: {min}px)"),
-                };
-                (hint(&photos[winner],Some(&media)))
-            }
-        };
-    } else if let Some(&(_, winner)) = winners.first() {
-        *preload = hint(&photos[winner], None);
     }
     html! {
         div.wall.compact[!weighted && photos.len()<=4] {
             div.pack style=(heights) {
-                @for (photo,style) in photos.iter().zip(styles) { (photo.tile(&style,false)) }
+                @for ((photo,style),sizes) in photos.iter().zip(styles).zip(sizes) {
+                    (photo.render_tile(&style,false,sizes,winners.contains(&(photo.n-1))))
+                }
             }
         }
     }
 }
 
-pub(super) fn render(photos: &[Photo], weighted: bool, preload: &mut Html) -> Html {
+pub(super) fn render(photos: &[Photo], weighted: bool, winners: &mut Vec<usize>) -> Html {
     let explicit = photos.iter().any(|p| p.data["full"] == true);
     let mut landscapes = 0_usize;
     let full: Vec<_> = photos
@@ -193,9 +186,9 @@ pub(super) fn render(photos: &[Photo], weighted: bool, preload: &mut Html) -> Ht
         div.masonry.featured[weighted].fauna[!weighted] {
             @for run in photos.chunk_by(|a,b| !is_break(a) && !is_break(b)) {
                 @if is_break(&run[0]) {
-                    div.full { (run[0].tile("",false)) }
+                    div.full { (run[0].tile("",false,fixed("100vw"))) }
                 } @else {
-                    (wall(run,weighted,preload))
+                    (wall(run,weighted,winners))
                 }
             }
         }

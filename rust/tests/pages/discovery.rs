@@ -566,6 +566,13 @@ async fn partial_ladder_survives_restart_and_never_requires_encoding() -> std::i
     fs::remove_file(&first)?;
     symlink(root.path().join("photos").join(path), &first)?;
     assert_eq!(get(&app, "/images/featured/tall.png?w=1").await.body, LARGE);
+    let expired_url = format!(
+        "/images/featured/tall.png?w=400&format=webp&hash={}",
+        hash(SMALL)
+    );
+    let fallback = get(&app, &expired_url).await;
+    assert_eq!(fallback.body, LARGE);
+    assert_eq!(fallback.headers["cache-control"], "no-store");
     let last = cfg.cache_dir.join(format!("v3-{key}-2000.webp"));
     fs::write(&last, vec![0; LARGE.len()])?;
     assert_eq!(get(&app, "/images/featured/tall.png?w=1").await.body, TALL);
@@ -604,7 +611,7 @@ async fn untrusted_manifest_cannot_select_or_prune_an_unrelated_file() -> std::i
     fs::remove_file(dir.join("tall.png"))?;
     refresh(root.path(), &state);
     assert_eq!(fs::read(outside)?, SMALL);
-    assert_eq!(index(&cfg), json!({}));
+    assert_eq!(index(&cfg), json!({".v2-swept":true}));
     Ok(())
 }
 
@@ -1150,7 +1157,13 @@ async fn check_curated_overwrite(
         fs::write(dir.join("ready.txt"), "ready")?;
         wait_for(&app, "/images/featured/", "ready.txt").await;
         let initial = get(&app, "/").await;
-        assert_eq!(initial.text().matches(&versioned).count(), 3);
+        // The warm preload and both pictures share a typed candidate.
+        let candidate = format!("{url}?w=1600&amp;format=webp&amp;hash={} 32w", hash(data));
+        let initial_html = initial.text();
+        let preload = format!("imagesrcset=\"{candidate}\"");
+        let source = format!(" srcset=\"{candidate}\"");
+        assert!(initial_html.contains(&preload));
+        assert_eq!(initial_html.matches(&source).count(), 2);
         assert!(
             initial
                 .text()
@@ -1222,12 +1235,13 @@ async fn producer_unlock_needs_no_second_notification() -> std::io::Result<()> {
     fs::write(cfg.cache_dir.join(&file), SMALL)?;
     photo["variants"] =
         json!([{"file":file,"w":400,"hash":hash(SMALL),"bytes":SMALL.len(),"format":"webp"}]);
+    // The external producer owns the slot before the background queue starts.
+    let lock = fs::File::open(&cfg.cache_dir)?;
+    lock.lock()?;
     let task = tokio::spawn(state.watch(cfg.clone())?);
     fs::write(dir.join("ready.txt"), "ready")?;
     wait_for(&app, "/images/featured/", "ready.txt").await;
     let old = get(&app, "/").await;
-    let lock = fs::File::open(&cfg.cache_dir)?;
-    lock.lock()?;
     let staged = root.path().join("next");
     fs::write(&staged, serde_json::to_vec(&manifest)?)?;
     fs::rename(staged, cfg.cache_dir.join("manifest.json"))?;
@@ -1378,5 +1392,148 @@ async fn streamed_original_rejects_restored_mtime_edits_even_across_unlink() -> 
             "an edited chunk must never be emitted, unlink before edit {detach:?}"
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn watcher_publishes_only_finished_variants_and_repairs_a_missing_rung() -> std::io::Result<()>
+{
+    use image::{ImageEncoder, codecs::png::PngEncoder};
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let path = "featured/edge.png";
+    let mut image = Vec::new();
+    let mut encoder = PngEncoder::new(&mut image);
+    let mut exif = oriented(6)[12..38].to_vec();
+    exif.extend_from_slice(b"PrivateGPSMarker");
+    encoder.set_exif_metadata(exif).expect("PNG EXIF");
+    let pixels = image::RgbaImage::from_fn(16, 420, |x, _| {
+        image::Rgba([255, 0, 0, u8::try_from(x * 17).expect("alpha")])
+    });
+    encoder
+        .write_image(&pixels, 16, 420, image::ExtendedColorType::Rgba8)
+        .expect("PNG");
+    fs::write(dir.join("edge.png"), &image)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let cold = get(&app, "/").await;
+    assert!(!cold.text().contains("imagesrcset="));
+    assert_eq!(
+        get(&app, "/images/featured/edge.png?w=400")
+            .await
+            .body
+            .as_ref(),
+        image
+    );
+    assert_eq!(index(&cfg)[path]["variants"], json!([]));
+    let watch = tokio::spawn(state.watch(cfg.clone())?);
+    wait_for(&app, "/", "format=webp").await;
+    wait_for(&app, "/", "format=avif").await;
+    let page = get(&app, "/").await;
+    assert_ne!(cold.tag(), page.tag());
+    assert_eq!(get(&app, "/healthz").await.code, 200);
+    let html = page.text();
+    assert!(html.contains(r#"as="image" type="image/avif""#));
+    assert!(html.contains(r#"width="420" height="16""#));
+    let picture = html.split_once("id=\"tile-1\"").expect("tile").1;
+    assert!(
+        picture.find("<source type=\"image/avif\"").expect("AVIF")
+            < picture.find("<source type=\"image/webp\"").expect("WebP")
+    );
+    let manifest = index(&cfg);
+    let variants = manifest[path]["variants"].as_array().expect("ladder");
+    assert_eq!(variants.len(), 2);
+    for v in variants {
+        let format = v["format"].as_str().expect("format");
+        let hash = v["hash"].as_str().expect("hash");
+        let url = format!("/images/{path}?w=400&format={format}&hash={hash}");
+        assert!(html.contains(&format!("{} 400w", url.replace('&', "&amp;"))));
+        let response = get(&app, &url).await;
+        assert_eq!(response.headers["content-type"], format!("image/{format}"));
+        assert_eq!(
+            response.headers["cache-control"],
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(response.tag(), format!("\"{hash}\""));
+        assert!(
+            !response
+                .body
+                .windows(4)
+                .any(|b| b.eq_ignore_ascii_case(b"exif"))
+        );
+        assert!(!response.body.windows(16).any(|b| b == b"PrivateGPSMarker"));
+        let size = imagesize::blob_size(&response.body).expect("oriented output");
+        assert_eq!((size.width, size.height), (400, 15));
+    }
+    let original = get(&app, "/images/featured/edge.png?original&w=400").await;
+    assert_eq!(original.body.as_ref(), image);
+    let file = cfg
+        .cache_dir
+        .join(variants[0]["file"].as_str().expect("file"));
+    fs::remove_file(&file)?;
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            let repaired = get(&app, "/images/featured/edge.png?w=400").await;
+            if repaired.headers["content-type"] == "image/webp" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .expect("background repair");
+    watch.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn between_rungs_keep_native_detail_in_preload_tiles_and_viewer() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    for width in [799, 1000] {
+        image::RgbaImage::new(width, 124)
+            .save(dir.join(format!("{width}--full.png")))
+            .expect("fixture");
+    }
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let watch = tokio::spawn(state.watch(cfg)?);
+    wait_for(&app, "/", "799--full.png?w=400&amp;format=webp").await;
+    wait_for(&app, "/", "1000--full.png?w=800&amp;format=webp").await;
+    for width in [799, 1000] {
+        let page = get(&app, "/").await;
+        let html = page.text();
+        for section in ["class=\"gallery\"", "class=\"viewer\""] {
+            let markup = html.split_once(section).expect("gallery or viewer").1;
+            let candidate = markup
+                .split("<source ")
+                .find(|s| {
+                    s.starts_with("type=")
+                        && s.split_once('>')
+                            .expect("source")
+                            .0
+                            .contains(&format!("{width}--full.png?"))
+                })
+                .expect("responsive source");
+            let srcset = candidate
+                .split_once("srcset=\"")
+                .expect("candidates")
+                .1
+                .split_once('"')
+                .expect("end")
+                .0;
+            assert!(
+                srcset.ends_with(&format!(" {width}w")),
+                "{section}: {srcset}"
+            );
+            assert!(srcset.contains("?original"));
+            if width == 799 {
+                assert!(html.contains(&format!("imagesrcset=\"{srcset}\"")));
+            }
+        }
+    }
+    watch.abort();
     Ok(())
 }

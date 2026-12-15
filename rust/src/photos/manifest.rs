@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs::File,
     io::{self, BufReader, Read, Seek, Write},
+    os::unix::fs::MetadataExt,
     path::PathBuf,
 };
 
@@ -62,7 +63,7 @@ impl Photo {
 
     // The ladder label is the requested box width. On a tall portrait
     // the height cap can shrink even a source narrower than the label.
-    fn fit(&self, w: u32) -> (u32, u32) {
+    pub(super) fn fit(&self, w: u32) -> (u32, u32) {
         let h = w.max(2400);
         let scaled = |side: u32, limit: u32, original: u32| {
             let n = u64::from(side) * u64::from(limit) + u64::from(original / 2);
@@ -82,6 +83,15 @@ impl Photo {
 
 type Index = BTreeMap<String, Photo>;
 
+// Keep the existing top-level photo keys. Dotfiles can never be gallery paths.
+#[derive(Default, Serialize, Deserialize)]
+struct DiskIndex {
+    #[serde(default, rename = ".v2-swept")]
+    swept: bool,
+    #[serde(flatten)]
+    photos: Index,
+}
+
 // Only successful WebP decodes. A removed rung retains no path or serving
 // authority here. Re-admission always hashes the newly opened file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,12 +100,33 @@ struct DecodedWebp {
     size: (u32, u32),
 }
 
+// A bind mount can expose the same directory at unrelated absolute paths.
+// Identify the open directory, not the path used to reach it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct DirectoryId(u64, u64);
+
+impl DirectoryId {
+    fn read(dir: &File) -> io::Result<Self> {
+        let info = dir.metadata()?;
+        Ok(Self(info.dev(), info.ino()))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Mounts {
+    photos: DirectoryId,
+    cache: DirectoryId,
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Library {
     pub(super) root: PathBuf,
     pub(super) locale: Option<String>,
     pub(super) cache: PathBuf,
     pub(super) photos: Index,
+    photo_dirs: BTreeSet<DirectoryId>,
+    verified: Option<Mounts>,
+    ready: bool,
     pub(super) directories: BTreeMap<String, Vec<(String, Entry)>>,
     incomplete: BTreeSet<String>,
     decoded: VecDeque<DecodedWebp>,
@@ -188,6 +219,9 @@ impl Library {
             }
             Err(e) => return Err(e),
         };
+        // A failed photo probe leaves the directory inventory intact. An
+        // unclassified entry or unreadable directory may hide a cache alias.
+        let mut complete = true;
         let incomplete = &mut library.incomplete;
         let mut pending = vec![String::new()];
         while let Some(folder) = pending.pop() {
@@ -197,9 +231,11 @@ impl Library {
                 files::subdirectory(&root, &folder)
             };
             let Ok(dir) = dir else {
+                complete = false;
                 incomplete.insert(folder);
                 continue;
             };
+            library.photo_dirs.insert(DirectoryId::read(&dir)?);
             let child = |name: &str| {
                 if folder.is_empty() {
                     name.to_owned()
@@ -208,8 +244,10 @@ impl Library {
                 }
             };
             let Ok(entries) = files::visible(&dir, |name| {
+                complete = false;
                 incomplete.insert(child(name));
             }) else {
+                complete = false;
                 incomplete.insert(folder);
                 continue;
             };
@@ -232,7 +270,12 @@ impl Library {
             library.directories.insert(folder, entries);
         }
         if !incomplete.contains("")
-            && let Err(error) = library.reconcile(writes)
+            && let Err(error) = library.reconcile(
+                writes,
+                DirectoryId::read(&root)?,
+                complete,
+                previous.and_then(|p| p.verified),
+            )
         {
             // discover retained only variants verified for the same source.
             // Serving also checks each open variant against its verified stamp.
@@ -249,9 +292,47 @@ impl Library {
                 .any(|(i, _)| self.incomplete.contains(&path[..i]))
     }
 
-    fn reconcile(&mut self, writes: Option<&super::Writes>) -> io::Result<()> {
-        std::fs::create_dir_all(&self.cache)?;
+    pub(super) fn cache_ready(&self) -> bool {
+        self.ready
+    }
+
+    fn reconcile(
+        &mut self,
+        writes: Option<&super::Writes>,
+        photos: DirectoryId,
+        complete: bool,
+        previous: Option<Mounts>,
+    ) -> io::Result<()> {
+        self.ready = false;
+        self.verified = None;
+        // On a partial scan only an already verified pair can reconcile
+        // healthy siblings. Never create a directory to test its identity.
+        if complete {
+            std::fs::create_dir_all(&self.cache)?;
+        } else if previous.is_none() {
+            return Ok(());
+        }
         let cache = files::root(&self.cache)?;
+        let id = DirectoryId::read(&cache)?;
+        let mounts = Mounts { photos, cache: id };
+        if !complete && previous != Some(mounts) {
+            return Ok(());
+        }
+        // Never treat uploaded photographs as cache entries (or recursively
+        // discover our own outputs) on an overlapping mount.
+        if self.photo_dirs.contains(&id)
+            || self
+                .cache
+                .canonicalize()?
+                .starts_with(self.root.canonicalize()?)
+        {
+            return Err(io::Error::other(
+                "cache must be outside the photos directory",
+            ));
+        }
+        // Keep verification across lock contention, but only authorize
+        // workers once this scan has reconciled the manifest.
+        self.verified = Some(mounts);
         // All producers take this same exclusive directory lock before reading
         // the latest index, through atomic replacement and cleanup. Locking the
         // manifest inode itself would lose exclusion on rename. Never wait on
@@ -267,7 +348,8 @@ impl Library {
             }
             Err(std::fs::TryLockError::Error(error)) => return Err(error),
         }
-        let (stamp, stored) = read_index(&cache)?;
+        let (stamp, disk) = read_disk(&cache)?;
+        let stored = disk.photos;
         let mut next = self.photos.clone();
         for (path, photo) in &mut next {
             photo.variants.clear();
@@ -291,10 +373,17 @@ impl Library {
                 obsolete.push(source_key(path, old.source));
             }
         }
-        let data = serde_json::to_vec(&next)?;
-        if stamp.is_none() || serde_json::to_vec(&stored)? != data {
-            persist(&cache, &data, stamp)?;
+        if !disk.swept {
+            sweep_v2(&cache)?;
         }
+        let index = DiskIndex {
+            swept: true,
+            photos: next,
+        };
+        if !disk.swept || serde_json::to_vec(&stored)? != serde_json::to_vec(&index.photos)? {
+            persist(&cache, &serde_json::to_vec(&index)?, stamp)?;
+        }
+        let mut next = index.photos;
         for (path, photo) in &mut self.photos {
             if let Some(mut record) = next
                 .remove(path)
@@ -305,6 +394,7 @@ impl Library {
                 photo.variants = record.variants;
             }
         }
+        self.ready = true;
         for key in obsolete {
             // A rejected corrupt variant is no longer listed. Derive the finite
             // set of owned names, never a pathname supplied by the manifest.
@@ -446,10 +536,15 @@ impl Photo {
 
 const MAX_INDEX: u64 = 16 * 1024 * 1024;
 
+#[cfg(test)]
 fn read_index(cache: &File) -> io::Result<(Option<Stamp>, Index)> {
+    read_disk(cache).map(|(stamp, disk)| (stamp, disk.photos))
+}
+
+fn read_disk(cache: &File) -> io::Result<(Option<Stamp>, DiskIndex)> {
     let file = match files::open(cache, INDEX, false) {
         Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((None, Index::new())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((None, DiskIndex::default())),
         Err(e) => return Err(e),
     };
     let stamp = Stamp::read(&file)?;
@@ -461,8 +556,8 @@ fn read_index(cache: &File) -> io::Result<(Option<Stamp>, Index)> {
     if bytes.len() as u64 != stamp.size || Stamp::read(&file)? != stamp {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let index: Index = serde_json::from_slice(&bytes)?;
-    if index.iter().any(|(path, p)| {
+    let index: DiskIndex = serde_json::from_slice(&bytes)?;
+    if index.photos.iter().any(|(path, p)| {
         !is_image(path)
             || !path.split('/').all(files::valid)
             || !(1..=8).contains(&p.orientation)
@@ -571,10 +666,109 @@ fn check_webp(
     Ok(())
 }
 
+fn sweep_v2(cache: &File) -> io::Result<()> {
+    let mut count = 0_u64;
+    let mut bytes = 0_u64;
+    for item in fs::Dir::read_from(cache)? {
+        let item = item?;
+        let name = item.file_name();
+        let Some(key) = name.to_bytes().strip_suffix(b".webp") else {
+            continue;
+        };
+        if key.len() != 32 || !key.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            continue;
+        }
+        let stat = fs::statat(cache, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        if fs::FileType::from_raw_mode(stat.st_mode) == fs::FileType::RegularFile {
+            fs::unlinkat(cache, name, AtFlags::empty())?;
+            count += 1;
+            bytes = bytes.saturating_add(stat.st_size.unsigned_abs());
+        }
+    }
+    tracing::info!(count, bytes, "removed old v2 photo cache entries");
+    Ok(())
+}
+
+pub(super) fn publish(
+    library: &Library,
+    path: &str,
+    w: u32,
+    format: &str,
+    bytes: &[u8],
+) -> io::Result<()> {
+    let photo = &library.photos[path];
+    let cache = files::root(&library.cache)?;
+    // A replacement directory may even carry a copy of the manifest.
+    // Only publish through the directory this generation reconciled.
+    let root = files::root(&library.root)?;
+    let mounts = Mounts {
+        photos: DirectoryId::read(&root)?,
+        cache: DirectoryId::read(&cache)?,
+    };
+    if !library.ready || Some(mounts) != library.verified {
+        return Err(io::Error::other("photo cache changed during encoding"));
+    }
+    cache.lock()?;
+    let (stamp, mut disk) = read_disk(&cache)?;
+    let Some(record) = disk
+        .photos
+        .get_mut(path)
+        .filter(|p| p.source == photo.source)
+    else {
+        return Ok(());
+    };
+    // A different producer may have finished this slot while we encoded.
+    if record
+        .variants
+        .iter()
+        .any(|v| v.w == w && v.format == format)
+    {
+        return Ok(());
+    }
+    let file = format!("v3-{}-{w}.{format}", source_key(path, photo.source));
+    if Stamp::read(&files::relative(&root, path)?)? != photo.source {
+        return Ok(());
+    }
+    // A crash between renames leaves a complete but unlisted file. A
+    // retry may replace that file, never trust or serve it by name alone.
+    atomic_write(&cache, bytes, |temp| {
+        fs::renameat(&cache, temp, &cache, &file)?;
+        Ok(())
+    })?;
+    record.variants.push(Variant {
+        w,
+        format: format.to_owned(),
+        file,
+        hash: digest(bytes),
+        bytes: bytes.len() as u64,
+        stamp: None,
+    });
+    record.variants.sort_by_key(|v| (v.w, v.format != "webp"));
+    persist(&cache, &serde_json::to_vec(&disk)?, stamp)
+}
+
 fn persist(cache: &File, bytes: &[u8], original: Option<Stamp>) -> io::Result<()> {
     if bytes.len() as u64 > MAX_INDEX {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
+    atomic_write(cache, bytes, |temp| {
+        if let Some(expected) = original {
+            if Stamp::read(&files::open(cache, INDEX, false)?)? != expected {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            fs::renameat(cache, temp, cache, INDEX)?;
+        } else {
+            fs::renameat_with(cache, temp, cache, INDEX, fs::RenameFlags::NOREPLACE)?;
+        }
+        Ok(())
+    })
+}
+
+fn atomic_write(
+    cache: &File,
+    bytes: &[u8],
+    commit: impl FnOnce(&str) -> io::Result<()>,
+) -> io::Result<()> {
     let temp = format!(
         ".manifest-{}-{}.tmp",
         std::process::id(),
@@ -585,14 +779,7 @@ fn persist(cache: &File, bytes: &[u8], original: Option<Stamp>) -> io::Result<()
     let result = (|| -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
-        if let Some(expected) = original {
-            if Stamp::read(&files::open(cache, INDEX, false)?)? != expected {
-                return Err(io::ErrorKind::WouldBlock.into());
-            }
-            fs::renameat(cache, &temp, cache, INDEX)?;
-        } else {
-            fs::renameat_with(cache, &temp, cache, INDEX, fs::RenameFlags::NOREPLACE)?;
-        }
+        commit(&temp)?;
         cache.sync_all()
     })();
     if result.is_err() {

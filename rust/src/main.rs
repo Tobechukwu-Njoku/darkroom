@@ -125,6 +125,17 @@ async fn serve(
 ) -> std::io::Result<()> {
     let port = cfg.port;
     let early_hints = cfg.http.early_hints;
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(cfg.encode_concurrency)
+        .thread_name(|n| format!("photo-{n}"))
+        .start_handler(|_| {
+            // Linux derives best-effort I/O priority 7 from nice 19.
+            if let Err(error) = rustix::process::setpriority_process(None, 19) {
+                tracing::warn!("cannot lower encoder priority: {error}");
+            }
+        })
+        .build_global()
+        .map_err(std::io::Error::other)?;
     let state = AppState::new(&cfg, content, OffsetDateTime::now_utc().year())?;
     let watch = state.clone().watch(cfg)?;
     // The Node server listens on every interface and takes only `PORT`; the container contract is unchanged.

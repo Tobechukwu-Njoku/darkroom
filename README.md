@@ -110,8 +110,22 @@ the exact value `true`, with no surrounding whitespace.
 | `EARLY_HINTS` | `false` | May send a font-only 103 on the first HTML response of a fresh HTTP/1.1 connection |
 | `TRUST_PROXY_HOPS` | `1` | Entries to skip from the right of `X-Forwarded-For`. Integers clamp to 1–32, invalid input falls back to 1 |
 | `TRUSTED_PROXIES` | loopback, RFC 1918, `fc00::/7` | Comma-separated CIDRs for the immediate proxy. An empty or invalid list trusts no peers |
-| `ENCODE_CONCURRENCY` | `2` | Reserved for background encoding |
+| `ENCODE_CONCURRENCY` | `2` | Background image workers. Integers clamp to 1–8, invalid input falls back to 2 |
 | `PUID`, `PGID` | *(unset)* | Reserved for the future container user and group |
+
+The Rust preview serves originals immediately and prepares smaller JPEG, PNG and WebP
+photos in the background as WebP and then AVIF. Requested widths are 400, 800, 1200,
+1600, 2000 and 2400 px with a 2400 px height limit and no enlargement. GIF, AVIF,
+inputs above 128 MiB or 100 megapixels and failed decodes keep their originals.
+The preview converts supported RGB profiles to sRGB before resizing. If a detected
+profile is unsupported, the preview keeps the original. Tiles and the viewer can also
+use the original for detail between sizes. Only derivatives have metadata stripped.
+Remove sensitive metadata before uploading.
+
+Keep `CACHE_DIR` writable, persistent and separate from `PHOTOS_DIR`. The Rust server
+resumes from `manifest.json`. On first use it removes old Node cache entries directly
+in that directory (regular files named with 32 lowercase hex digits and `.webp`).
+Use a dedicated cache for each site.
 
 Gallery IDs are `featured`, `fauna`, `people`, `landscape`, `urban` and `film`; each has its
 own layout.

@@ -1,5 +1,7 @@
 //! Photographs shared by the content model, rendered site and legacy routes.
 mod avif;
+mod encode;
+pub(crate) use encode::Pipeline;
 mod files;
 mod manifest;
 mod metadata;
