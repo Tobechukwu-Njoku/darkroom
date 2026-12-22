@@ -140,10 +140,14 @@ impl<'a> Site<'a> {
                         }
                     }
                     @if id!="about" {
-                        aside #panel-about.panel.glass popover aria-label="About" {
-                            (dismiss("panel-about","Close About"))
-                            h2.intro__title { "About" }
-                            (self.profile())
+                        // Keep focus inside the popover on backdrop presses in WebKit.
+                        aside #panel-about popover tabindex="-1" aria-label="About" {
+                            label.backdrop for="close-about" aria-hidden="true" {}
+                            div.panel.glass {
+                                (dismiss("panel-about","Close About"))
+                                h2.intro__title { "About" }
+                                (self.profile())
+                            }
                         }
                     }
                     @if id!="contact" {
@@ -297,6 +301,7 @@ impl<'a> Site<'a> {
 
 fn dismiss(id: &str, label: &str) -> Html {
     html! {
-        button.close type="button" popovertarget=(id) popovertargetaction="hide" aria-label=(label) autofocus {}
+        button.close id=[(id == "panel-about").then_some("close-about")]
+            type="button" popovertarget=(id) popovertargetaction="hide" aria-label=(label) autofocus {}
     }
 }

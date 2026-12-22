@@ -7,7 +7,7 @@ async function check(page) {
   const key = k => page.keyboard.press(k);
   const focused = selector => page.locator(selector + ':focus').waitFor();
   const trigger = 'nav [popovertarget="panel-about"]';
-  const drawer = page.locator('#panel-about');
+  const drawer = page.locator('#panel-about > .panel');
   const open = async () => {
     await page.locator(trigger).focus();
     await key('Enter');
@@ -38,7 +38,15 @@ async function check(page) {
   await page.mouse.click(tile.x + 10, tile.y + 10);
   await drawer.waitFor({ state: 'hidden' });
   assert.equal(new URL(page.url()).hash, '');
+  await focused(trigger);
+  await key('Tab');
+  await focused('nav [popovertarget="panel-contact"]');
 
+  await open();
+  await drawer.locator('.bio').click();
+  assert.ok(await drawer.isVisible());
+  await page.mouse.click(tile.x + 10, tile.y + 10);
+  await focused(trigger);
   await open();
   await page.locator('#panel-about .bio').evaluate(e => {
     e.textContent = 'A long biography. '.repeat(250);
