@@ -12,6 +12,36 @@ const cases = {
   film: [320, 390, 768, 1440],
 };
 
+// A source in a display:contents picture can take the first grid row,
+// pushing the image against the controls. Placeholders have no sources.
+async function checkViewer(page) {
+  await page.locator('#tile-1').click();
+  const shot = page.locator('#shot-1');
+  await shot.locator('picture source').first().waitFor({ state: 'attached' });
+  await shot.locator('img').waitFor();
+  const { dx, dy, fits, x, y } = await shot.evaluate(el => {
+    const img = el.querySelector('img');
+    const box = img.getBoundingClientRect();
+    const close = el.querySelector('.close').getBoundingClientRect();
+    const top = close.top + close.bottom;
+    const bottom = el.querySelector('.controls').getBoundingClientRect().top;
+    const gapAbove = box.top - top;
+    return {
+      dx: (box.left + box.right - innerWidth) / 2,
+      dy: (box.top + box.bottom - top - bottom) / 2,
+      fits: box.top >= close.bottom && box.bottom <= bottom + 1 && bottom < innerHeight &&
+        Math.abs(box.height - box.width * img.naturalHeight / img.naturalWidth) < 2,
+      x: gapAbove > box.left ? innerWidth / 2 : box.left / 2,
+      y: gapAbove > box.left ? top + gapAbove / 2 : (box.top + box.bottom) / 2,
+    };
+  });
+  assert(fits && Math.abs(dx) <= 1 && Math.abs(dy) <= 1, 'Photo offset ' + [dx, dy]);
+  await shot.locator('img').click();
+  assert(await shot.isVisible());
+  await page.mouse.click(x, y);
+  await page.locator('#tile-1:focus').waitFor();
+}
+
 async function check(browser, layout, width, javaScriptEnabled) {
   const page = await browser.newPage({ viewport: { width, height: 980 }, javaScriptEnabled });
   const requests = [];
@@ -43,6 +73,7 @@ async function check(browser, layout, width, javaScriptEnabled) {
   });
   assert.equal(src, expected);
   assert.deepEqual(requests.filter(url => new URL(url).pathname === new URL(src).pathname), [src]);
+  if (layout === 'landscape' && width === 390) await checkViewer(page);
   await page.close();
 }
 

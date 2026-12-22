@@ -43,7 +43,8 @@
 </ul>
 <button class="menu" type="button" popovertarget="menu" aria-label="Open navigation">☰</button>
 <div class="glass" id="menu" popover>
-<button class="close" type="button" popovertarget="menu" popovertargetaction="hide" aria-label="Close navigation" autofocus>×</button>
+<button class="close" type="button" popovertarget="menu" popovertargetaction="hide" aria-label="Close navigation" autofocus>
+</button>
 <ul class="nav__list">
 <li>
 <a class="nav__link" href="/coast" aria-current="page">Coast</a>
@@ -60,7 +61,8 @@
 </div>
 </header>
 <aside class="panel glass" id="panel-about" popover aria-label="About">
-<button class="close" type="button" popovertarget="panel-about" popovertargetaction="hide" aria-label="Close About" autofocus>×</button>
+<button class="close" type="button" popovertarget="panel-about" popovertargetaction="hide" aria-label="Close About" autofocus>
+</button>
 <h2 class="intro__title">About</h2>
 <picture>
 <img class="portrait" loading="lazy" src="/assets/tile-3.05310aeb2f9283016d471a75eb6f6a4c.svg" alt="Portrait of the photographer">
@@ -72,7 +74,8 @@
 <a href="/contact">Contact me</a>
 </aside>
 <div class="panel glass" id="panel-contact" popover role="dialog" aria-label="Contact">
-<button class="close" type="button" popovertarget="panel-contact" popovertargetaction="hide" aria-label="Close contact form" autofocus>×</button>
+<button class="close" type="button" popovertarget="panel-contact" popovertargetaction="hide" aria-label="Close contact form" autofocus>
+</button>
 <h2 class="intro__title">Say hello</h2>
 <form action="/contact" method="post">
 <p>Prints, commissions, collaborations, or just a kind word.</p>
@@ -121,8 +124,11 @@
 </div>
 </section>
 <div class="viewer" role="region" aria-label="Photo viewer">
-<div class="shot" id="shot-1" tabindex="-1" role="group" aria-label="Photo 1 of 2">
-<a class="close" href="#tile-1" aria-label="Close viewer and return to photograph">×</a>
+<div class="shot" id="shot-1" tabindex="-1" role="group" aria-label="Photo 1 of 2" style="--r:1.5">
+<a class="close" href="#tile-1" aria-label="Close viewer and return to photograph">
+<span class="backdrop">
+</span>
+</a>
 <picture>
 <img loading="lazy" fetchpriority="low" src="/assets/tile-1.f192c1808381128e1954ee9cda99c9ed.svg" alt="Pier">
 </picture>
@@ -134,8 +140,11 @@
 <a class="next" href="#shot-2" aria-label="Next photograph">›</a>
 </div>
 </div>
-<div class="shot" id="shot-2" tabindex="-1" role="group" aria-label="Photo 2 of 2">
-<a class="close" href="#tile-2" aria-label="Close viewer and return to photograph">×</a>
+<div class="shot" id="shot-2" tabindex="-1" role="group" aria-label="Photo 2 of 2" style="--r:0.6666666666666666">
+<a class="close" href="#tile-2" aria-label="Close viewer and return to photograph">
+<span class="backdrop">
+</span>
+</a>
 <picture>
 <img loading="lazy" fetchpriority="low" src="/assets/tile-3.05310aeb2f9283016d471a75eb6f6a4c.svg" alt="Boat">
 </picture>

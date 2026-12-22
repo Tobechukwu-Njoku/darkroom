@@ -4,6 +4,61 @@
 const assert = require('node:assert/strict');
 const { chromium, firefox, webkit } = require('playwright');
 
+// Measure the painted X inside the rim. A centred line box can still
+// leave a font's multiplication sign visibly below the centre.
+async function checkClose(page, selector) {
+  const link = page.locator(selector);
+  const { width, height } = await link.boundingBox();
+  assert.deepEqual([width, height], [44, 44]);
+  const png = await link.screenshot();
+  const icon = await page.evaluateHandle(data => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + data;
+    return image;
+  }, png.toString('base64'));
+  // Firefox with scripting disabled loads images but never resolves decode().
+  await page.waitForFunction(image => image.complete, icon);
+  const [dx, dy] = await icon.evaluate(image => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const pixels = ctx.getImageData(8, 8, 28, 28).data;
+    const xs = [], ys = [];
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] > 128) {
+        xs.push(i / 4 % 28);
+        ys.push(Math.floor(i / 4 / 28));
+      }
+    }
+    const centre = a => 8 + (Math.min(...a) + Math.max(...a) + 1) / 2;
+    return [centre(xs) - image.width / 2, centre(ys) - image.height / 2];
+  });
+  await icon.dispose();
+  assert(Math.abs(dx) <= 1 && Math.abs(dy) <= 1, selector + ' X offset ' + [dx, dy]);
+}
+
+// Landscape 3 uses a 3:2 SVG in a 2000:1100 gallery slot. The tap is
+// inside the wider slot but just outside the painted SVG in the viewer.
+async function checkLetterbox(browser) {
+  const page = await browser.newPage({
+    viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true,
+  });
+  try {
+    await page.goto(new URL('/landscape', process.argv[2]).href);
+    // The same suite also runs against sites with real photos.
+    if (!await page.locator('#shot-3 img[src^="/assets/tile-"]').count()) return;
+    await page.locator('#tile-2').tap();
+    await page.locator('#shot-2 .next').tap();
+    await page.locator('#shot-3 .close').waitFor();
+    await page.locator('#shot-3 img').tap();
+    assert(await page.locator('#shot-3:target').isVisible());
+    await page.touchscreen.tap(206, 194);
+    await page.locator('#tile-3:focus').waitFor({ timeout: 5000 });
+    assert.equal(await page.locator('.viewer:visible').count(), 0);
+  } finally {
+    await page.close();
+  }
+}
+
 async function check(page, width) {
   const key = k => page.keyboard.press(k);
   const focused = selector => page.locator(selector + ':focus').waitFor();
@@ -59,6 +114,7 @@ async function check(page, width) {
       await page.locator(trigger).focus();
       await key('Enter');
       await focused('#panel-' + panel + ' .close');
+      await checkClose(page, '#panel-' + panel + ' .close');
       for (let i = 0; i < 5; i++) {
         await key('Tab');
         assert.equal(await page.locator('.frame:focus').count(), 0);
@@ -80,6 +136,7 @@ async function check(page, width) {
   }
   await open(count);
   await navigate(count, 'next', 1);
+  await checkClose(page, '#shot-1 .close');
   await navigate(1, 'prev', count);
   await close(count);
 
@@ -104,6 +161,7 @@ async function check(page, width) {
   for (const engine of [chromium, firefox, webkit]) {
     const browser = await engine.launch();
     try {
+      if (engine !== firefox) await checkLetterbox(browser);
       for (const width of [390, 1440]) {
         const page = await browser.newPage({
           viewport: { width, height: 900 }, javaScriptEnabled: false,
