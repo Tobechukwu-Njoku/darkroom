@@ -4,6 +4,7 @@ use maud::{Html, html};
 use serde_json::Value;
 
 use super::{items, original, picture, text};
+use crate::placeholders;
 use std::cell::OnceCell;
 
 // (minimum viewport width, CSS slot width), in ascending breakpoint order.
@@ -105,6 +106,12 @@ impl<'a> Photo<'a> {
         let prev = if n == 1 { count } else { n - 1 };
         let next = if n == count { 1 } else { n + 1 };
         let caption = text(self.data, "caption");
+        // Several gallery slots can share one SVG. Only its painted area
+        // should intercept taps in the viewer.
+        let ratio = placeholders::by_path(text(self.data, "src")).map_or(self.ratio, |tile| {
+            let (w, h) = tile.dimensions;
+            f64::from(w) / f64::from(h)
+        });
         // Browsers disable native lazy loading when scripting is off.
         // Share the tile request in that case, upgrading via CSS on open.
         let sizes = sizes_attr(self.sizes.get().expect("rendered tile"));
@@ -120,7 +127,7 @@ impl<'a> Photo<'a> {
             }
         });
         html! {
-            div.shot id={"shot-" (n)} tabindex="-1" role="group" aria-label={"Photo " (n) " of " (count)} style={"--r:" (self.ratio)} {
+            div.shot id={"shot-" (n)} tabindex="-1" role="group" aria-label={"Photo " (n) " of " (count)} style={"--r:" (ratio)} {
                 a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" {
                     span.backdrop {}
                 }

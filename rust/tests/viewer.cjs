@@ -36,6 +36,29 @@ async function checkClose(page, selector) {
   assert(Math.abs(dx) <= 1 && Math.abs(dy) <= 1, selector + ' X offset ' + [dx, dy]);
 }
 
+// Landscape 3 uses a 3:2 SVG in a 2000:1100 gallery slot. The tap is
+// inside the wider slot but just outside the painted SVG in the viewer.
+async function checkLetterbox(browser) {
+  const page = await browser.newPage({
+    viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true,
+  });
+  try {
+    await page.goto(new URL('/landscape', process.argv[2]).href);
+    // The same suite also runs against sites with real photos.
+    if (!await page.locator('#shot-3 img[src^="/assets/tile-"]').count()) return;
+    await page.locator('#tile-2').tap();
+    await page.locator('#shot-2 .next').tap();
+    await page.locator('#shot-3 .close').waitFor();
+    await page.locator('#shot-3 img').tap();
+    assert(await page.locator('#shot-3:target').isVisible());
+    await page.touchscreen.tap(206, 194);
+    await page.locator('#tile-3:focus').waitFor({ timeout: 5000 });
+    assert.equal(await page.locator('.viewer:visible').count(), 0);
+  } finally {
+    await page.close();
+  }
+}
+
 async function check(page, width) {
   const key = k => page.keyboard.press(k);
   const focused = selector => page.locator(selector + ':focus').waitFor();
@@ -138,6 +161,7 @@ async function check(page, width) {
   for (const engine of [chromium, firefox, webkit]) {
     const browser = await engine.launch();
     try {
+      if (engine !== firefox) await checkLetterbox(browser);
       for (const width of [390, 1440]) {
         const page = await browser.newPage({
           viewport: { width, height: 900 }, javaScriptEnabled: false,

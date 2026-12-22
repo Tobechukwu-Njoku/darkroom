@@ -16,20 +16,30 @@ pub struct Tile {
     pub path: &'static str,
     /// The file.
     pub bytes: &'static [u8],
+    /// Intrinsic SVG dimensions, independent of the gallery slot.
+    pub dimensions: (u16, u16),
 }
 
 macro_rules! tiles {
-    ($($n:literal),+ $(,)?) => {
+    ($(($n:literal, $w:literal, $h:literal)),+ $(,)?) => {
         /// Every tile, in file-name order.
         pub const TILES: &[Tile] = &[$(
             Tile {
                 path: concat!("assets/placeholders/tile-", $n, ".svg"),
                 bytes: include_bytes!(concat!("../../assets/placeholders/tile-", $n, ".svg")),
+                dimensions: ($w, $h),
             },
         )+];
     };
 }
-tiles!(1, 2, 3, 4, 5, 6);
+tiles!(
+    (1, 1200, 800),
+    (2, 1200, 800),
+    (3, 800, 1200),
+    (4, 800, 1200),
+    (5, 1000, 1000),
+    (6, 1000, 1000),
+);
 
 /// The last link in the `ABOUT_PHOTO` chain, replacing `picsum.photos/seed/profile/600/750`.
 /// Portrait, like the photo it stands in for.
@@ -61,6 +71,13 @@ mod tests {
         for tile in TILES {
             assert!(tile.bytes.starts_with(b"<svg "), "{}", tile.path);
             assert!(tile.bytes.ends_with(b"</svg>\n"), "{}", tile.path);
+            let (w, h) = tile.dimensions;
+            let svg = std::str::from_utf8(tile.bytes).expect("SVG text");
+            assert!(
+                svg.contains(&format!(r#"width="{w}" height="{h}""#)),
+                "{}",
+                tile.path
+            );
             assert_eq!(by_path(tile.path).map(|t| t.path), Some(tile.path));
             assert_eq!(
                 by_path(&format!("/{}", tile.path)).map(|t| t.path),
