@@ -4,6 +4,38 @@
 const assert = require('node:assert/strict');
 const { chromium, firefox, webkit } = require('playwright');
 
+// Measure the painted X inside the rim. A centred line box can still
+// leave a font's multiplication sign visibly below the centre.
+async function checkClose(page, selector) {
+  const link = page.locator(selector);
+  const { width, height } = await link.boundingBox();
+  assert.deepEqual([width, height], [44, 44]);
+  const png = await link.screenshot();
+  const icon = await page.evaluateHandle(data => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + data;
+    return image;
+  }, png.toString('base64'));
+  // Firefox with scripting disabled loads images but never resolves decode().
+  await page.waitForFunction(image => image.complete, icon);
+  const [dx, dy] = await icon.evaluate(image => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const pixels = ctx.getImageData(8, 8, 28, 28).data;
+    const xs = [], ys = [];
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] > 128) {
+        xs.push(i / 4 % 28);
+        ys.push(Math.floor(i / 4 / 28));
+      }
+    }
+    const centre = a => 8 + (Math.min(...a) + Math.max(...a) + 1) / 2;
+    return [centre(xs) - image.width / 2, centre(ys) - image.height / 2];
+  });
+  await icon.dispose();
+  assert(Math.abs(dx) <= 1 && Math.abs(dy) <= 1, selector + ' X offset ' + [dx, dy]);
+}
+
 async function check(page, width) {
   const key = k => page.keyboard.press(k);
   const focused = selector => page.locator(selector + ':focus').waitFor();
@@ -59,6 +91,7 @@ async function check(page, width) {
       await page.locator(trigger).focus();
       await key('Enter');
       await focused('#panel-' + panel + ' .close');
+      await checkClose(page, '#panel-' + panel + ' .close');
       for (let i = 0; i < 5; i++) {
         await key('Tab');
         assert.equal(await page.locator('.frame:focus').count(), 0);
@@ -80,6 +113,7 @@ async function check(page, width) {
   }
   await open(count);
   await navigate(count, 'next', 1);
+  await checkClose(page, '#shot-1 .close');
   await navigate(1, 'prev', count);
   await close(count);
 

@@ -297,6 +297,6 @@ impl<'a> Site<'a> {
 
 fn dismiss(id: &str, label: &str) -> Html {
     html! {
-        button.close type="button" popovertarget=(id) popovertargetaction="hide" aria-label=(label) autofocus { "×" }
+        button.close type="button" popovertarget=(id) popovertargetaction="hide" aria-label=(label) autofocus {}
     }
 }

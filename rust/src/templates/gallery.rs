@@ -120,8 +120,10 @@ impl<'a> Photo<'a> {
             }
         });
         html! {
-            div.shot id={"shot-" (n)} tabindex="-1" role="group" aria-label={"Photo " (n) " of " (count)} {
-                a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" { "×" }
+            div.shot id={"shot-" (n)} tabindex="-1" role="group" aria-label={"Photo " (n) " of " (count)} style={"--r:" (self.ratio)} {
+                a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" {
+                    span.backdrop {}
+                }
                 (picture(self.data, &viewer, &html! {
                     img loading="lazy" fetchpriority="low" style=[detail] src=(&self.src) alt=(text(self.data,"alt"));
                 }))
