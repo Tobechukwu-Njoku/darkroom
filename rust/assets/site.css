@@ -293,7 +293,22 @@ form button { background: var(--text); color: var(--bg); padding-inline: 2rem; m
    don't let Tab open a viewer underneath a panel in the top layer. */
 body:has(:popover-open) .frame { visibility: hidden; pointer-events: none; }
 body:has(:popover-open) .frame > * { visibility: visible; }
-#panel-about { margin-right: min(3vw, 24px); }
+body:has(#panel-about:popover-open) { overflow: hidden; }
+#panel-about {
+  --inset: min(3vw, 12px);
+  inset: var(--inset) var(--inset) auto auto;
+  margin: 0;
+  width: min(420px, 100% - 2 * var(--inset));
+  height: calc(100dvh - 2 * var(--inset));
+  max-height: none;
+  overflow-y: auto;
+  padding-inline: min(6vw, 30px);
+  border-radius: var(--radius-lg);
+}
+#panel-about::backdrop {
+  background: rgb(0 0 0 / 65%);
+  pointer-events: auto;
+}
 #menu .nav__list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
 #menu .nav__link { width: 100%; text-align: center; padding: 14px 2px; font-size: 12px; }
 .close, .controls a, button.menu {
