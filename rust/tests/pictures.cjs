@@ -19,6 +19,7 @@ async function checkViewer(page) {
   const shot = page.locator('.shot:target');
   await shot.locator('picture source').first().waitFor({ state: 'attached' });
   await shot.locator('img').waitFor();
+  assert.equal(await shot.locator('img').evaluate(img => getComputedStyle(img).borderRadius), '0px');
   const { dx, dy, fits, x, y } = await shot.evaluate(el => {
     const img = el.querySelector('img');
     const box = img.getBoundingClientRect();
@@ -47,6 +48,14 @@ async function check(browser, layout, width, javaScriptEnabled) {
   const requests = [];
   page.on('request', request => requests.push(request.url()));
   await page.goto(new URL('/' + layout, process.argv[2]).href);
+  const radii = await page.locator('.frame img').evaluateAll(images =>
+    images.map(img => getComputedStyle(img).borderRadius));
+  if (layout === 'featured') {
+    assert.equal(radii[0], width < 700 ? '10px' : '18px');
+  } else {
+    const radius = layout === 'film' ? '0px' : width < 700 ? '10px' : '14px';
+    assert(radii.every(value => value === radius), layout + ' corners');
+  }
   const { src, expected } = await page.evaluate(() => {
     const hints = [...document.querySelectorAll('link[as=image]')].filter(h => matchMedia(h.media).matches);
     if (hints.length !== 1) throw Error('Expected one matching preload');
