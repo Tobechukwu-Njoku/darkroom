@@ -119,21 +119,32 @@ fn inspect(dir: &File, name: &str) -> Result<Vec<&'static str>, &'static str> {
     let mut metadata = inspection::extract(&file)?;
     if let Some(exif) = metadata.exif {
         for field in exif.fields() {
-            let category = match field.tag {
-                Tag(Context::Gps, _) | Tag(_, 0x8825) => "GPS",
-                Tag::CameraOwnerName | Tag::Artist | Tag::Copyright => "owner/creator",
-                Tag::BodySerialNumber | Tag::LensSerialNumber => "serial number",
-                Tag::ImageUniqueID => "image ID",
-                Tag::DateTime | Tag::DateTimeOriginal | Tag::DateTimeDigitized => "timestamp",
-                Tag::MakerNote => "maker notes",
-                // Windows XP title, comment, author, keywords and subject.
-                Tag::UserComment | Tag::ImageDescription | Tag(_, 0x9c9b..=0x9c9f) => "free text",
-                Tag(_, 0x02bc) => "XMP",
-                Tag(_, 0x83bb | 0x8649) => "IPTC/Photoshop",
-                _ => continue,
+            // Named tags include their directory. Exporters can put the same
+            // sensitive number in either the TIFF or the EXIF directory.
+            let finding = match field.tag {
+                Tag(Context::Tiff | Context::Exif, n) => {
+                    category(Tag(Context::Tiff, n)).or_else(|| category(Tag(Context::Exif, n)))
+                }
+                tag => category(tag),
             };
-            metadata.blocks.insert(category);
+            metadata.blocks.extend(finding);
         }
     }
     Ok(metadata.blocks.into_iter().collect())
+}
+
+fn category(tag: Tag) -> Option<&'static str> {
+    Some(match tag {
+        Tag(Context::Gps, _) | Tag(_, 0x8825) => "GPS",
+        Tag::CameraOwnerName | Tag::Artist | Tag::Copyright => "owner/creator",
+        Tag::BodySerialNumber | Tag::LensSerialNumber => "serial number",
+        Tag::ImageUniqueID => "image ID",
+        Tag::DateTime | Tag::DateTimeOriginal | Tag::DateTimeDigitized => "timestamp",
+        Tag::MakerNote => "maker notes",
+        // Windows XP title, comment, author, keywords and subject.
+        Tag::UserComment | Tag::ImageDescription | Tag(_, 0x9c9b..=0x9c9f) => "free text",
+        Tag(_, 0x02bc) => "XMP",
+        Tag(_, 0x83bb | 0x8649) => "IPTC/Photoshop",
+        _ => return None,
+    })
 }

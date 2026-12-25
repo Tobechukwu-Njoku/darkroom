@@ -9,6 +9,12 @@ const PNG: &[u8] = include_bytes!("fixtures/tall.png");
 const WEBP: &[u8] = include_bytes!("fixtures/rotated.webp");
 
 fn run(dir: &Path, args: &[&str], status: i32) -> String {
+    let (code, stdout) = capture(dir, args);
+    assert_eq!(code, status, "{stdout}");
+    stdout
+}
+
+fn capture(dir: &Path, args: &[&str]) -> (i32, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_darkroom"))
         .env_clear()
         .env("CACHE_DIR", dir.join("cache"))
@@ -19,10 +25,9 @@ fn run(dir: &Path, args: &[&str], status: i32) -> String {
         .expect("run check");
     let stdout = String::from_utf8(out.stdout).expect("report");
     let stderr = String::from_utf8(out.stderr).expect("errors");
-    assert_eq!(out.status.code(), Some(status), "{stdout} {stderr}");
     assert!(!stdout.contains("PRIVATE") && !stderr.contains("PRIVATE"));
     assert!(!dir.join("cache").exists());
-    stdout
+    (out.status.code().expect("exit code"), stdout)
 }
 
 fn entry(out: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32) {
@@ -62,6 +67,49 @@ fn app1(payload: &[u8]) -> Vec<u8> {
 fn jpeg(tiff: &[u8]) -> Vec<u8> {
     let segment = app1(&[b"Exif\0\0", tiff].concat());
     [&JPEG[..2], &segment, &JPEG[2..]].concat()
+}
+
+#[test]
+fn sensitive_fields_are_flagged_in_either_directory() {
+    let tmp = tempfile::tempdir().expect("stage");
+    let mut failures = Vec::new();
+    for (tag, category) in [
+        (0x013b, "owner/creator"),
+        (0x8298, "owner/creator"),
+        (0xa430, "owner/creator"),
+        (0xa431, "serial number"),
+        (0xa435, "serial number"),
+        (0xa420, "image ID"),
+        (0x0132, "timestamp"),
+        (0x9003, "timestamp"),
+        (0x9004, "timestamp"),
+        (0x927c, "maker notes"),
+        (0x9286, "free text"),
+        (0x010e, "free text"),
+    ] {
+        for subdirectory in [false, true] {
+            let mut tiff = b"II*\0\x08\0\0\0\x01\0".to_vec();
+            if subdirectory {
+                entry(&mut tiff, 0x8769, 4, 1, 26);
+                tiff.extend([0, 0, 0, 0, 1, 0]);
+            }
+            let offset = if subdirectory { 44 } else { 26 };
+            let kind = if matches!(tag, 0x927c | 0x9286) { 7 } else { 2 };
+            entry(&mut tiff, tag, kind, 8, offset);
+            tiff.extend([0; 4]);
+            tiff.extend(b"PRIVATE\0");
+            fs::write(tmp.path().join("one.jpg"), jpeg(&tiff)).expect("one isolated field");
+            let (code, report) = capture(tmp.path(), &["."]);
+            let expected =
+                format!("\"one.jpg\" flagged: {category}\n1 inspected, 1 flagged, 0 incomplete\n");
+            if code != 1 || report != expected {
+                failures.push(format!(
+                    "tag {tag:#06x}, EXIF subdirectory {subdirectory}, exit {code}: {report}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 fn png(tag: &[u8], body: &[u8]) -> Vec<u8> {
