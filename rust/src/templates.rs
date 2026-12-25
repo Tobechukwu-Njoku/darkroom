@@ -131,10 +131,13 @@ impl<'a> Site<'a> {
                             nav aria-label="Galleries" {
                                 (self.links(id,true))
                                 button.menu type="button" popovertarget="menu" aria-label="Open navigation" { "☰" }
-                                div #menu.glass popover {
-                                    (dismiss("menu","Close navigation"))
-                                    // Nested popovers can lose the invoking link on Escape.
-                                    (self.links(id,false))
+                                div #menu popover tabindex="-1" {
+                                    label.backdrop for="close-menu" aria-hidden="true" {}
+                                    div.glass {
+                                        (dismiss("menu","Close navigation"))
+                                        // Nested popovers can lose the invoking link on Escape.
+                                        (self.links(id,false))
+                                    }
                                 }
                             }
                         }
@@ -151,11 +154,14 @@ impl<'a> Site<'a> {
                         }
                     }
                     @if id!="contact" {
-                        div #panel-contact.panel.glass popover role="dialog" aria-label="Contact" {
-                            (dismiss("panel-contact","Close contact form"))
-                            h2.intro__title { "Say hello" }
-                            (Self::form(&Fields::default(), [false; 3], None))
-                            a href="/contact" { "Contact page" }
+                        div #panel-contact popover tabindex="-1" role="dialog" aria-label="Contact" {
+                            label.backdrop for="close-contact" aria-hidden="true" {}
+                            div.panel.glass {
+                                (dismiss("panel-contact","Close contact form"))
+                                h2.intro__title { "Say hello" }
+                                (Self::form(&Fields::default(), [false; 3], None))
+                                a href="/contact" { "Contact page" }
+                            }
                         }
                     }
                     main.page #page tabindex="-1" { (body) }
@@ -301,7 +307,7 @@ impl<'a> Site<'a> {
 
 fn dismiss(id: &str, label: &str) -> Html {
     html! {
-        button.close id=[(id == "panel-about").then_some("close-about")]
+        button.close id={"close-" (id.strip_prefix("panel-").unwrap_or(id))}
             type="button" popovertarget=(id) popovertargetaction="hide" aria-label=(label) autofocus {}
     }
 }
