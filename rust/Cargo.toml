@@ -11,6 +11,7 @@ publish = false
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 arc-swap = "1"
 brotli = "8"
+crc32fast = "1"
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
@@ -24,6 +25,7 @@ image-webp = "0.2.5"
 moxcms = { version = "0.8.2", features = ["in_place"] }
 imagesize = { version = "0.14", default-features = false, features = ["gif", "jpeg", "png", "webp", "heif"] }
 ipnet = "2"
+kamadak-exif = "0.6.2"
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
 maud = "0.28"
 notify = { version = "8.2", default-features = false }

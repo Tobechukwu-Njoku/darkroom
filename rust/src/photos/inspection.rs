@@ -1,0 +1,232 @@
+//! Bounded metadata extraction, independent of reporting and site configuration.
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::Cursor;
+use std::os::unix::fs::FileExt;
+
+use super::{files::Stamp, metadata, webp};
+
+const MAX_FILE: u64 = 64 * 1024 * 1024;
+const INVALID: &str = "malformed or incomplete image";
+const LIMIT: &str = "inspection limit";
+
+type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Default)]
+pub(super) struct Metadata {
+    pub exif: Option<exif::Exif>,
+    pub blocks: BTreeSet<&'static str>,
+}
+
+pub(super) fn extract(file: &File) -> Result<Metadata> {
+    let stamp = Stamp::read(file).map_err(|_| "unreadable file")?;
+    if stamp.size > MAX_FILE {
+        return Err(LIMIT);
+    }
+    let mut bytes = vec![0; usize::try_from(stamp.size).map_err(|_| LIMIT)?];
+    file.read_exact_at(&mut bytes, 0)
+        .map_err(|_| "unreadable file")?;
+    let mut result = Metadata::default();
+    if let Some(body) = bytes.strip_prefix(b"\xff\xd8") {
+        result.jpeg(body)?;
+    } else if let Some(body) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") {
+        if !metadata::complete(file, stamp.size) {
+            return Err(INVALID);
+        }
+        result.chunks(body, true)?;
+    } else if metadata::is_webp(file, stamp.size) && webp::confirm(file, stamp.size) {
+        // Staged files are stable. Confirm ambiguous zero tails instead of
+        // deferring them for a later upload notification that will never come.
+        result.chunks(&bytes[12..], false)?;
+    } else {
+        return Err("unsupported or malformed image");
+    }
+    if !matches!(metadata::dimensions(Cursor::new(bytes)), Ok(Some(_))) {
+        return Err(INVALID);
+    }
+    if Stamp::read(file).ok() != Some(stamp) {
+        return Err("file changed");
+    }
+    Ok(result)
+}
+
+impl Metadata {
+    fn exif(&mut self, payload: &[u8]) -> Result<()> {
+        if self.exif.is_some() {
+            return Err("multiple EXIF blocks");
+        }
+        let data = payload.strip_prefix(b"Exif\0\0").unwrap_or(payload);
+        check_budget(data)?;
+        self.exif = Some(
+            exif::Reader::new()
+                .read_raw(data.to_vec())
+                .map_err(|_| "malformed EXIF")?,
+        );
+        Ok(())
+    }
+
+    // A first-match container reader can miss APP1 after another APP1 or
+    // between progressive scans. Skip stuffed bytes and restart markers.
+    fn jpeg(&mut self, mut bytes: &[u8]) -> Result<()> {
+        let mut scan = false;
+        let mut image = false;
+        let mut segments = 0;
+        loop {
+            if scan {
+                let n = bytes.iter().position(|&b| b == 0xff).ok_or(INVALID)?;
+                image |= n > 0;
+                bytes = &bytes[n..];
+            }
+            bytes = bytes.strip_prefix(&[0xff]).ok_or(INVALID)?;
+            while let Some(rest) = bytes.strip_prefix(&[0xff]) {
+                bytes = rest;
+            }
+            let (&marker, rest) = bytes.split_first().ok_or(INVALID)?;
+            bytes = rest;
+            match marker {
+                0 | 0xd0..=0xd7 if scan => continue,
+                0xd9 if image && bytes.is_empty() => return Ok(()),
+                0..=0xbf | 0xd0..=0xd9 => return Err(INVALID),
+                _ => (),
+            }
+            segments += 1;
+            if segments > metadata::MAX_CHUNKS {
+                return Err(LIMIT);
+            }
+            let len = usize::from(u16::from_be_bytes(*bytes.first_chunk().ok_or(INVALID)?));
+            let body = bytes.get(2..len).ok_or(INVALID)?;
+            bytes = &bytes[len..];
+            scan = marker == 0xda;
+            let category = match marker {
+                0xe1 if body.starts_with(b"Exif\0\0") => {
+                    self.exif(body)?;
+                    continue;
+                }
+                0xe1 if body.starts_with(b"Exif") => return Err("malformed EXIF"),
+                0xe1 if body.starts_with(b"http://ns.adobe.com/") => "XMP",
+                0xed => "IPTC/Photoshop",
+                0xfe => "comment",
+                0xe0 if body.starts_with(b"JFIF\0") => continue,
+                0xe2 if body.starts_with(b"ICC_PROFILE\0") => continue,
+                0xee if body.starts_with(b"Adobe") => continue,
+                0xe0..=0xef => "application metadata",
+                _ => continue,
+            };
+            self.blocks.insert(category);
+        }
+    }
+
+    // Completion checks validate image framing. Walk *all* outer chunks,
+    // including metadata after the pixel payload. Never inflate text or XML.
+    fn chunks(&mut self, mut bytes: &[u8], png: bool) -> Result<()> {
+        let mut flags = 0;
+        for index in 0..=metadata::MAX_CHUNKS {
+            if bytes.is_empty() {
+                if !png
+                    && ((flags & 8 != 0) != self.exif.is_some()
+                        || (flags & 4 != 0) != self.blocks.contains("XMP"))
+                {
+                    return Err("inconsistent WebP metadata flags");
+                }
+                return Ok(());
+            }
+            if index == metadata::MAX_CHUNKS {
+                break;
+            }
+            let header = bytes.get(..8).ok_or(INVALID)?;
+            let (tag, len, trailer) = if png {
+                let len = u32::from_be_bytes(*header.first_chunk().ok_or(INVALID)?);
+                (&header[4..], len, 4)
+            } else {
+                let len = u32::from_le_bytes(*header.last_chunk().ok_or(INVALID)?);
+                (&header[..4], len, len % 2)
+            };
+            let (body, rest) = bytes[8..].split_at_checked(len as usize).ok_or(INVALID)?;
+            if png
+                && crc32fast::hash(&bytes[4..8 + body.len()])
+                    != u32::from_be_bytes(*rest.first_chunk().ok_or(INVALID)?)
+            {
+                return Err("invalid PNG checksum");
+            }
+            bytes = rest.get(trailer as usize..).ok_or(INVALID)?;
+            match tag {
+                b"eXIf" | b"EXIF" => self.exif(body)?,
+                b"VP8X" if !png => flags = *body.first().ok_or(INVALID)?,
+                b"ANIM" | b"ANMF" | b"acTL" | b"fcTL" | b"fdAT" => {
+                    return Err("unsupported animation");
+                }
+                b"XMP " => {
+                    self.blocks.insert("XMP");
+                }
+                b"tEXt" | b"iTXt" | b"zTXt" => {
+                    self.blocks.insert("PNG text");
+                }
+                b"tIME" => {
+                    self.blocks.insert("timestamp");
+                }
+                _ => (),
+            }
+        }
+        Err(LIMIT)
+    }
+}
+
+// A small TIFF can alias the same large value thousands of times. Bound
+// total components and directory visits BEFORE asking the EXIF parser to
+// materialise fields. It handles value offsets, field types and tag contexts.
+fn check_budget(data: &[u8]) -> Result<()> {
+    const BAD: &str = "malformed EXIF";
+    if data.len() > 256 * 1024 {
+        return Err(LIMIT);
+    }
+    let (short, long) = match data.get(..4) {
+        Some(b"II*\0") => (
+            u16::from_le_bytes as fn(_) -> u16,
+            u32::from_le_bytes as fn(_) -> u32,
+        ),
+        Some(b"MM\0*") => (
+            u16::from_be_bytes as fn(_) -> u16,
+            u32::from_be_bytes as fn(_) -> u32,
+        ),
+        _ => return Err(BAD),
+    };
+    let mut directories = vec![long(*data[4..].first_chunk().ok_or(BAD)?)];
+    let mut components = 256 * 1024_u32;
+    let mut fields = 1024usize;
+    let mut remaining = 16usize;
+    while let Some(offset) = directories.pop() {
+        remaining = remaining.checked_sub(1).ok_or(LIMIT)?;
+        let dir = data
+            .get(offset as usize..)
+            .filter(|_| offset >= 8)
+            .ok_or(BAD)?;
+        let count = usize::from(short(*dir.first_chunk().ok_or(BAD)?));
+        if count == 0 {
+            return Err(BAD);
+        }
+        fields = fields.checked_sub(count).ok_or(LIMIT)?;
+        let (entries, tail) = dir[2..].split_at_checked(count * 12).ok_or(BAD)?;
+        for entry in entries.as_chunks::<12>().0 {
+            let tag = short([entry[0], entry[1]]);
+            let kind = short([entry[2], entry[3]]);
+            let n = long(*entry[4..].first_chunk().ok_or(BAD)?);
+            if !(1..=12).contains(&kind) || n == 0 {
+                return Err(BAD);
+            }
+            components = components.checked_sub(n).ok_or(LIMIT)?;
+            match tag {
+                0x8769 | 0x8825 | 0xa005 if kind == 4 && n == 1 => {
+                    directories.push(long(*entry.last_chunk().ok_or(BAD)?));
+                }
+                0x8769 | 0x8825 | 0xa005 => return Err(BAD),
+                0x014a => return Err("unsupported SubIFDs"),
+                _ => (),
+            }
+        }
+        let next = long(*tail.first_chunk().ok_or(BAD)?);
+        if next != 0 {
+            directories.push(next);
+        }
+    }
+    Ok(())
+}
