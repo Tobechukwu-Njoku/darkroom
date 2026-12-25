@@ -277,8 +277,11 @@ form button { background: var(--text); color: var(--bg); padding-inline: 2rem; m
   }
   @keyframes shrink { to { transform: scale(.88); } }
 }
-[popover].glass, #panel-about > .panel {
-  position: fixed;
+[popover] > .glass {
+  position: absolute;
+  inset: 0;
+  height: fit-content;
+  overflow-y: auto;
   margin: auto;
   width: min(34rem, 94%);
   max-height: 92dvh;
@@ -293,8 +296,8 @@ form button { background: var(--text); color: var(--bg); padding-inline: 2rem; m
    don't let Tab open a viewer underneath a panel in the top layer. */
 body:has(:popover-open) .frame { visibility: hidden; pointer-events: none; }
 body:has(:popover-open) .frame > * { visibility: visible; }
-body:has(#panel-about:popover-open) { overflow: hidden; }
-#panel-about {
+body:has(:popover-open) { overflow: hidden; }
+[popover] {
   width: 100%;
   height: 100dvh;
   margin: 0;
@@ -304,18 +307,17 @@ body:has(#panel-about:popover-open) { overflow: hidden; }
   overflow: hidden;
 }
 /* Route outside clicks through Close so focus returns to the opener. */
-#panel-about > .backdrop {
+[popover] > .backdrop {
   position: absolute;
   inset: 0;
   margin: 0;
 }
 #panel-about > .panel {
   --inset: min(3vw, 12px);
-  position: absolute;
   inset: var(--inset) var(--inset) var(--inset) auto;
+  height: auto;
   width: min(420px, 100% - 2 * var(--inset));
   max-height: none;
-  overflow-y: auto;
   padding-inline: min(6vw, 30px);
   border-radius: var(--radius-lg);
 }
