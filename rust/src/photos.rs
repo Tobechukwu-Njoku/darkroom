@@ -10,7 +10,7 @@ mod serving;
 mod webp;
 mod writes;
 pub(crate) use manifest::Library;
-pub(crate) use model::encoded;
+pub(crate) use model::{encoded, photo_id};
 pub(crate) use serving::image_route;
 pub(crate) use writes::Writes;
 

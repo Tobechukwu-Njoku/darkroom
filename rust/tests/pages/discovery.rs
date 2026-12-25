@@ -69,6 +69,67 @@ fn hash(data: &[u8]) -> String {
     )
 }
 
+fn photo_link(html: &str, n: usize) -> &str {
+    html.split("class=\"permalink\" href=\"")
+        .nth(n)
+        .expect("photo link")
+        .split_once('"')
+        .expect("href")
+        .0
+}
+
+#[tokio::test]
+async fn links_follow_the_original_across_scanned_and_curated_orders() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let path = dir.join("2 #pier.jpg");
+    fs::write(&path, JPEG)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let first = get(&app, "/index.html").await;
+    let link = photo_link(first.text(), 1);
+    let id = link.strip_prefix("/featured#photo-").expect("gallery URL");
+    assert_eq!(id.len(), 32);
+    assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+
+    fs::write(dir.join("1.jpg"), JPEG)?;
+    refresh(root.path(), &state);
+    let reordered = get(&app, "/featured").await;
+    assert_ne!(photo_link(reordered.text(), 1), link);
+    assert_eq!(photo_link(reordered.text(), 2), link);
+
+    fs::create_dir_all(&cfg.config_dir)?;
+    fs::write(
+        cfg.content_json(),
+        r#"{"categories":[{
+        "id":"featured","layout":"film","title":"Coast","photos":[
+            {"src":"./images/featured/2%20%23pier.jpg?original","w":1,"h":1,"photoId":"fake"},
+            {"src":"images/featured/1.jpg","w":1,"h":1}
+        ]
+    }]}"#,
+    )?;
+    refresh(root.path(), &state);
+    let curated = get(&app, "/featured").await;
+    assert_eq!(photo_link(curated.text(), 1), link);
+    assert!(!curated.text().contains("fake"));
+
+    fs::remove_file(&path)?;
+    refresh(root.path(), &state);
+    let missing = get(&app, "/featured").await;
+    assert!(!missing.text().contains(id));
+    assert_eq!(
+        photo_link(missing.text(), 1),
+        photo_link(reordered.text(), 1)
+    );
+    fs::write(path, oriented(6))?;
+    refresh(root.path(), &state);
+    let replacement = get(&app, "/featured").await;
+    assert!(!replacement.text().contains(id));
+    assert_ne!(photo_link(replacement.text(), 1), link);
+    Ok(())
+}
+
 #[tokio::test]
 async fn listing_dimensions_and_orientations() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
@@ -1432,6 +1493,7 @@ async fn watcher_publishes_only_finished_variants_and_repairs_a_missing_rung() -
     wait_for(&app, "/", "format=avif").await;
     let page = get(&app, "/").await;
     assert_ne!(cold.tag(), page.tag());
+    assert_eq!(photo_link(cold.text(), 1), photo_link(page.text(), 1));
     assert_eq!(get(&app, "/healthz").await.code, 200);
     let html = page.text();
     assert!(html.contains(r#"as="image" type="image/avif""#));
@@ -1483,6 +1545,8 @@ async fn watcher_publishes_only_finished_variants_and_repairs_a_missing_rung() -
     })
     .await
     .expect("background repair");
+    let repaired = get(&app, "/").await;
+    assert_eq!(photo_link(cold.text(), 1), photo_link(repaired.text(), 1));
     watch.abort();
     Ok(())
 }

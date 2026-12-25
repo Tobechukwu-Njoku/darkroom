@@ -15,6 +15,18 @@ pub(crate) fn encoded(path: &str) -> String {
         .join("/")
 }
 
+// Bundled tiles have no file stamp. Use their logical source before
+// the template adds an asset version to the URL.
+pub(crate) fn photo_id(tile: &Value) -> String {
+    tile["photoId"].as_str().map_or_else(
+        || {
+            let src = tile["src"].as_str().expect("validated photo");
+            super::manifest::digest(src.as_bytes())[..32].to_owned()
+        },
+        str::to_owned,
+    )
+}
+
 fn local_path(src: &str) -> ImageRoute {
     // Resolve dot segments exactly as the browser does for the root-relative
     // path emitted by the template. Never accept a new scheme or authority.
@@ -120,11 +132,10 @@ impl Library {
             // even when scanning for additional photos is disabled.
             let mut configured = HashSet::new();
             for photo in &mut *photos {
-                // This field belongs only to the rendering snapshot.
-                photo
-                    .as_object_mut()
-                    .expect("validated photo")
-                    .remove("sources");
+                // Only discovery supplies these rendering fields.
+                let fields = photo.as_object_mut().expect("validated photo");
+                fields.remove("sources");
+                fields.remove("photoId");
             }
             photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
                 ImageRoute::Other => true,
@@ -133,6 +144,7 @@ impl Library {
                     let source = &self.photos[&path];
                     photo["w"] = json!(source.width);
                     photo["h"] = json!(source.height);
+                    photo["photoId"] = json!(source.photo_id(&path));
                     photo["sources"] = source.sources(&path);
                     configured.insert(path);
                     true
@@ -150,6 +162,7 @@ impl Library {
                 }
                 let mut tile = json!({
                     "src": format!("images/{}?v={}", encoded(&path), &photo.revision(&path)[..32]),
+                    "photoId": photo.photo_id(&path),
                     "sources": photo.sources(&path),
                     "w": photo.width,
                     "h": photo.height,
@@ -203,6 +216,13 @@ impl Library {
 }
 
 impl super::manifest::Photo {
+    // Identify the discovered original independently of the derivative
+    // ladder, its cache version and any query supplied by a curated gallery.
+    fn photo_id(&self, path: &str) -> String {
+        let key = serde_json::to_vec(&(path, self.source)).expect("serializable source");
+        super::manifest::digest(&key)[..32].to_owned()
+    }
+
     fn sources(&self, path: &str) -> Value {
         let mut sources = Vec::new();
         let widest = self

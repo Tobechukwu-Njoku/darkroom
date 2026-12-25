@@ -206,9 +206,25 @@ Replace `/#fauna` with `/fauna` and `/#about` with `/about`. Browsers never send
 fragments to the server, so old hash links open the first gallery. Both `/` and
 `/index.html` serve that gallery. Each enabled gallery has its own path, as do
 `/contact`, `/thanks` and `/sitemap`. Image links under `/images/` still accept
-`?w=` but use available sizes or the original. The viewer uses fragments such as
-`/urban#shot-2`. Use Previous, Next and Close. Swipe and arrow scrolling depend on
-browser support. Escape does not close the viewer.
+`?w=` but use available sizes or the original.
+
+To share the photograph on screen, right-click or long-press **Photo link** and
+copy the link, or follow it and copy the address bar. After a swipe or arrow
+scroll the address bar can still show the previous photo. **Photo link** always
+points to the visible photo in its named gallery, even from the home page.
+Use Previous, Next and Close, or tap the empty space around the photo to close.
+Swipe and arrow scrolling depend on browser support. Escape does not close the viewer.
+
+The `#photo-…` link survives additions, changes in gallery order and rebuilding
+the image cache. Darkroom identifies a local original by its path and file
+metadata, including its timestamps and filesystem identity. Renaming, editing,
+replacing or restoring the file, even changing its permissions, can break a link.
+Keep the gallery URL and the original file in place. Repeated uses of one file
+are numbered in order of appearance within that gallery.
+
+Once a photo is gone from the published gallery, its link opens the gallery
+with the viewer closed. Older links like `/urban#shot-2` still open the photo
+currently in that position.
 
 ### Rollback
 
