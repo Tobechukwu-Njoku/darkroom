@@ -34,6 +34,13 @@ async fn origin_changes_rebuild_the_snapshot_and_ignore_headers() -> std::io::Re
             .contains(r#"itemprop="contentUrl" href="/images/fauna/"#)
     );
     assert!(!local.text().contains("wrong.example"));
+    assert!(!local.text().contains(r#"property="og:"#));
+    assert!(!local.text().contains(r#"name="twitter:"#));
+    assert!(
+        local
+            .text()
+            .contains(r#"class="permalink" href="/fauna#photo-"#)
+    );
     for path in ["/sitemap.xml", "/robots.txt"] {
         assert_eq!(request(&app, "GET", path, SPOOFED).await.code, 404);
     }
@@ -102,6 +109,8 @@ async fn origin_changes_rebuild_the_snapshot_and_ignore_headers() -> std::io::Re
     refresh(env.set("PUBLIC_URL", "https://example.org/unsupported"))?;
     assert_eq!(get(&app, "/sitemap.xml").await.code, 404);
     assert_eq!(get(&app, "/robots.txt").await.code, 404);
+    let invalid = get(&app, "/fauna").await;
+    assert!(!invalid.text().contains(r#"property="og:"#));
     Ok(())
 }
 
@@ -206,6 +215,7 @@ async fn only_rendered_local_photos_reach_the_image_map() -> std::io::Result<()>
         assert!(!xml.text().contains(excluded), "{excluded}");
     }
     let html = page.text();
+    check_curated_cards(&app, html, image).await;
     assert_eq!(html.matches("https://schema.org/ImageObject").count(), 2);
     assert!(html.contains(&format!(r#"itemprop="contentUrl" href="{image}""#)));
     assert!(html.contains(r#"name="description" content="A &lt;quiet&gt; walk &amp; wildlife""#));
@@ -219,5 +229,160 @@ async fn only_rendered_local_photos_reach_the_image_map() -> std::io::Result<()>
             .text()
             .contains(r#"name="description" content="Film &amp; wildlife""#)
     );
+    Ok(())
+}
+
+async fn check_curated_cards(app: &axum::Router, html: &str, image: &str) {
+    let preview = html.split_once("</head>").expect("head").0;
+    assert!(
+        preview
+            .contains(r#"property="og:description" content="A &lt;quiet&gt; walk &amp; wildlife""#)
+    );
+    let (first, _) = share(html, 1);
+    let (second, _) = share(html, 2);
+    assert_ne!(first, second);
+    for (path, description) in [
+        (first, "Winter &quot;encounter&quot;"),
+        (second, "Second view"),
+    ] {
+        let selected = get(app, path).await;
+        let head = selected.text().split_once("</head>").expect("head").0;
+        assert!(head.contains(&format!(r#"property="og:image" content="{image}""#)));
+        assert!(head.contains(&format!(
+            r#"name="twitter:description" content="{description}""#
+        )));
+        let tags = head
+            .split_once(r#"<link rel="canonical""#)
+            .expect("canonical")
+            .1
+            .split_once(r#"<meta name="theme-color""#)
+            .expect("theme")
+            .0;
+        for excluded in [
+            "private",
+            "crop",
+            "stand-in",
+            "unlisted",
+            "hidden",
+            "unfinished",
+            "forged",
+        ] {
+            assert!(!tags.contains(excluded), "{excluded}");
+        }
+    }
+}
+
+fn share(html: &str, n: usize) -> (&str, &str) {
+    let href = html
+        .split(r#"class="permalink" href=""#)
+        .nth(n)
+        .expect("photo link")
+        .split_once('"')
+        .expect("attribute")
+        .0;
+    let (path, fragment) = href.split_once('#').expect("fragment");
+    assert!(path.starts_with("/photo/"));
+    assert!(path.ends_with(&format!(".{fragment}")));
+    (path, fragment)
+}
+
+#[tokio::test]
+async fn social_cards_follow_published_photos_independently_of_the_cover() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/urban");
+    fs::create_dir_all(&dir)?;
+    let portrait = dir.join("01-portrait.jpg");
+    fs::write(&portrait, include_bytes!("../fixtures/square.jpeg"))?;
+    fs::write(dir.join("02-river.jpg"), JPEG)?;
+    let mut env = Env::empty();
+    env.set("PUBLIC_URL", "https://photos.example")
+        .set("SITE_NAME", "Pat & Sam")
+        .set("GALLERY_URBAN_TITLE", "City <lights>")
+        .set("GALLERIES", "urban,film");
+    let (cfg, content) = startup_at(&env, root.path()).expect("site");
+    let state = AppState::new(&cfg, content, 2026)?;
+    let app = router_with(state.clone());
+    let home = request(&app, "GET", "/", SPOOFED).await;
+    let head = home.text().split_once("</head>").expect("head").0;
+    assert!(head.contains(r#"property="og:url" content="https://photos.example/""#));
+    assert!(head.contains(
+        r#"property="og:image" content="https://photos.example/images/urban/02-river.jpg?photo="#
+    ));
+    assert!(head.contains(r#"property="og:title" content="City &lt;lights&gt; · Pat &amp; Sam""#));
+    assert!(!get(&app, "/film").await.text().contains("og:image"));
+    let (path, fragment) = share(home.text(), 1);
+    let (other, _) = share(home.text(), 2);
+    let selected = request(&app, "GET", path, SPOOFED).await;
+    let head = selected.text().split_once("</head>").expect("head").0;
+    for tag in [
+        format!(r#"property="og:url" content="https://photos.example{path}""#),
+        format!(r#"rel="canonical" href="https://photos.example{path}""#),
+        r#"property="og:image" content="https://photos.example/images/urban/01-portrait.jpg?photo="#.into(),
+        r#"name="twitter:image" content="https://photos.example/images/urban/01-portrait.jpg?photo="#.into(),
+        r#"name="twitter:card" content="summary_large_image""#.into(),
+        r#"name="twitter:description" content="Portrait""#.into(),
+    ] {
+        assert!(head.contains(&tag), "{tag}");
+    }
+    assert_eq!(head.matches("og:image\"").count(), 1);
+    assert!(!head.contains("wrong.example"));
+    assert!(
+        selected
+            .text()
+            .contains(&format!(r#"class="shot" autofocus id="{fragment}""#))
+    );
+    assert!(
+        selected
+            .text()
+            .contains(&format!(r#"href="/contact?photo=urban.{fragment}""#))
+    );
+    assert_eq!(
+        selected.headers["content-length"],
+        selected.body.len().to_string()
+    );
+    assert_eq!(selected.headers["cache-control"], "no-cache");
+    assert_eq!(
+        request(&app, "HEAD", path, &[]).await.headers,
+        selected.headers
+    );
+    let validate = [("if-none-match", selected.tag())];
+    assert_eq!(request(&app, "GET", path, &validate).await.code, 304);
+    let encoded = request(&app, "GET", path, &[("accept-encoding", "br, gzip")]).await;
+    assert_eq!(encoded.decoded(), selected.body);
+    assert_eq!(encoded.headers["vary"], "Accept-Encoding");
+    assert_eq!(
+        request(&app, "GET", path, &[("accept-encoding", "identity;q=0")])
+            .await
+            .code,
+        406
+    );
+    for url in ["/urban", other] {
+        assert_eq!(request(&app, "GET", url, &validate).await.code, 200);
+    }
+    assert_eq!(
+        request(&app, "GET", path, &[("if-match", home.tag())])
+            .await
+            .code,
+        412
+    );
+    assert_eq!(request(&app, "POST", path, &[]).await.code, 405);
+    assert_eq!(get(&app, &path.replace("urban.", "film.")).await.code, 404);
+    let renamed = dir.join("03-portrait.jpg");
+    fs::rename(portrait, &renamed)?;
+    assert_eq!(request(&app, "GET", path, &validate).await.code, 404);
+    let refresh = || {
+        let (cfg, content) = startup_at(&env, root.path()).expect("refresh");
+        state.refresh(&cfg, content, 2026)
+    };
+    refresh()?;
+    let reordered = request(&app, "GET", path, &validate).await;
+    assert_eq!(reordered.code, 200);
+    assert_eq!(share(reordered.text(), 2), (path, fragment));
+    assert!(reordered.text().contains(
+        r#"property="og:image" content="https://photos.example/images/urban/03-portrait.jpg?photo="#
+    ));
+    fs::write(renamed, JPEG)?;
+    refresh()?;
+    assert_eq!(get(&app, path).await.code, 404);
     Ok(())
 }

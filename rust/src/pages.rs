@@ -60,6 +60,33 @@ struct Pages {
 }
 
 impl Pages {
+    fn share_routes(
+        site: &Site<'_>,
+        gallery: &Resource,
+        photos: &PhotoIndex,
+        routes: &mut HashMap<String, Resource>,
+    ) {
+        // Maud escapes all editorial text. These literal tags can only
+        // come from the template. Locate all shot boundaries in one pass.
+        let html = gallery.html();
+        let start = html
+            .find(r#"<link rel="canonical""#)
+            .expect("canonical link");
+        let end = html.find(r#"<meta name="theme-color""#).expect("theme");
+        let shots: Vec<_> = html
+            .match_indices(r#"<div class="shot""#)
+            .map(|(at, tag)| at + tag.len())
+            .collect();
+        for (key, photo) in photos {
+            let path = format!("/photo/{key}");
+            if let Some(tags) = site.photo_preview(photo, &path) {
+                let page =
+                    gallery.with_preview(start..end, tags.into_string().into(), shots[photo.index]);
+                routes.insert(path, page);
+            }
+        }
+    }
+
     // Discovery can lag behind a rename or overwrite. Check the same open
     // descriptor and stamp as the viewer, using only this snapshot's path.
     async fn enquiry_photo(&self, key: &str) -> Option<(&String, &PublishedPhoto)> {
@@ -98,7 +125,12 @@ impl Pages {
         for (index, category) in site.galleries.iter().enumerate() {
             let id = category["id"].as_str().expect("validated gallery");
             let path = format!("/{id}");
-            let resource = page(&path, site.gallery(index, category, &mut published))?;
+            let mut entries = PhotoIndex::new();
+            let resource = page(&path, site.gallery(index, category, &mut entries))?;
+            if public_url.configured() {
+                Self::share_routes(&site, &resource, &entries, &mut routes);
+            }
+            published.extend(entries);
             if index == 0 {
                 routes.insert("/".into(), resource.clone());
                 routes.insert("/index.html".into(), resource.clone());
@@ -460,6 +492,11 @@ async fn serve_static(state: &AppState, request: Request) -> Response {
     {
         respond(&pages.wrong_method, StatusCode::METHOD_NOT_ALLOWED)
     } else if let Some(resource) = resource {
+        if let Some(key) = path.strip_prefix("/photo/")
+            && pages.enquiry_photo(key).await.is_none()
+        {
+            return missing();
+        }
         respond(resource, StatusCode::OK)
     } else if let Some(path) = image.filter(|path| read && photos::is_image(path)) {
         pages

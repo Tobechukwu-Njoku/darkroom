@@ -131,6 +131,22 @@ Without a valid address, canonical and photo links stay relative to the site roo
 Descriptions and structured data still work. Darkroom omits both crawler files
 and logs a warning for an invalid address. Visitors can always use `/sitemap`.
 
+### Link previews
+
+With `PUBLIC_URL` set, sharing a gallery gives messaging apps the gallery title,
+photographer, a short description and the automatic cover from the site map.
+For an individual photograph, copy **Photo link** in the viewer. Darkroom uses
+that photograph and its description, caption or alternative text. It provides
+Open Graph and large-image card tags without contacting any sharing service.
+Apps decide how to display previews and may cache them.
+
+Photo links include the stable photo ID in the path so an app can read it
+without the `#` fragment. After moving to another photo, copy **Photo link**
+again to share the new selection. A removed or replaced photo returns
+“Not Found” at its old share address. Existing gallery links with just a
+fragment still open the viewer. Without a valid public address, Darkroom
+keeps those links and omits the preview tags.
+
 ### Check metadata before publishing
 
 Export copies to a private staging folder **outside the served photos directory**.

@@ -18,6 +18,15 @@ struct Variant {
 }
 
 impl Variant {
+    fn streamed(size: u64, tag: &str) -> Self {
+        Self {
+            bytes: Bytes::new(),
+            tag: format!("\"{tag}\"").parse().expect("hex tag"),
+            length: HeaderValue::from(size),
+            encoding: None,
+        }
+    }
+
     fn new(bytes: Bytes, encoding: Option<&'static str>) -> Self {
         // Hash the actual wire bytes so even an encoder upgrade invalidates stale validators.
         let suffix = match encoding {
@@ -46,9 +55,49 @@ pub(crate) struct Resource {
     pub(crate) cache: &'static str,
     identity: Variant,
     compressed: Option<[Variant; 2]>,
+    chunks: Option<Box<[Bytes; 5]>>,
 }
 
 impl Resource {
+    pub(crate) fn html(&self) -> &str {
+        std::str::from_utf8(&self.identity.bytes).expect("rendered HTML")
+    }
+
+    // Stream slices of one gallery. Only the metadata and the position of
+    // autofocus vary per photo. The strong validator covers both edits and
+    // the original wire bytes without rehashing the whole gallery per link.
+    pub(crate) fn with_preview(
+        &self,
+        replace: std::ops::Range<usize>,
+        tags: Bytes,
+        focus: usize,
+    ) -> Self {
+        let gallery = &self.identity.bytes;
+        let autofocus = Bytes::from_static(b" autofocus");
+        let mut hash = Sha256::new();
+        hash.update(self.identity.tag.as_bytes());
+        for offset in [replace.start, replace.end, focus] {
+            hash.update(offset.to_be_bytes());
+        }
+        hash.update(&autofocus);
+        hash.update(&tags);
+        let tag = format!("{:x}", Bytes::copy_from_slice(&hash.finalize()));
+        let chunks = [
+            gallery.slice(..replace.start),
+            tags,
+            gallery.slice(replace.end..focus),
+            autofocus,
+            gallery.slice(focus..),
+        ];
+        let size = chunks.iter().map(|part| part.len() as u64).sum();
+        Self {
+            identity: Variant::streamed(size, &tag),
+            compressed: None,
+            chunks: Some(Box::new(chunks)),
+            ..self.clone()
+        }
+    }
+
     // Compression dominates refresh time. Reuse all three representations
     // together only when their complete identity input and headers match.
     pub(crate) fn refresh_text(
@@ -79,12 +128,8 @@ impl Resource {
             mime,
             cache,
             compressed: None,
-            identity: Variant {
-                bytes: Bytes::new(),
-                tag: format!("\"{tag}\"").parse().expect("hex tag"),
-                length: HeaderValue::from(size),
-                encoding: None,
-            },
+            chunks: None,
+            identity: Variant::streamed(size, tag),
         }
     }
     pub(crate) fn binary(mime: &'static str, cache: &'static str, bytes: Bytes) -> Self {
@@ -93,6 +138,7 @@ impl Resource {
             cache,
             identity: Variant::new(bytes, None),
             compressed: None,
+            chunks: None,
         }
     }
 
@@ -196,6 +242,10 @@ impl Resource {
             status == StatusCode::OK && matches_tag(request, header::IF_NONE_MATCH, &variant.tag);
         let mut response = Response::new(if unchanged || head {
             Body::empty()
+        } else if let Some(chunks) = &self.chunks {
+            Body::from_stream(futures_util::stream::iter(
+                (**chunks).clone().into_iter().map(Ok::<_, io::Error>),
+            ))
         } else {
             Body::from(variant.bytes.clone())
         });
