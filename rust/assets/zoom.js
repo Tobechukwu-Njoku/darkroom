@@ -1,0 +1,244 @@
+(() => {
+  'use strict';
+  const viewer = document.querySelector('.viewer');
+  if (!viewer) return;
+
+  // Scroll snap can change the visible slide without changing :target.
+  function visible() {
+    const width = viewer.clientWidth;
+    return width && viewer.children[Math.round(viewer.scrollLeft / width)];
+  }
+
+  let active, drag, gesture, tap;
+  const failed = new Set();
+  const label = button => {
+    const name = button.closest('.magnified') ? 'Reset photo zoom' : 'Zoom in on photo';
+    button.title = name;
+    button.setAttribute('aria-label', name);
+  };
+  for (const counter of viewer.querySelectorAll('.legend > span')) {
+    const button = document.createElement('button');
+    button.className = 'zoom';
+    button.type = 'button';
+    button.setAttribute('aria-keyshortcuts', '+ - 0');
+    button.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15L21 21M7 10H13"/><path class="plus" d="M10 7V13"/></svg>';
+    label(button);
+    counter.after(button);
+  }
+
+  // naturalWidth is density corrected for width descriptors. Read the
+  // actual selected pixel width from the server's generated candidate list.
+  function selectedWidth(img) {
+    for (const source of img.parentElement.querySelectorAll('source')) {
+      for (const item of source.srcset.split(', ')) {
+        const [url, width] = item.split(' ');
+        if (new URL(url, location.href).href === img.currentSrc) return parseInt(width, 10);
+      }
+    }
+    return 0;
+  }
+
+  function needsDetail(view) {
+    const { img, fit, scale } = view;
+    if (!img.dataset.zoom || scale <= 1 || !img.complete || !img.naturalWidth) return false;
+    const [width, height, bytes] = img.dataset.zoom.split(' ').map(Number);
+    const small = matchMedia('(any-pointer: coarse), (max-width: 768px)').matches;
+    if (!(width * height <= (small ? 12000000 : 24000000) &&
+          Math.max(width, height) <= 8192 && bytes <= (small ? 8 : 16) * 1048576)) return false;
+    const pixels = selectedWidth(img);
+    return pixels > 0 && pixels < width && pixels < fit.width * scale * devicePixelRatio;
+  }
+
+  async function upgrade(view) {
+    if (active !== view || visible() !== view.shot || !needsDetail(view)) return;
+    const url = new URL(view.img.src);
+    if (url.origin !== location.origin || !url.pathname.startsWith('/images/') ||
+        !url.searchParams.has('original') || !url.searchParams.has('v') ||
+        url.searchParams.getAll('photo').at(-1) !== view.shot.id.split('-')[1] ||
+        failed.has(url.href)) return;
+    const image = new Image();
+    view.original = image;
+    image.alt = '';
+    image.src = url.href;
+    try {
+      await image.decode();
+    } catch {
+      if (active === view) failed.add(url.href);
+      return;
+    }
+    if (active !== view) return;
+    const layer = document.createElement('picture');
+    layer.className = 'detail';
+    layer.setAttribute('aria-hidden', 'true');
+    layer.append(image);
+    view.layer = layer;
+    if (visible() === view.shot && needsDetail(view)) view.shot.append(layer);
+  }
+
+  function fitPhoto() {
+    if (!active) return;
+    const { shot, layer, timer } = active;
+    clearTimeout(timer);
+    layer?.remove();
+    active.scale = 1;
+    active.x = active.y = 0;
+    shot.classList.remove('magnified');
+    shot.style.removeProperty('--zoom');
+    label(shot.querySelector('.zoom'));
+  }
+
+  function leave() {
+    fitPhoto();
+    active?.original?.removeAttribute('src');
+    active = drag = gesture = tap = null;
+  }
+  viewer.addEventListener('scroll', () => {
+    if (active && active.shot !== visible()) leave();
+  });
+  window.addEventListener('hashchange', leave);
+  window.addEventListener('resize', leave);
+  window.addEventListener('pagehide', leave);
+
+  // Keep the chosen point under the cursor (or moving pinch midpoint).
+  // A dimension smaller than the viewport always stays centred.
+  const bound = (offset, extra) => {
+    const limit = Math.max(0, extra / 2);
+    return Math.max(-limit, Math.min(limit, offset));
+  };
+  function change(scale, point, dx = 0, dy = 0) {
+    const shot = visible();
+    if (!shot) return;
+    if (active && active.shot !== shot) leave();
+    if (scale <= 1) return fitPhoto();
+    if (!active) {
+      const img = shot.querySelector('img');
+      const fit = img.getBoundingClientRect();
+      if (!fit.width || !fit.height) return;
+      active = { shot, img, fit, frame: img.parentElement.getBoundingClientRect(), scale: 1, x: 0, y: 0 };
+    }
+    const { fit, frame, x, y } = active;
+    scale = Math.min(6, scale);
+    const factor = scale / active.scale;
+    const px = point ? point.x - frame.left - frame.width / 2 : 0;
+    const py = point ? point.y - frame.top - frame.height / 2 : 0;
+    active.x = bound(px + dx + (x - px) * factor, fit.width * scale - frame.width);
+    active.y = bound(py + dy + (y - py) * factor, fit.height * scale - frame.height);
+    shot.style.setProperty('--zoom', `translate(${active.x}px,${active.y}px) scale(${scale})`);
+    if (active.scale === 1) {
+      shot.classList.add('magnified');
+      label(shot.querySelector('.zoom'));
+    }
+    if (scale !== active.scale) {
+      active.scale = scale;
+      clearTimeout(active.timer);
+      if (active.layer) {
+        if (!needsDetail(active)) active.layer.remove();
+        else if (!active.layer.isConnected) shot.append(active.layer);
+      } else if (!active.original && active.img.dataset.zoom) {
+        const view = active;
+        view.timer = setTimeout(() => upgrade(view), 120);
+      }
+    }
+  }
+
+  const scale = () => active?.scale || 1;
+  const toggle = point => change(scale() > 1 ? 1 : 2, point);
+  const photo = e => e.target.matches('picture img') && e.target.closest('.shot') === visible();
+  const modified = e => e.ctrlKey || e.metaKey || e.altKey;
+  viewer.addEventListener('click', e => {
+    if (e.target.closest('.zoom')) toggle();
+  });
+  viewer.addEventListener('dblclick', e => {
+    if (photo(e) && !modified(e)) toggle(e);
+  });
+  viewer.addEventListener('wheel', e => {
+    if (modified(e) || e.shiftKey || !photo(e) || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1;
+    change(scale() * Math.exp(-e.deltaY * unit * 0.002), e);
+  }, { passive: false });
+  document.addEventListener('keydown', e => {
+    if (modified(e) || e.defaultPrevented || !visible()) return;
+    const step = Math.SQRT2;
+    switch (e.key) {
+      case '+': case '=': change(scale() * step); break;
+      case '-': change(scale() / step); break;
+      case '0': fitPhoto(); break;
+      default: {
+        if (scale() === 1) return;
+        const pan = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] };
+        if (!Object.hasOwn(pan, e.key)) return;
+        change(scale(), null, ...pan[e.key]);
+      }
+    }
+    e.preventDefault();
+  });
+
+  viewer.addEventListener('dragstart', e => {
+    if (photo(e)) e.preventDefault();
+  });
+  viewer.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch' || e.button || scale() === 1 || !photo(e)) return;
+    e.target.setPointerCapture(e.pointerId);
+    drag = e;
+  });
+  viewer.addEventListener('pointermove', e => {
+    if (drag?.pointerId !== e.pointerId || scale() === 1) return;
+    change(scale(), null, e.x - drag.x, e.y - drag.y);
+    drag = e;
+  });
+  viewer.addEventListener('lostpointercapture', () => { drag = null; });
+
+  // Leave single-finger fitted swipes to scroll snap. Only take a pinch
+  // that starts on a photograph, never one on a zoomed browser page.
+  function position([a, b = a]) {
+    return {
+      x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2,
+      distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+    };
+  }
+  viewer.addEventListener('touchstart', e => {
+    if (e.touches.length === 1) {
+      gesture = photo(e) && !(window.visualViewport?.scale > 1)
+        ? { ...position(e.touches), start: e.timeStamp, shot: visible() } : null;
+    } else if (gesture && e.touches.length === 2) {
+      e.preventDefault();
+      gesture = position(e.touches);
+      tap = null;
+    } else {
+      gesture = null;
+    }
+  }, { passive: false });
+  viewer.addEventListener('touchmove', e => {
+    if (!gesture) return;
+    const p = position(e.touches);
+    const dx = p.x - gesture.x, dy = p.y - gesture.y;
+    if (e.touches.length === 1 && scale() === 1) {
+      if (Math.hypot(dx, dy) > 8) gesture = tap = null;
+      return;
+    }
+    e.preventDefault();
+    const ratio = gesture.distance ? p.distance / gesture.distance : 1;
+    change(scale() * ratio, gesture, dx, dy);
+    gesture = p;
+  }, { passive: false });
+  viewer.addEventListener('touchend', e => {
+    if (!gesture) return;
+    if (e.touches.length) {
+      gesture = position(e.touches);
+      return;
+    }
+    if (gesture.shot === visible() && e.timeStamp - gesture.start < 300) {
+      if (tap && tap.shot === gesture.shot && e.timeStamp - tap.start < 350 &&
+          Math.hypot(tap.x - gesture.x, tap.y - gesture.y) < 32) {
+        e.preventDefault();
+        toggle(gesture);
+        tap = null;
+      } else {
+        tap = gesture;
+      }
+    }
+    gesture = null;
+  }, { passive: false });
+  viewer.addEventListener('touchcancel', () => { gesture = tap = null; });
+})();

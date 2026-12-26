@@ -161,6 +161,12 @@ impl<'a> Photo<'a> {
         let sizes = sizes_attr(self.sizes.get().expect("rendered tile"));
         let viewer = format!("(scripting: enabled) 100vw, {sizes}");
         let sources = items(self.data, "sources");
+        // The fallback src already identifies the versioned original. Only
+        // discovered photos with responsive alternatives can upgrade.
+        let zoom = self.data["originalBytes"]
+            .as_u64()
+            .filter(|_| !sources.is_empty())
+            .map(|bytes| format!("{} {} {bytes}", self.data["w"], self.data["h"]));
         let detail = sources.first().map(|first| {
             let url = text(first, "detail");
             if sources.len() == 1 || url == text(&sources[1], "detail") {
@@ -177,7 +183,7 @@ impl<'a> Photo<'a> {
                     span.backdrop {}
                 }
                 (picture(self.data, &viewer, &html! {
-                    img loading="lazy" fetchpriority="low" style=[detail] src=(&self.src) alt=(text(self.data,"alt"));
+                    img loading="lazy" fetchpriority="low" style=[detail] data-zoom=[zoom] src=(&self.src) alt=(text(self.data,"alt"));
                 }))
                 div.controls {
                     @if count > 1 {
@@ -237,6 +243,7 @@ pub(super) fn render(
                         (photo.shot(id, &photos, photo.publish(id, gallery, published).as_deref()))
                     }
                 }
+                script { (Html::from_already_escaped_const(include_str!("../../assets/zoom.js"))) }
             }
         },
     )

@@ -1,4 +1,4 @@
-//! The zero-JavaScript guarantee: nothing the server sends may contain script a browser would run.
+//! Permit only the bundled viewer enhancement and declarative speculation rules.
 //!
 //! The markup is parsed by `html5ever` (a dev-dependency only), the same tree builder Servo uses, so the
 //! check sees the document a browser builds: insertion modes, raw-text elements (`<style>`, `<textarea>`,
@@ -9,11 +9,8 @@
 //!
 //! The rules, all from the parsed tree:
 //!
-//! - **At most one `script` element**, in any namespace. If one is present it is a violation unless *all* of:
-//!   it is in the HTML namespace, its only attribute is `type`, that value is `speculationrules` compared
-//!   ASCII-case-insensitively (which is how HTML compares attribute values), and its text content parses as
-//!   a JSON object. That is the Speculation Rules block §7 asks for, and nothing else. The namespace condition is not
-//!   needed for safety — an SVG `script` with that type would not run — but we emit none, so it is checked.
+//! - At most one attribute-free HTML script matching the bundled zoom script byte for byte.
+//! - At most one HTML script with only `type="speculationrules"` and a JSON object body.
 //! - `<iframe>`, `<frame>`, `<object>`, `<embed>`, `<applet>` — each can load a document that runs script.
 //! - Any `on…` attribute.
 //! - Any attribute whose decoded value is a `javascript:` or `vbscript:` URL, after stripping the characters
@@ -58,8 +55,7 @@ const FRAME_TAGS: &[&str] = &["iframe", "frame", "object", "embed", "applet"];
 /// closing tag; `<frame>` loads a document of its own; and `<noscript>` parses *differently depending on
 /// whether scripting is enabled*, in both directions — with scripting on, `<!--` inside it is raw text, so
 /// `</noscript>` closes the element and what follows is live markup, and with scripting off the same bytes
-/// are a comment. Neither reading is uniformly stricter, and a site that ships no JavaScript has no use for
-/// a `<noscript>`, so it is simply refused.
+/// are a comment. Neither reading is uniformly stricter, so it is simply refused.
 const NEVER_SERVED_TAGS: &[&str] = &["frameset", "frame", "noscript"];
 const FREE_TEXT_ATTRS: &[&str] = &[
     "alt",
@@ -72,7 +68,15 @@ const FREE_TEXT_ATTRS: &[&str] = &[
     "value",
 ];
 
-/// Every reason `src` would run script, empty when it is clean.
+#[derive(Default)]
+struct Scripts {
+    rules: usize,
+    zoom: usize,
+}
+
+const ZOOM: &str = include_str!("../assets/zoom.js");
+
+/// Every violation in `src`, empty when it is clean.
 fn violations(src: &str) -> Vec<String> {
     // `scripting_enabled` governs nothing else in the tree builder: it only decides whether `<noscript>`
     // content is raw text or markup, and a `<noscript>` is a violation either way now. Left at `false`, the
@@ -87,11 +91,11 @@ fn violations(src: &str) -> Vec<String> {
     };
     let dom = parse_document(RcDom::default(), opts).one(src);
     let mut found = Vec::new();
-    let mut scripts = 0_usize;
+    let mut scripts = Scripts::default();
     walk(&dom.document, &mut found, &mut scripts);
 
-    if scripts > 1 {
-        found.push(format!("{scripts} script elements, at most one is allowed"));
+    if scripts.rules > 1 || scripts.zoom > 1 {
+        found.push("duplicate script block".into());
     }
     found
 }
@@ -138,7 +142,7 @@ fn text_of(node: &Handle) -> String {
 }
 
 /// One node of the parsed tree and its descendants, including a `<template>`'s contents.
-fn walk(node: &Handle, found: &mut Vec<String>, scripts: &mut usize) {
+fn walk(node: &Handle, found: &mut Vec<String>, scripts: &mut Scripts) {
     if let NodeData::Element {
         name,
         attrs,
@@ -150,9 +154,12 @@ fn walk(node: &Handle, found: &mut Vec<String>, scripts: &mut usize) {
         let attrs = attrs.borrow();
 
         if local == "script" {
-            *scripts += 1;
-            if let Some(why) = script_violation(node, name, &attrs) {
+            if name.ns == html5ever::ns!(html) && attrs.is_empty() && text_of(node) == ZOOM {
+                scripts.zoom += 1;
+            } else if let Some(why) = script_violation(node, name, &attrs) {
                 found.push(why);
+            } else {
+                scripts.rules += 1;
             }
         }
         if FRAME_TAGS.contains(&local) {
@@ -196,6 +203,23 @@ fn walk(node: &Handle, found: &mut Vec<String>, scripts: &mut usize) {
 
     for child in node.children.borrow().iter() {
         walk(child, found, scripts);
+    }
+}
+
+#[test]
+fn only_one_exact_inline_zoom_script_is_allowed_alongside_the_rules() {
+    let zoom = format!("<script>{ZOOM}</script>");
+    let rules = r#"<script type="speculationrules">{}</script>"#;
+    let found = violations(&format!("{rules}{zoom}"));
+    assert!(found.is_empty(), "{found:?}");
+    for invalid in [
+        format!("{rules}{rules}"),
+        format!("{zoom}{zoom}"),
+        format!("<script>{ZOOM} </script>"),
+        format!("<script src='/other'>{ZOOM}</script>"),
+        format!("<svg>{zoom}</svg>"),
+    ] {
+        assert!(!violations(&invalid).is_empty(), "accepted altered script");
     }
 }
 

@@ -1,8 +1,9 @@
 # Darkroom
 
 Darkroom serves a photography portfolio from a folder of photos. One Rust binary renders
-six gallery layouts, a photo viewer, About and Contact pages. Everything works with
-JavaScript disabled. The only script element contains browser speculation rules as JSON.
+six gallery layouts, a photo viewer, About and Contact pages. Browsing, sharing and
+contact work with JavaScript disabled. Gallery pages include a bundled, hash-authorised
+zoom control and the site uses browser speculation rules as JSON.
 Fonts, styles and placeholder images ship with the site.
 
 Run one container per portfolio. If you're coming from the Node image, read
@@ -271,6 +272,23 @@ scroll the address bar can still show the previous photo. **Photo link** always
 points to the visible photo in its named gallery, even from the home page.
 Use Previous, Next and Close, or tap the empty space around the photo to close.
 Swipe and arrow scrolling depend on browser support. Escape does not close the viewer.
+
+With JavaScript enabled, use the magnifier by the photo number or double-click
+or double-tap a point on the photo to zoom to 2×. Pinch or use the mouse wheel
+over the photo for finer control, up to 6×. Drag to pan. Use `+` and `-` to
+zoom, the arrow keys to pan and `0` to fit. The magnifier and double-tap or
+double-click also reset the view. Changing photos, closing or resizing resets
+zoom. Browser zoom shortcuts and pinch outside the photo remain available.
+
+Zoom needs no setup. It enlarges the current picture immediately. Once you
+pause, it can request the same photo’s original if the selected image has too
+few pixels for the enlarged view. It keeps the current picture until the
+original decodes. On touch devices or screens up to 768 CSS pixels wide,
+that extra request is limited to 12 megapixels and 8 MiB. Elsewhere the limits
+are 24 megapixels and 16 MiB. Either way, neither side can exceed 8192 pixels.
+Above these limits or if loading fails, you can still zoom the current picture.
+These limits apply only to extra zoom requests. Normal responsive image
+selection can already use the original, including before encoding completes.
 
 Choose **Enquire** beside **Photo link** to ask about the photo on screen.
 Contact shows a thumbnail and a link back to that photo. If you need to

@@ -1,4 +1,4 @@
-//! Static documents. The only unescaped strings are the bundled CSS and constant ruleset.
+//! Static documents. Only bundled CSS, viewer code and the constant ruleset are unescaped.
 mod gallery;
 mod social;
 

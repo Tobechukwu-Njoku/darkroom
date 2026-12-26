@@ -56,7 +56,7 @@ async fn request(app: &Router, method: &str, path: &str, fields: &[(&str, &str)]
     let body = body.collect().await.expect("body").to_bytes();
     assert_eq!(
         parts.headers[header::CONTENT_SECURITY_POLICY],
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules' 'sha256-lHt2k7EPxtLHZaOXEPz3Yc7fV2FeL/QQf58lAn3u6UY='; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     );
     assert_eq!(parts.headers[header::X_FRAME_OPTIONS], "DENY");
     assert_eq!(parts.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
@@ -537,7 +537,7 @@ async fn about_escapes_unknown_social_labels_and_omits_empty_lists() {
 }
 
 /// Stable HTML covering the shell, escaping, complete configured photo list and form semantics.
-/// Exclude only the bundled stylesheet. Regenerate with `UPDATE_GOLDEN=1 cargo test --test pages`.
+/// Exclude bundled assets. Regenerate with `UPDATE_GOLDEN=1 cargo test --test pages`.
 #[tokio::test]
 async fn static_page_goldens() {
     let root = tempfile::tempdir().expect("root");
@@ -561,7 +561,9 @@ async fn static_page_goldens() {
         let page = get(&app, &format!("/{id}")).await;
         let (start, rest) = page.text().split_once("<style>").expect("inline CSS");
         let (_, end) = rest.split_once("</style>").expect("style end");
-        let html = format!("{start}<style>/* bundled CSS */</style>{end}\n").replace("><", ">\n<");
+        let html = format!("{start}<style>/* bundled CSS */</style>{end}\n")
+            .replace(include_str!("../assets/zoom.js"), "/* bundled zoom */")
+            .replace("><", ">\n<");
         let path = format!("tests/golden/{id}.html");
         if std::env::var_os("UPDATE_GOLDEN").is_some() {
             std::fs::write(&path, &html).expect("write golden");
