@@ -7,8 +7,7 @@
 //! `src/vars.rs` does not list. Deliberate absences are the `exempt` entries in that list, each
 //! with its reason, so an exemption is a line of code someone has to write rather than a silence.
 //!
-//! What it does **not** check is the default each file prints: the four write defaults in four
-//! formats (`true|false` in the Unraid template, `*(empty)*` in the README). Names are what drift.
+//! Unraid also uses the default to build dropdowns, so check its choices and initial values.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -87,6 +86,85 @@ fn unraid() -> BTreeSet<String> {
             is_variable_shaped(target).then(|| canonical(target).to_owned())
         })
         .collect()
+}
+
+fn unraid_choices(target: &str) -> String {
+    let numbers = |start: u8, end: u8| {
+        (start..=end)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    match target {
+        "SHOW_PLACEHOLDERS" | "MARK_PLACEHOLDERS" | "SMTP_SECURE" => "true|false".into(),
+        "TRUST_PROXY" | "HSTS_ENABLED" | "EARLY_HINTS" | "SHOW_EXIF" => "false|true".into(),
+        "ENCODE_CONCURRENCY" => format!("2|1|{}", numbers(3, 8)),
+        "TRUST_PROXY_HOPS" => numbers(1, 32),
+        // Empty overrides inherit appearance.json, including protection of originals.
+        "TYPOGRAPHY" => {
+            "|modern|editorial|gallery|scandinavian|cinematic|documentary|analog|natural".into()
+        }
+        "THEME" => "|classic|auto|ocean|forest|ember".into(),
+        "CORNER_RADIUS" => format!("|{}", numbers(0, 32)),
+        "GALLERY_SPACING" => format!("|{}", numbers(4, 32)),
+        "NAME_SIZE" => format!("|{}", numbers(16, 36)),
+        "LOGO_SIZE" => format!("|{}", numbers(24, 80)),
+        "WATERMARK_POSITION" => "|bottom-right|bottom-left|top-right|top-left|center".into(),
+        "WATERMARK_SIZE" => format!("|{}", numbers(5, 50)),
+        "WATERMARK_OPACITY" => format!("|{}", numbers(1, 100)),
+        "PROTECT_ORIGINALS" => "|false|true".into(),
+        // Explicit empty IDs would fail validation on a root start.
+        "PUID" => "99".into(),
+        "PGID" => "100".into(),
+        "TRUSTED_PROXIES" => {
+            "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7".into()
+        }
+        "GALLERIES" | "SMTP_HOST" | "SMTP_PORT" => find(target).expect("registered").default.into(),
+        _ => String::new(),
+    }
+}
+
+#[test]
+fn unraid_selects_the_first_choice_and_passes_only_that_value() {
+    let mut env = darkroom::jsenv::Env::empty();
+    for line in read("unraid/Darkroom.xml").lines().map(str::trim) {
+        if !line.starts_with("<Config ") {
+            continue;
+        }
+        let (tag, body) = line.split_once('>').expect("Config opening tag");
+        let attr = |key: &str| {
+            tag.split_once(&format!(" {key}=\""))
+                .and_then(|(_, rest)| rest.split_once('"'))
+                .expect("Config attribute")
+                .0
+        };
+        let target = attr("Target");
+        let default = attr("Default");
+        let current = body.strip_suffix("</Config>").expect("Config closing tag");
+        assert_eq!(Some(current), default.split('|').next(), "{target}");
+        if attr("Type") == "Variable" {
+            assert_eq!(default, unraid_choices(target), "{target}");
+            assert!(!env.has(target), "duplicate {target}");
+            env.set(target, current);
+            if target == "GMAIL_APP_PASSWORD" {
+                assert_eq!(attr("Mask"), "true");
+            }
+        } else {
+            assert!(!default.contains('|'), "{target}");
+        }
+    }
+    let config =
+        |env| darkroom::config::Config::from_env(env, &["featured"]).expect("valid config");
+    let selected = config(&env);
+    let defaults = config(&darkroom::jsenv::Env::empty());
+    assert_eq!(selected.show_placeholders, defaults.show_placeholders);
+    assert_eq!(selected.mark_placeholders, defaults.mark_placeholders);
+    assert_eq!(selected.show_exif, defaults.show_exif);
+    assert_eq!(selected.mail.secure, defaults.mail.secure);
+    assert_eq!(selected.trust_proxy, defaults.trust_proxy);
+    assert_eq!(selected.http.hsts_enabled, defaults.http.hsts_enabled);
+    assert_eq!(selected.http.early_hints, defaults.http.early_hints);
+    assert_eq!(selected.encode_concurrency, defaults.encode_concurrency);
 }
 
 fn sets() -> Vec<(Place, BTreeSet<String>)> {

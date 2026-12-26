@@ -30,14 +30,19 @@ docker run -d --name portfolio -p 127.0.0.1:8080:8080 \
 Open http://localhost:8080. Until you add photos, every gallery shows stand-in images marked
 "Placeholder".
 
-For **Unraid**, download the template from the terminal, then select Docker → Add Container →
-Darkroom. Back up any existing template before replacing it. Add gallery title and tagline
-variables as extra fields.
+For **Unraid**, back up any existing Darkroom template, then run this in the Unraid terminal.
 
 ```bash
 wget -O /boot/config/plugins/dockerMan/templates-user/my-Darkroom.xml \
   https://raw.githubusercontent.com/Tobechukwu-Njoku/darkroom/main/unraid/Darkroom.xml
 ```
+
+Select **Docker → Add Container → Darkroom**. Set **Var 01: Name**, check the **Photos** path
+and open **Advanced View** for more settings. The first choice in each dropdown is
+the default. A blank appearance choice uses `/config/appearance.json`, then the built-in
+default. Leave **Protect originals** blank to keep the file’s setting. Choosing
+`false` makes originals public even if the file protects them. If you want custom
+gallery titles or taglines, add them as extra variables. Click **Apply**.
 
 [Docker Compose](docker-compose.yml) shows two sites on loopback ports 8080 and 8081.
 Create the photos and config folders for each, then run `docker compose up -d`.
@@ -352,7 +357,7 @@ any enabled camera details remain public.
 To try Gallery, set `"typography": "gallery"` in the appearance file or add `-e TYPOGRAPHY=gallery`
 alongside `-e SITE_NAME=...` in the Docker command and recreate the container.
 In Compose, add `TYPOGRAPHY: gallery` under your site's `environment` and run
-`docker compose up -d`. In Unraid, enter `gallery` in **Typography** and apply the change.
+`docker compose up -d`. In Unraid, select `gallery` in **Typography** and apply the change.
 For a local run, put `TYPOGRAPHY=gallery` in `.env` and restart Darkroom.
 
 | Preset | Your name and headings | Navigation, text, captions and forms |
