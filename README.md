@@ -212,11 +212,12 @@ dark theme, Inter and the original spacing and corners for each gallery.
 
 ### Preview changes offline
 
-**Protecting originals?** The editor cannot import or export [watermark and
-protection settings](#watermarks-and-original-protection). Replacing or deleting
-`appearance.json` can make originals public. Keep `PROTECT_ORIGINALS=true` in
-the environment and copy your watermark settings into each download before
-replacing the file. Keep `watermark.png` in the config folder.
+**Already have an appearance file?** Import your current `appearance.json`
+before editing. The editor keeps your [watermark and protection settings](#watermarks-and-original-protection)
+when you change other options. Check **Protect originals** before replacing
+the file. Replacing or deleting it can make originals public. Keep
+`PROTECT_ORIGINALS=true` in the environment to keep protection on across
+file changes. Environment settings take priority, including an explicit `false`.
 
 1. On the project's GitHub page, choose **Code → Download ZIP**. Open your
    Downloads folder and extract the whole ZIP (on Windows, choose **Extract
@@ -230,14 +231,24 @@ replacing the file. Keep `watermark.png` in the config folder.
    from the sample cover or your selected photos. Your gallery order, the
    available WebP previews and how the browser resizes images can change the
    result. Only the choice of Auto goes into the file.
-3. Choose **Download appearance.json**. Copy that file into the folder you
+3. Optionally preview a sample watermark or choose your own transparent PNG.
+   Try a corner or the centre, then adjust size and opacity. The corner inset
+   is 3% of the shorter side. Size fits the mark inside the chosen percentage
+   of both dimensions. Opacity multiplies the PNG’s own opacity. Resizing and
+   rounding can vary slightly between the browser and generated copies.
+   Showing or hiding the preview affects only this tab.
+4. Choose **Download appearance.json**. Copy that file into the folder you
    mounted at `/config` for your site. Keep the exact filename, even if the
-   browser added a number. Copy any `logo.png` separately. Check the environment
-   overrides below and restart Darkroom.
+   browser added a number. Copy any `logo.png` and your own `watermark.png`
+   separately. A missing watermark with protection on stops startup. Check
+   the environment overrides below and restart Darkroom.
 
-The editor remembers settings in this browser when local storage is available.
-Keep your download and use **Import** to reopen it. **Reset** clears the editor
-without changing your site. Nothing is uploaded. Visitors never load the editor.
+The editor remembers settings when browser storage is available. Names and
+images stay in the tab. Keep your download and use **Import** to reopen it.
+A failed import leaves the previous settings in place. Fix the file and import
+again before replacing it. **Reset** clears preview images and restores defaults,
+keeping protection and watermark settings if **Protect originals** is on.
+Nothing is uploaded. Visitors never load the editor.
 
 ### Set up the file by hand
 
@@ -319,8 +330,10 @@ For example, this puts a slightly larger, fainter mark in the middle.
 }
 ```
 
-An invalid or invisible PNG, an invalid `PROTECT_ORIGINALS` value or a missing
-mark with protection enabled stops startup. With protection on, a photo appears
+You can leave out `watermark.png` when protection is off. A broken or fully
+transparent mark stops startup even then. An invalid `PROTECT_ORIGINALS`
+value or a missing mark with protection enabled also stops startup.
+With protection on, a photo appears
 once a marked WebP is ready. Refresh the page after processing. Direct links,
 social previews, the site map and zoom use marked copies. Even `?original`
 returns a marked copy (up to 3840 pixels on the long side) or a 404.

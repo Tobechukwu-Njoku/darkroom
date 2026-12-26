@@ -15,7 +15,7 @@
     <h1><img src="assets/icon.png" alt="" width="32" height="32"> Darkroom <span>Appearance</span></h1>
     <div class="actions">
       <button id="reset" aria-describedby="protection">Reset</button>
-      <button id="import">Import</button>
+      <button id="import" aria-describedby="protection">Import</button>
       <input type="file" id="settings" accept=".json,application/json" hidden>
       <button id="download" aria-describedby="protection">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
@@ -23,9 +23,9 @@
       </button>
     </div>
   </header>
-  <p id="protection"><strong>Protecting originals?</strong> Downloads omit watermark settings and original protection.
-    Replacing or removing your settings file can make originals public. Keep <code>PROTECT_ORIGINALS=true</code>
-    in your site’s environment and copy your watermark settings into the new file before replacing it.</p>
+  <p id="protection"><strong id="policy"></strong> Import your current <code>appearance.json</code> before editing.
+    Replacing or deleting it can make originals public. To keep them protected, keep
+    <code>PROTECT_ORIGINALS=true</code> in your site’s environment. Reset keeps active protection and its watermark settings.</p>
   <p id="notice" role="status">Extract the whole ZIP, keep the folders together and enable JavaScript to open this editor.</p>
   <main>
     <section class="preview" aria-label="Live preview">
@@ -69,6 +69,30 @@
         <label class="sample"><input type="checkbox" id="sampleLogo"> Try a sample logo</label>
       </div>
       <div class="group">
+        <h2>Watermark</h2>
+        <p>Optional. Copy a visible, still <code>watermark.png</code> to your config folder to mark display copies. The preview switch only affects this tab.</p>
+        <label class="sample"><input type="checkbox" id="showWatermark"> <span id="watermarkLabel">Preview sample watermark</span></label>
+        <div class="actions">
+          <button id="chooseWatermark">Choose PNG</button>
+          <input type="file" id="watermark" accept="image/png" hidden>
+          <button id="useSample" hidden>Use sample</button>
+        </div>
+        <label class="position" for="watermarkPosition">Position
+          <select id="watermarkPosition">
+            <option value="bottom-right">Bottom right</option>
+            <option value="bottom-left">Bottom left</option>
+            <option value="center">Centre</option>
+            <option value="top-right">Top right</option>
+            <option value="top-left">Top left</option>
+          </select>
+        </label>
+        <div id="percentages"></div>
+        <p>Size fits inside that share of both photo dimensions. Opacity scales your PNG’s own opacity. Try a transparent background.</p>
+        <label class="sample"><input type="checkbox" id="protectOriginals" aria-describedby="protectionHelp"> Protect originals</label>
+        <p id="protectionHelp">A watermark alone leaves originals public. Protection serves only marked copies, including zoom up to 3840 pixels. People can still save those copies.</p>
+        <p>With protection on, a missing <code>watermark.png</code> stops startup. Without protection you can leave it out. A broken or fully transparent PNG stops startup either way.</p>
+      </div>
+      <div class="group">
         <h2>Preview only</h2>
         <p>Your name and images stay in this tab. Nothing is uploaded or included in the download.</p>
         <label for="name">Photographer name</label>
@@ -86,11 +110,12 @@
         <details open>
           <summary>Apply to your portfolio</summary>
           <ol>
-            <li>Download <code>appearance.json</code>. Put it beside <code>content.json</code> in your site's config folder (mounted at <code>/config</code> in Docker). Keep the exact filename.</li>
+            <li>Import your current file before editing. Check Protect originals before downloading <code>appearance.json</code>. Put it beside <code>content.json</code> in your site’s config folder (mounted at <code>/config</code> in Docker). Keep the exact filename.</li>
+            <li>Copy your own <code>watermark.png</code> separately for watermarking. No preview images are saved or uploaded.</li>
             <li>For a logo, copy <code>logo.png</code> separately to the same folder. The entire PNG becomes public, including metadata. Use a small transparent image.</li>
-            <li>Clear only the font, theme or size overrides you want the file to control, such as the sample <code>TYPOGRAPHY</code>. Keep <code>PROTECT_ORIGINALS=true</code> and any watermark overrides. Restart Darkroom or recreate your container after environment changes.</li>
+            <li>Environment settings override this file. Clear only overrides you want the file to control, such as <code>TYPOGRAPHY</code> or <code>WATERMARK_SIZE</code>. Keep <code>PROTECT_ORIGINALS=true</code> for protection. Restart Darkroom or recreate your container after environment changes.</li>
           </ol>
-          <p>Reset only clears the editor. To restore site defaults, remove just the appearance choices you want to reset. Keep <code>protectOriginals</code>, your watermark settings and <code>watermark.png</code> in place.</p>
+          <p>Reset only changes the editor. If Protect originals is on, Reset keeps it on and preserves your watermark choices.</p>
         </details>
         <p id="storage"></p>
       </div>
@@ -104,6 +129,7 @@
     <style>
       * { animation: none !important; transition: none !important; }
       button.menu { cursor: default; }
+      .watermark { position: absolute; background: center / 100% 100% no-repeat; pointer-events: none; }
     </style>
     <div class="ambient" aria-hidden="true">
       <span class="blob blob--1"></span><span class="blob blob--2"></span><span class="blob blob--3"></span>
