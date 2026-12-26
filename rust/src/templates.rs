@@ -1,5 +1,6 @@
 //! Static documents. The only unescaped strings are the bundled CSS and constant ruleset.
 mod gallery;
+mod seo;
 mod social;
 
 pub(crate) use gallery::{PhotoIndex, PublishedPhoto};
@@ -7,7 +8,7 @@ use maud::{DOCTYPE, Html, html};
 use serde_json::Value;
 
 use crate::{
-    config::social_url,
+    config::{PublicUrl, social_url},
     contact::Fields,
     pages::{FONT_PATH, tile_path},
     placeholders,
@@ -55,13 +56,14 @@ fn original(data: &Value, key: &str) -> String {
 
 pub(crate) struct Site<'a> {
     model: &'a Value,
+    public_url: &'a PublicUrl,
     pub galleries: Vec<&'a Value>,
     year: i32,
     css: Html,
 }
 
 impl<'a> Site<'a> {
-    pub fn new(model: &'a Value, year: i32) -> Self {
+    pub fn new(model: &'a Value, year: i32, public_url: &'a PublicUrl) -> Self {
         // Node preserves repeated GALLERIES entries in the model. A URL has just one destination.
         let mut seen = std::collections::HashSet::new();
         let galleries = items(model, "categories")
@@ -70,6 +72,7 @@ impl<'a> Site<'a> {
             .collect();
         Self {
             model,
+            public_url,
             galleries,
             year,
             css: Html::from_already_escaped(
@@ -99,22 +102,31 @@ impl<'a> Site<'a> {
         }
     }
 
-    fn page(&self, id: &str, title: &str, preload: Option<Html>, body: &Html) -> Html {
+    fn page(&self, id: &str, title: &str, gallery: Option<(&Value, Html)>, body: &Html) -> Html {
         let name = text(self.model, "name");
         let slogan = text(self.model, "slogan");
+        let is_gallery = gallery.is_some();
+        let canonical = self.canonical(id);
+        let description = self.description(id, title, gallery.as_ref().map(|(data, _)| *data));
+        let describe = seo::meta_text(&description);
         html! {
             (DOCTYPE)
             html lang="en" {
                 head {
                     meta charset="utf-8";
                     meta name="viewport" content="width=device-width, initial-scale=1";
-                    meta name="description" content={(name) " · " (title) " · Photography portfolio"};
+                    @if matches!(id, "contact" | "thanks") {
+                        meta name="robots" content="noindex";
+                    } @else {
+                        @if describe { meta name="description" content=(&description); }
+                        link rel="canonical" href=(&canonical);
+                    }
                     meta name="theme-color" content="#060608";
                     title { (title) " · " (name) }
                     link rel="icon" type="image/png" href="/favicon.png";
                     link rel="apple-touch-icon" href="/favicon.png";
                     link rel="preload" href=(FONT_PATH.as_str()) as="font" type="font/woff2" crossorigin;
-                    @if let Some(hints) = preload { (hints) }
+                    @if let Some((_, hints)) = gallery { (hints) }
                     style { (&self.css) }
                     script type="speculationrules" { (Html::from_already_escaped_const(RULES)) }
                 }
@@ -165,7 +177,15 @@ impl<'a> Site<'a> {
                             }
                         }
                     }
-                    main.page #page tabindex="-1" { (body) }
+                    main.page #page tabindex="-1" itemscope[is_gallery]
+                        itemtype=[is_gallery.then_some("https://schema.org/ImageGallery")] {
+                        @if is_gallery {
+                            @if seo::meta_text(title) { meta itemprop="name" content=(title); }
+                            @if describe { meta itemprop="description" content=(&description); }
+                            link itemprop="url" href=(&canonical);
+                        }
+                        (body)
+                    }
                     footer.site-footer {
                         span { "© " (self.year) " " (name) }
                         a href="/sitemap" { "Site map" }
@@ -179,16 +199,11 @@ impl<'a> Site<'a> {
     pub fn gallery(&self, index: usize, category: &Value, published: &mut PhotoIndex) -> Html {
         let title = text(category, "title");
         let tagline = text(category, "tagline");
-        let (preload, gallery) = gallery::render(
-            category,
-            self.model["markPlaceholders"] == true,
-            index,
-            published,
-        );
+        let (preload, gallery) = gallery::render(category, self, index, published);
         self.page(
             text(category, "id"),
             title,
-            Some(preload),
+            Some((category, preload)),
             &html! {
                 header.intro {
                     div.intro__index { (format!("{:02} / {:02}", index + 1, self.galleries.len())) }

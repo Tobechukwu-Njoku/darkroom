@@ -61,6 +61,11 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
+        name: "PUBLIC_URL",
+        default: "",
+        exempt: &[],
+    },
+    Var {
         name: "SITE_SLOGAN",
         default: "",
         exempt: &[],

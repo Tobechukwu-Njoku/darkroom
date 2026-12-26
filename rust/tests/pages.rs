@@ -770,3 +770,5 @@ async fn broken_optional_icon_at_startup_uses_bundled_bytes_for_both_aliases() {
 
 #[path = "pages/discovery.rs"]
 mod discovery;
+#[path = "pages/seo.rs"]
+mod seo;

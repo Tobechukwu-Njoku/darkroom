@@ -105,6 +105,28 @@ resumes from `manifest.json`. On first use it removes old Node cache entries dir
 in that directory (regular files named with 32 lowercase hex digits and `.webp`).
 Use a dedicated cache for each site.
 
+### Help people find your photos
+
+Give photos descriptive filenames. Darkroom turns `01-red-fox-in-winter.jpg` into
+“Red fox in winter” for screen readers, leaving out the ordering number and
+layout flags. Gallery pages include a description and structured data about
+the photographs and their creator. The About page uses your biography.
+
+Once you have a domain, set `PUBLIC_URL=https://photos.example` with your own
+public address and recreate the container. Use HTTP or HTTPS and an optional port.
+Leave out paths, login details, queries and fragments. Darkroom uses this address
+even behind a proxy and ignores incoming host and forwarding headers for these links.
+
+With this setting, `/robots.txt` points to `/sitemap.xml`, which lists each gallery
+once, up to 1,000 distinct published photos per gallery, About and the HTML site
+map. The first gallery uses `/` as its canonical address. Contact forms, confirmation
+pages, placeholders and profile pictures aren't listed as photos. Keep private
+files outside the photos folder. A sitemap doesn't control access.
+
+Without a valid address, canonical and photo links stay relative to the site root.
+Descriptions and structured data still work. Darkroom omits both crawler files
+and logs a warning for an invalid address. Visitors can always use `/sitemap`.
+
 ### Check metadata before publishing
 
 Export copies to a private staging folder **outside the served photos directory**.
@@ -166,6 +188,7 @@ fields. The viewer does not display location, time or serial number tags.
 | Variable | Default | What it does |
 |---|---|---|
 | `SITE_NAME` | `[Your Name]` | Header, About panel, page title, email sender name |
+| `PUBLIC_URL` | *(empty)* | Public site address for absolute links and the XML sitemap |
 | `SITE_SLOGAN` | *(empty)* | Line under the name; hidden when empty |
 | `ABOUT_BIO` | placeholder text | Biography in the About panel |
 | `ABOUT_CITY`, `ABOUT_COUNTRY` | *(empty)* | Shown as "City, Country" |
@@ -251,6 +274,10 @@ gallery in the given order, put a photo at `/photos/urban/tower.jpg` and use
   }]
 }
 ```
+
+Set an optional `description` on a gallery or photo for search engines. Your
+photo's `alt` takes priority for screen readers. When blank, Darkroom uses the
+photo description, then the caption, then the filename.
 
 Use local paths under `images/` and positive dimensions. With `autoScanFolders` enabled,
 additional photos in each gallery folder are appended. Malformed JSON or an invalid
