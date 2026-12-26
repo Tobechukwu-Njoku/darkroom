@@ -10,7 +10,7 @@ use lettre::{
 };
 
 use super::{Failure, Fields};
-use crate::{config::Config, jsenv::js_trim};
+use crate::{config::Config, jsenv::js_trim, templates::PublishedPhoto};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -54,7 +54,12 @@ impl Mailer {
         })
     }
 
-    fn message(&self, fields: &Fields, reply: Address) -> Result<Message, Failure> {
+    fn message(
+        &self,
+        fields: &Fields,
+        reply: Address,
+        photo: Option<&PublishedPhoto>,
+    ) -> Result<Message, Failure> {
         let Fields {
             name,
             email,
@@ -62,22 +67,36 @@ impl Mailer {
             ..
         } = fields;
         let site = &self.site;
+        let subject = if photo.is_some() {
+            "Photo enquiry"
+        } else {
+            "New message"
+        };
+        let reference = photo.map_or_else(String::new, |photo| {
+            format!("Photo enquiry: {}\nFile: {}\n\n", photo.link, photo.file)
+        });
         Message::builder()
             .from(Mailbox::new(Some(one_line(&format!("{site} · Portfolio"))), self.from.clone()))
             .to(Mailbox::new(None, self.to.clone()))
             .reply_to(Mailbox::new(Some(one_line(name)), reply))
-            .subject(one_line(&format!("New message from {name} via your portfolio")))
+            .subject(one_line(&format!("{subject} from {name} via your portfolio")))
             .message_id(None)
             .header(ContentType::TEXT_PLAIN)
             .header(ContentTransferEncoding::Base64)
-            .body(format!("{message}\n\n— {name}\n{email}\n\nSent from the contact form on {site}'s portfolio. Reply to this email to answer {name} directly."))
+            .body(format!("{reference}{message}\n\n— {name}\n{email}\n\nSent from the contact form on {site}'s portfolio. Reply to this email to answer {name} directly."))
             .map_err(|_| Failure::Delivery)
     }
 
-    pub(super) async fn send(&self, fields: &Fields, reply: Address) -> Result<(), Failure> {
+    pub(super) async fn send(
+        &self,
+        fields: &Fields,
+        reply: Address,
+        photo: Option<&PublishedPhoto>,
+    ) -> Result<(), Failure> {
         // Bound the entire exchange, including name resolution. SMTP diagnostics
         // may quote addresses, commands or credentials, so never forward them.
-        tokio::time::timeout(TIMEOUT, self.transport.send(self.message(fields, reply)?))
+        let message = self.message(fields, reply, photo)?;
+        tokio::time::timeout(TIMEOUT, self.transport.send(message))
             .await
             .map_err(|_| Failure::Delivery)?
             .map_err(|_| Failure::Delivery)?;

@@ -8,7 +8,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use axum::{
     body::Bytes,
     extract::{ConnectInfo, FromRequest, Request},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     response::{Html, IntoResponse, Redirect, Response},
 };
 use lettre::Address;
@@ -38,6 +38,7 @@ impl std::fmt::Debug for Contact {
 enum Failure {
     Method,
     BadRequest,
+    MissingPhoto,
     Invalid([bool; 3]),
     Limited,
     Unavailable,
@@ -49,6 +50,7 @@ impl Failure {
         match self {
             Self::Method => (StatusCode::METHOD_NOT_ALLOWED, "Method not allowed"),
             Self::BadRequest => (StatusCode::BAD_REQUEST, "Bad request"),
+            Self::MissingPhoto => (StatusCode::BAD_REQUEST, "Your message was not sent."),
             Self::Invalid(_) => (StatusCode::BAD_REQUEST, "Please fill in every field."),
             Self::Limited => (
                 StatusCode::TOO_MANY_REQUESTS,
@@ -71,10 +73,20 @@ pub(crate) struct Fields {
     pub name: String,
     pub email: String,
     pub message: String,
+    pub photo: Option<String>,
     honeypot: bool,
 }
 
 impl Fields {
+    // Empty and repeated keys must fail lookup, never select one by order.
+    fn set_photo(&mut self, key: Cow<'_, str>) {
+        self.photo = Some(if self.photo.is_some() {
+            String::new()
+        } else {
+            key.into_owned()
+        });
+    }
+
     fn parse(body: &str, api: bool, headers: &HeaderMap) -> Option<Self> {
         // Axum already bounds wire bytes. Count the entire decoded form, including
         // separators and unknown fields. A '+' and its decoded space cost one unit.
@@ -114,6 +126,7 @@ impl Fields {
                     // Native textarea maxlength counts LF, but browsers submit CRLF.
                     "message" => fields.message = value.replace("\r\n", "\n").replace('\r', "\n"),
                     "company" => fields.honeypot |= !value.is_empty(),
+                    "photo" => fields.set_photo(value),
                     _ => (),
                 }
             }
@@ -134,6 +147,7 @@ impl Fields {
             name: cut(&self.name, 100),
             email: cut(&self.email, 200),
             message: cut(&self.message, 5000),
+            photo: self.photo.clone(),
             honeypot: self.honeypot,
         }
     }
@@ -208,6 +222,7 @@ impl Contact {
 
     async fn submit(
         &self,
+        state: &AppState,
         fields: &Fields,
         peer: Option<IpAddr>,
         headers: &HeaderMap,
@@ -215,6 +230,13 @@ impl Contact {
         if fields.honeypot {
             return Ok(());
         }
+        let photo = match &fields.photo {
+            Some(key) => {
+                let photo = state.published_photo(key).await;
+                Some(photo.ok_or(Failure::MissingPhoto)?)
+            }
+            None => None,
+        };
         let reply = fields.validate()?;
         let ip = match (&self.proxies, peer) {
             (Some(proxies), Some(peer)) => proxies.client(peer, headers),
@@ -225,10 +247,32 @@ impl Contact {
             return Err(Failure::Limited);
         }
         match &self.mailer {
-            Ok(mailer) => mailer.send(fields, reply).await,
+            Ok(mailer) => mailer.send(fields, reply, photo.as_ref()).await,
             Err(error) => Err(*error),
         }
     }
+}
+
+pub(crate) async fn enquiry(state: &AppState, uri: &Uri, method: &Method) -> Option<Response> {
+    let mut fields = Fields::default();
+    for (key, value) in url::form_urlencoded::parse(uri.query()?.as_bytes()) {
+        if key == "photo" {
+            fields.set_photo(value);
+        }
+    }
+    fields.photo.as_ref()?;
+    let html = state.contact_form(&fields, [false; 3], None).await;
+    let length = html.len();
+    let body = if method == Method::HEAD {
+        String::new()
+    } else {
+        html
+    };
+    let mut response = ([(header::CACHE_CONTROL, "no-store")], Html(body)).into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_LENGTH, length.into());
+    Some(response)
 }
 
 pub(crate) async fn handle(state: &AppState, mut request: Request, api: bool) -> Response {
@@ -247,7 +291,7 @@ pub(crate) async fn handle(state: &AppState, mut request: Request, api: bool) ->
             fields = parsed;
             state
                 .contact
-                .submit(&fields.normalized(), peer, &headers)
+                .submit(state, &fields.normalized(), peer, &headers)
                 .await
         } else {
             Err(Failure::BadRequest)
@@ -282,7 +326,8 @@ pub(crate) async fn handle(state: &AppState, mut request: Request, api: bool) ->
         } else {
             [false; 3]
         };
-        Html(state.contact_error(&fields, invalid, error.detail().1)).into_response()
+        let message = Some(error.detail().1);
+        Html(state.contact_form(&fields, invalid, message).await).into_response()
     } else {
         Redirect::to("/thanks").into_response()
     };

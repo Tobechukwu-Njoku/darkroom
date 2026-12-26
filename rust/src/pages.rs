@@ -19,7 +19,7 @@ use crate::{
     photos::{self, Library},
     placeholders,
     representation::Resource,
-    templates::Site,
+    templates::{PhotoIndex, PublishedPhoto, Site},
 };
 
 const FONT: &[u8] = include_bytes!("../assets/InterVariable.woff2");
@@ -47,6 +47,7 @@ pub(crate) fn tile_path(tile: &placeholders::Tile) -> String {
 #[derive(Debug)]
 struct Pages {
     photos: Arc<Library>,
+    published: PhotoIndex,
     model: serde_json::Value,
     year: i32,
     icon: Bytes,
@@ -56,6 +57,22 @@ struct Pages {
 }
 
 impl Pages {
+    // Discovery can lag behind a rename or overwrite. Check the same open
+    // descriptor and stamp as the viewer, using only this snapshot's path.
+    async fn enquiry_photo(&self, key: &str) -> Option<(&String, &PublishedPhoto)> {
+        let entry = self.published.get_key_value(key)?;
+        let file = &entry.1.file;
+        if placeholders::by_path(file).is_some() {
+            return Some(entry);
+        }
+        let path = photos::image_route(&format!("/{file}")).into_path()?;
+        let library = self.photos.clone();
+        tokio::task::spawn_blocking(move || library.source_is_current(&path))
+            .await
+            .ok()?
+            .then_some(entry)
+    }
+
     fn render(
         content: Content,
         year: i32,
@@ -73,10 +90,11 @@ impl Pages {
         let page = |path: &str, html: maud::Html| {
             Resource::refresh_text(cached(path), HTML, "no-cache", html.into_string().into())
         };
+        let mut published = PhotoIndex::new();
         for (index, category) in site.galleries.iter().enumerate() {
             let id = category["id"].as_str().expect("validated gallery");
             let path = format!("/{id}");
-            let resource = page(&path, site.gallery(index, category))?;
+            let resource = page(&path, site.gallery(index, category, &mut published))?;
             if index == 0 {
                 routes.insert("/".into(), resource.clone());
                 routes.insert("/index.html".into(), resource.clone());
@@ -128,6 +146,7 @@ impl Pages {
         }
         Ok(Self {
             photos: Arc::new(photos),
+            published,
             model: content.model,
             year,
             icon,
@@ -177,15 +196,25 @@ impl AppState {
         })
     }
 
-    pub(crate) fn contact_error(
+    pub(crate) async fn published_photo(&self, key: &str) -> Option<PublishedPhoto> {
+        let pages = self.pages.load_full();
+        let (_, photo) = pages.enquiry_photo(key).await?;
+        Some(photo.clone())
+    }
+
+    pub(crate) async fn contact_form(
         &self,
         fields: &crate::contact::Fields,
         invalid: [bool; 3],
-        message: &str,
+        message: Option<&str>,
     ) -> String {
-        let pages = self.pages.load();
+        let pages = self.pages.load_full();
+        let photo = match &fields.photo {
+            Some(key) => pages.enquiry_photo(key).await,
+            None => None,
+        };
         Site::new(&pages.model, pages.year)
-            .contact_form(fields, invalid, Some(message))
+            .contact_form(fields, invalid, message, photo)
             .into_string()
     }
 
@@ -357,6 +386,12 @@ pub(crate) async fn dispatch(State(state): State<AppState>, request: Request) ->
     let form = request.uri().path() == "/contact";
     let mut response = if api || (form && request.method() == Method::POST) {
         crate::contact::handle(&state, request, api).await
+    } else if form
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && let Some(response) =
+            crate::contact::enquiry(&state, request.uri(), request.method()).await
+    {
+        response
     } else {
         serve_static(&state, request).await
     };

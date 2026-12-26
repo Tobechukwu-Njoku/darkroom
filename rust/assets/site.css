@@ -236,6 +236,8 @@ body { isolation: isolate; overflow-wrap: anywhere; }
 }
 .panel a, .site-footer a { text-decoration: underline; text-underline-offset: 4px; }
 .portrait { width: 160px; margin: 2rem auto; border-radius: var(--radius-md); }
+.enquiry { display: flex; align-items: center; justify-content: center; gap: 1rem; margin: 1rem 0; }
+.enquiry img { width: 80px; height: 80px; object-fit: contain; }
 .bio { white-space: pre-line; }
 .socials {
   display: flex;
@@ -508,12 +510,18 @@ body:has(.viewer :target) [popover], body:has(.viewer :target) [popover]::backdr
 }
 .controls { display: flex; gap: 8px; align-items: center; justify-content: center; padding-top: 10px; }
 .controls a { flex: none; font-size: 34px; }
-.controls .permalink {
+.photo-actions {
   position: absolute;
   top: 10px;
   left: 12px;
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+}
+.photo-actions a {
+  pointer-events: auto;
   width: auto;
-  padding-inline: 16px;
+  padding-inline: clamp(8px, 4vw, 16px);
   border-radius: 22px;
   font-size: 14px;
 }

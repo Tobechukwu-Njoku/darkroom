@@ -2,6 +2,7 @@
 mod gallery;
 mod social;
 
+pub(crate) use gallery::{PhotoIndex, PublishedPhoto};
 use maud::{DOCTYPE, Html, html};
 use serde_json::Value;
 
@@ -159,7 +160,7 @@ impl<'a> Site<'a> {
                             div.panel.glass {
                                 (dismiss("panel-contact","Close contact form"))
                                 h2.intro__title { "Say hello" }
-                                (Self::form(&Fields::default(), [false; 3], None))
+                                (Self::form(&Fields::default(), [false; 3], None, None))
                                 a href="/contact" { "Contact page" }
                             }
                         }
@@ -175,10 +176,15 @@ impl<'a> Site<'a> {
         }
     }
 
-    pub fn gallery(&self, index: usize, category: &Value) -> Html {
+    pub fn gallery(&self, index: usize, category: &Value, published: &mut PhotoIndex) -> Html {
         let title = text(category, "title");
         let tagline = text(category, "tagline");
-        let (preload, gallery) = gallery::render(category, self.model["markPlaceholders"] == true);
+        let (preload, gallery) = gallery::render(
+            category,
+            self.model["markPlaceholders"] == true,
+            index,
+            published,
+        );
         self.page(
             text(category, "id"),
             title,
@@ -234,24 +240,58 @@ impl<'a> Site<'a> {
     }
 
     pub fn contact(&self) -> Html {
-        self.contact_form(&Fields::default(), [false; 3], None)
+        self.contact_form(&Fields::default(), [false; 3], None, None)
     }
 
-    pub fn contact_form(&self, fields: &Fields, invalid: [bool; 3], error: Option<&str>) -> Html {
+    pub fn contact_form(
+        &self,
+        fields: &Fields,
+        invalid: [bool; 3],
+        error: Option<&str>,
+        photo: Option<(&String, &PublishedPhoto)>,
+    ) -> Html {
+        let preview = photo.map(|(key, photo)| {
+            let gallery = self.galleries[photo.gallery];
+            let data = &gallery["photos"][photo.index];
+            html! {
+                input type="hidden" name="photo" value=(key);
+                a.enquiry href=(&photo.link) {
+                    (picture(data, "80px", &html! {
+                        img src=(original(data, "src")) alt=(text(data, "alt"));
+                    }))
+                    span { (text(gallery, "title")) " · Photo " (photo.index + 1) }
+                }
+            }
+        });
         self.page(
             "contact",
-            "Contact",
+            if preview.is_some() { "Photo enquiry" } else { "Contact" },
             None,
             &html! {
-                div.panel.glass { h1.intro__title { "Say hello" } (Self::form(fields, invalid, error)) }
+                div.panel.glass {
+                    h1.intro__title { @if preview.is_some() { "Photo enquiry" } @else { "Say hello" } }
+                    (Self::form(fields, invalid, error, preview))
+                }
             },
         )
     }
 
-    fn form(fields: &Fields, [name, email, message]: [bool; 3], error: Option<&str>) -> Html {
+    fn form(
+        fields: &Fields,
+        [name, email, message]: [bool; 3],
+        error: Option<&str>,
+        preview: Option<Html>,
+    ) -> Html {
+        let missing = fields.photo.is_some() && preview.is_none();
         html! {
             form action="/contact" method="post" {
-                p { "Prints, commissions, collaborations, or just a kind word." }
+                @if let Some(preview) = preview {
+                    (preview)
+                } @else if missing {
+                    p.errors role="alert" { "This photo is unavailable. You can still send a general message." }
+                } @else {
+                    p { "Prints, commissions, collaborations, or just a kind word." }
+                }
                 @if let Some(error) = error {
                     ul.errors role="alert" {
                         @if name { li #name-error { "Enter your name." } }
@@ -272,7 +312,7 @@ impl<'a> Site<'a> {
                         (fields.message)
                     } }
                     input hidden name="company" tabindex="-1" autocomplete="off" aria-hidden="true";
-                    button type="submit" { "Send" }
+                    button type="submit" { @if missing { "Send without photo" } @else { "Send" } }
                 }
             }
         }

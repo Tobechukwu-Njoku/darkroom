@@ -272,6 +272,19 @@ points to the visible photo in its named gallery, even from the home page.
 Use Previous, Next and Close, or tap the empty space around the photo to close.
 Swipe and arrow scrolling depend on browser support. Escape does not close the viewer.
 
+Choose **Enquire** beside **Photo link** to ask about the photo on screen.
+Contact shows a thumbnail and a link back to that photo. If you need to
+correct a field, the photo stays with your draft. If the photo is no longer
+available when you send, Darkroom keeps the draft and lets you choose
+**Send without photo**. It won’t send the enquiry about a replacement.
+
+Photo enquiries use the same mail settings and limits as ordinary messages.
+There are no IDs to set up. Look for **Photo enquiry from** at the start of
+the email subject. Only a verified enquiry gets that prefix. A visitor can
+type anything in the message itself. The email includes the current file path and a
+link starting with the gallery path, such as `/urban#photo-…`. To view it,
+paste that path after your site’s domain. The JSON API is unchanged.
+
 You can add photos, renumber files in the same gallery (for example, rename
 `01-heron.jpg` to `03-heron.jpg`) and rebuild the image cache without changing
 the `#photo-…` link. No setup is needed. Darkroom reads each original at startup

@@ -56,6 +56,18 @@ fn sizes_attr(sizes: &Sizes) -> String {
 
 mod book;
 
+// Indexed only while rendering published galleries. The two indices belong
+// to this snapshot and are never accepted from a visitor.
+#[derive(Clone, Debug)]
+pub(crate) struct PublishedPhoto {
+    pub link: String,
+    pub file: String,
+    pub(super) gallery: usize,
+    pub(super) index: usize,
+}
+
+pub(crate) type PhotoIndex = HashMap<String, PublishedPhoto>;
+
 struct Photo<'a> {
     data: &'a Value,
     n: usize,
@@ -113,7 +125,25 @@ impl<'a> Photo<'a> {
         }
     }
 
-    fn shot(&self, gallery: &str, photos: &[Self]) -> Html {
+    fn publish(&self, id: &str, gallery: usize, published: &mut PhotoIndex) -> Option<String> {
+        let src = text(self.data, "src");
+        if !self.data["photoId"].is_string() && placeholders::by_path(src).is_none() {
+            return None;
+        }
+        let key = format!("{id}.{}", self.id);
+        published.insert(
+            key.clone(),
+            PublishedPhoto {
+                link: format!("/{id}#{}", self.id),
+                file: src.split('?').next().expect("source").to_owned(),
+                gallery,
+                index: self.n - 1,
+            },
+        );
+        Some(key)
+    }
+
+    fn shot(&self, gallery: &str, photos: &[Self], enquiry: Option<&str>) -> Html {
         let count = photos.len();
         let n = self.n;
         let prev = &photos[if n == 1 { count - 1 } else { n - 2 }];
@@ -165,14 +195,24 @@ impl<'a> Photo<'a> {
                     @if count > 1 {
                         a.next href={"#" (&next.id)} aria-label="Next photograph" { "›" }
                     }
-                    a.permalink href={"/" (gallery) "#" (&self.id)} { "Photo link" }
+                    div.photo-actions {
+                        a.permalink href={"/" (gallery) "#" (&self.id)} { "Photo link" }
+                        @if let Some(key) = enquiry {
+                            a.enquire href={"/contact?photo=" (key)} { "Enquire" }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-pub(super) fn render(category: &Value, mark: bool) -> (Html, Html) {
+pub(super) fn render(
+    category: &Value,
+    mark: bool,
+    gallery: usize,
+    published: &mut PhotoIndex,
+) -> (Html, Html) {
     let mut seen = HashMap::new();
     let photos: Vec<_> = items(category, "photos")
         .iter()
@@ -186,13 +226,16 @@ pub(super) fn render(category: &Value, mark: bool) -> (Html, Html) {
         book::render(&photos, layout)
     };
     let preload = photos.first().map_or_else(|| html! {}, hint);
+    let id = text(category, "id");
     (
         preload,
         html! {
             section.gallery aria-label={(text(category,"title")) " gallery"} { (tiles) }
             @if !photos.is_empty() {
                 div.viewer role="region" aria-label="Photo viewer" {
-                    @for photo in &photos { (photo.shot(text(category, "id"), &photos)) }
+                    @for photo in &photos {
+                        (photo.shot(id, &photos, photo.publish(id, gallery, published).as_deref()))
+                    }
                 }
             }
         },
@@ -251,6 +294,10 @@ fn film(photos: &[Photo]) -> Html {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn render(category: &Value, mark: bool) -> (Html, Html) {
+        super::render(category, mark, 0, &mut PhotoIndex::new())
+    }
 
     fn frames(widths: &[u32]) -> Vec<Value> {
         widths
@@ -318,6 +365,7 @@ mod tests {
                     assert!(shot.contains(&format!("id=\"shot-{n}\" tabindex=\"-1\"")));
                     assert!(shot.contains(&format!("class=\"close\" href=\"#tile-{n}\"")));
                     assert!(shot.contains(&format!("class=\"permalink\" href=\"/coast#{id}\"")));
+                    assert!(shot.contains(&format!("href=\"/contact?photo=coast.{id}\"")));
                     assert!(shot.contains(&format!("<span>{n} / {count}</span>")));
                     if count > 1 {
                         let prev = ids[(i + count - 1) % count];
