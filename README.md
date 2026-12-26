@@ -203,6 +203,29 @@ review the model names in your exports before publishing. These are text
 fields. The viewer does not display location, time or serial number tags.
 **Visitors can still download originals with all their metadata in either mode.**
 
+## Choosing fonts
+
+Leave the setting out to keep Modern. To try Gallery, add `-e TYPOGRAPHY=gallery`
+alongside `-e SITE_NAME=...` in the Docker command and recreate the container.
+In Compose, add `TYPOGRAPHY: gallery` under your site's `environment` and run
+`docker compose up -d`. In Unraid, choose **Typography** and apply the change.
+For a local run, put `TYPOGRAPHY=gallery` in `.env` and restart Darkroom.
+
+| Preset | Your name and headings | Navigation, text, captions and forms |
+|---|---|---|
+| `modern` (default) | Inter | Inter |
+| `editorial` | Playfair Display | Source Sans 3 |
+| `gallery` | Cormorant Garamond | Inter |
+| `scandinavian` | Manrope | Manrope |
+| `cinematic` | Bodoni Moda | DM Sans |
+| `documentary` | Libre Baskerville | Source Sans 3 |
+| `analog` | Space Grotesk | IBM Plex Mono |
+| `natural` | Lora | Nunito Sans |
+
+Capitalisation and surrounding spaces don't matter. Blank or unrecognised names
+use Modern. Darkroom serves just the selected fonts from your site. They cover
+Latin text. The browser uses local fallback fonts for missing characters.
+
 ## Settings
 
 | Variable | Default | What it does |
@@ -210,6 +233,7 @@ fields. The viewer does not display location, time or serial number tags.
 | `SITE_NAME` | `[Your Name]` | Header, About panel, page title, email sender name |
 | `PUBLIC_URL` | *(empty)* | Public site address for absolute links and the XML sitemap |
 | `SITE_SLOGAN` | *(empty)* | Line under the name; hidden when empty |
+| `TYPOGRAPHY` | `modern` | [Choose a font pair](#choosing-fonts) |
 | `ABOUT_BIO` | placeholder text | Biography in the About panel |
 | `ABOUT_CITY`, `ABOUT_COUNTRY` | *(empty)* | Shown as "City, Country" |
 | `ABOUT_LOCATION` | *(empty)* | Free-text location; replaces city + country |
@@ -345,9 +369,11 @@ available when you send, Darkroom keeps the draft and lets you choose
 Photo enquiries use the same mail settings and limits as ordinary messages.
 There are no IDs to set up. Look for **Photo enquiry from** at the start of
 the email subject. Only a verified enquiry gets that prefix. A visitor can
-type anything in the message itself. The email includes the current file path and a
-link starting with the gallery path, such as `/urban#photo-…`. To view it,
-paste that path after your site’s domain. The JSON API is unchanged.
+type anything in the message itself. The email includes the current file path.
+Set `PUBLIC_URL` to your site’s address to get a full link that opens the exact
+photo, such as `https://photos.example/urban#photo-…`. If the address is missing
+or invalid, the email gives a relative path such as `/urban#photo-…`. Append
+that path to your site’s address to open the photo. The JSON API is unchanged.
 
 You can add photos, renumber files in the same gallery (for example, rename
 `01-heron.jpg` to `03-heron.jpg`) and rebuild the image cache without changing
@@ -419,4 +445,4 @@ and volumes.
 
 ## Licence
 
-[MIT](LICENSE)
+[MIT](LICENSE). The [bundled fonts](rust/assets/README.md) use the SIL Open Font License 1.1.
