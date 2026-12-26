@@ -10,6 +10,7 @@ mod model;
 mod preflight;
 pub use preflight::check_metadata;
 mod serving;
+mod viewer;
 mod webp;
 mod writes;
 pub(crate) use manifest::Library;

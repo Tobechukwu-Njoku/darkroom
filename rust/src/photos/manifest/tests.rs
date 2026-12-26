@@ -590,6 +590,7 @@ fn fit_inside_respects_both_limits_without_upscaling() {
             width,
             height,
             orientation: 1,
+            viewer_exif: None,
             variants: vec![],
         };
         assert_eq!(photo.fit(w), expected);

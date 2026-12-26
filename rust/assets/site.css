@@ -520,6 +520,7 @@ body:has(.viewer :target) [popover], body:has(.viewer :target) [popover]::backdr
 .legend { flex: 1; max-width: 48rem; text-align: center; font-size: 14px; }
 .legend span { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .legend p { margin: 4px 0 0; max-height: 20dvh; overflow: auto; }
+.legend .exif { display: block; font-size: 13px; line-height: 1.45; }
 
 @media (prefers-reduced-motion: reduce) {
   .blob, .site-header__glass { animation: none; }

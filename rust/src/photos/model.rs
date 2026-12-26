@@ -136,6 +136,7 @@ impl Library {
                 let fields = photo.as_object_mut().expect("validated photo");
                 fields.remove("sources");
                 fields.remove("photoId");
+                fields.remove("viewerExif");
             }
             photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
                 ImageRoute::Other => true,
@@ -146,6 +147,7 @@ impl Library {
                     photo["h"] = json!(source.height);
                     photo["photoId"] = json!(source.id);
                     photo["sources"] = source.sources(&path);
+                    source.add_settings(photo);
                     configured.insert(path);
                     true
                 }
@@ -167,6 +169,7 @@ impl Library {
                     "w": photo.width,
                     "h": photo.height,
                 });
+                photo.add_settings(&mut tile);
                 annotate(&mut tile, &name);
                 found.push(tile);
             }
@@ -218,6 +221,14 @@ impl Library {
 impl super::manifest::Photo {
     fn version_query(&self, path: &str) -> String {
         format!("v={}&photo={}", &self.revision(path)[..32], self.id)
+    }
+
+    fn add_settings(&self, tile: &mut Value) {
+        if let Some(settings) = &self.viewer_exif
+            && !settings.is_empty()
+        {
+            tile["viewerExif"] = json!(settings);
+        }
     }
 
     fn sources(&self, path: &str) -> Value {
@@ -460,6 +471,7 @@ mod responsive_tests {
             width,
             height: 124,
             orientation: 1,
+            viewer_exif: None,
             variants: vec![],
         };
         for w in LADDER {

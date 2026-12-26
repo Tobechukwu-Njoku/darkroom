@@ -1,5 +1,7 @@
 // Run against the default Rust site with Playwright and its browsers installed:
 // node rust/tests/viewer.cjs http://127.0.0.1:8080
+// With the synthetic EXIF gallery, run from rust/ instead:
+// cargo test --locked --test metadata viewer_exif_browsers -- --ignored
 // Browser automation only. No script runs in the served document.
 const assert = require('node:assert/strict');
 const { chromium, firefox, webkit } = require('playwright');
@@ -35,6 +37,54 @@ async function checkClose(page, selector) {
   });
   await icon.dispose();
   assert(Math.abs(dx) <= 1 && Math.abs(dy) <= 1, selector + ' X offset ' + [dx, dy]);
+}
+
+async function checkExif(browser) {
+  for (const [width, height] of [[320, 568], [568, 280]]) {
+    const page = await browser.newPage({
+      viewport: { width, height }, javaScriptEnabled: false, hasTouch: true,
+    });
+    page.setDefaultTimeout(5000);
+    try {
+      await page.goto(new URL('/film', process.argv[2]).href);
+      await page.locator('#tile-1').tap();
+      const shot = page.locator('.shot').first();
+      const second = page.locator('.shot').nth(1);
+      await shot.locator('.exif').waitFor();
+      assert.match(await shot.locator('.legend').textContent(), /Evening light.*ISO 400/);
+      const geometry = await shot.evaluate(el => {
+        const img = el.querySelector('img');
+        const box = img.getBoundingClientRect();
+        const picture = img.parentElement.getBoundingClientRect();
+        const controls = el.querySelector('.controls').getBoundingClientRect();
+        const p = el.querySelector('.legend p');
+        return {
+          dx: (box.left + box.right - innerWidth) / 2,
+          dy: (box.top + box.bottom - picture.top - picture.bottom) / 2,
+          fits: box.height > 80 && box.bottom <= controls.top + 1 && controls.bottom <= innerHeight &&
+            Math.abs(box.height - box.width * img.naturalHeight / img.naturalWidth) < 2 &&
+            el.scrollWidth <= innerWidth && p.scrollWidth <= p.clientWidth,
+        };
+      });
+      assert(geometry.fits && Math.abs(geometry.dx) <= 1 && Math.abs(geometry.dy) <= 1,
+        JSON.stringify(geometry));
+      await shot.locator('img').tap();
+      await shot.locator('.next').tap();
+      await second.locator('.close').waitFor();
+      assert.equal(await second.locator('.exif').count(), 0);
+      await second.locator('.prev').focus();
+      await page.keyboard.press('Enter');
+      await shot.locator('.close').waitFor();
+      await page.keyboard.press('Tab');
+      await shot.locator('.close:focus').waitFor();
+      await page.touchscreen.tap(5, Math.floor(height / 2));
+      await page.locator('#tile-1:focus').waitFor();
+    } catch (error) {
+      throw new Error(browser.browserType().name() + ' EXIF at ' + width, { cause: error });
+    } finally {
+      await page.close();
+    }
+  }
 }
 
 // Landscape 3 uses a 3:2 SVG in a 2000:1100 gallery slot. The tap is
@@ -241,6 +291,7 @@ async function check(page, width) {
         }
         await page.close();
       }
+      if (process.argv.includes('--exif')) await checkExif(browser);
     } finally {
       await browser.close();
     }

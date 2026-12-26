@@ -285,6 +285,7 @@ mod tests {
             width,
             height,
             orientation,
+            viewer_exif: None,
             variants: vec![],
         }
     }
