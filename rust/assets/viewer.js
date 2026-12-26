@@ -263,4 +263,98 @@
     gesture = null;
   }, { passive: false });
   viewer.addEventListener('touchcancel', () => { gesture = tap = null; });
+
+  if (viewer.childElementCount < 2) return;
+
+  // Keep the controls on each shot, like Next and Close. Swiping does not
+  // necessarily change the URL, and the viewer can open without a fragment.
+  function button(name, icon, title) {
+    const control = document.createElement('button');
+    control.className = name;
+    control.type = 'button';
+    control.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' + icon + '</svg>';
+    setLabel(control, title);
+    return control;
+  }
+  function setLabel(control, title) {
+    control.title = title;
+    control.setAttribute('aria-label', title);
+  }
+  const fullscreen = document.fullscreenEnabled && viewer.requestFullscreen && document.exitFullscreen;
+  for (const legend of viewer.querySelectorAll('.legend')) {
+    legend.append(button('play', '<path d="M6 3v18l14-9Z"/><path d="M5 4h5v16H5zm9 0h5v16h-5z"/>', 'Play slideshow'));
+    if (fullscreen) legend.append(button('fullscreen', '<path fill="none" stroke="currentColor" stroke-width="2" d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>', 'Enter fullscreen'));
+  }
+
+  let playing, interval, idle;
+  function reveal() {
+    clearTimeout(idle);
+    viewer.classList.remove('idle');
+    if (playing) idle = setTimeout(() => viewer.classList.add('idle'), 2000);
+  }
+  function pause() {
+    if (!playing) return;
+    clearInterval(interval);
+    setLabel(playing, 'Play slideshow');
+    playing = null;
+    reveal();
+  }
+  function select(shot) {
+    if (playing) setLabel(playing, 'Play slideshow');
+    playing = shot.querySelector('.play');
+    setLabel(playing, 'Pause slideshow');
+    playing.focus({ preventScroll: true });
+  }
+  function advance() {
+    const shot = visible();
+    if (!shot || document.hidden || shot !== playing.closest('.shot')) return pause();
+    // Native fragment navigation also selects the right controls without
+    // scroll timelines. Replace so Back won't replay the whole show.
+    const next = shot.nextElementSibling || viewer.firstElementChild;
+    location.replace('#' + next.id);
+    select(next);
+  }
+
+  viewer.addEventListener('click', async e => {
+    if (e.target.closest('.play')) {
+      if (playing) return pause();
+      leave();
+      select(visible());
+      reveal();
+      interval = setInterval(advance, 7000);
+    } else if (e.target.closest('.fullscreen')) {
+      try {
+        if (document.fullscreenElement === viewer) await document.exitFullscreen();
+        else await viewer.requestFullscreen();
+      } catch {
+        // A browser or embedding policy can still refuse the request.
+        for (const control of viewer.querySelectorAll('.fullscreen')) control.hidden = true;
+      }
+    }
+  });
+  document.addEventListener('fullscreenchange', () => {
+    pause();
+    const full = document.fullscreenElement === viewer;
+    // Close navigates to a tile that is inert until fullscreen ends.
+    if (!full) document.querySelector('.frame:target')?.focus();
+    for (const control of viewer.querySelectorAll('.fullscreen')) {
+      setLabel(control, full ? 'Exit fullscreen' : 'Enter fullscreen');
+    }
+  });
+  window.addEventListener('hashchange', () => {
+    if (playing && !playing.closest('.shot').matches(':target')) pause();
+    if (document.fullscreenElement === viewer && !viewer.clientWidth) document.exitFullscreen();
+  });
+  window.addEventListener('pagehide', pause);
+  document.addEventListener('visibilitychange', pause);
+  document.addEventListener('keydown', e => {
+    if (e.target !== playing || !['Enter', ' '].includes(e.key)) pause();
+  });
+  viewer.addEventListener('pointermove', () => { if (playing) reveal(); });
+  viewer.addEventListener('wheel', pause, { passive: true });
+  for (const event of ['pointerdown', 'click']) {
+    viewer.addEventListener(event, e => {
+      if (!e.target.closest('.play')) pause();
+    }, true);
+  }
 })();

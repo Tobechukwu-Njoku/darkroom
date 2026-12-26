@@ -474,11 +474,11 @@ impl AppState {
 
 const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
-// For each of zoom.js and favourites.js: openssl dgst -sha256 -binary assets/FILE | openssl base64
+// For each of viewer.js and favourites.js: openssl dgst -sha256 -binary assets/FILE | openssl base64
 static GALLERY_CSP: LazyLock<HeaderValue> = LazyLock::new(|| {
     CSP.replace(
         "script-src",
-        "script-src 'sha256-EWnecxPwFtYHrksMN6fYNGlmgo7Q8eHmQP30LS8k2kA=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8='",
+        "script-src 'sha256-VvEgYL2wQ7Jk1MtokZp6kjC5NVgc3w+pe5FJR8R/znc=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8='",
     )
     .parse()
     .expect("gallery policy")

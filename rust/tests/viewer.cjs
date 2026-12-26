@@ -5,6 +5,7 @@
 // Exercise the fallback with scripting disabled as well as normal pages.
 const assert = require('node:assert/strict');
 const favourites = require('./favourites.cjs');
+const slideshow = require('./slideshow.cjs');
 const { chromium, firefox, webkit } = require('playwright');
 const shot = n => '.shot:has(> #shot-' + n + ')';
 const previews = process.argv.includes('--previews');
@@ -123,13 +124,15 @@ async function checkLetterbox(browser) {
 // the link on that slide and then follow the copied URL in a fresh document.
 async function checkSwipe(browser, action) {
   const page = await browser.newPage({
-    viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, javaScriptEnabled: action === 'favourite',
+    viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, javaScriptEnabled: ['favourite', 'slideshow'].includes(action),
   });
   page.setDefaultTimeout(5000);
   try {
+    if (action === 'slideshow') await page.clock.install();
     await page.goto(new URL('/urban', process.argv[2]).href);
     await page.locator('#tile-1').tap();
     await page.locator(shot(1) + ' .close').waitFor();
+    if (action === 'slideshow') await page.locator(shot(1) + ' .play').tap();
     const start = page.url();
     const session = await page.context().newCDPSession(page);
     const touch = (type, x) => session.send('Input.dispatchTouchEvent', {
@@ -153,6 +156,15 @@ async function checkSwipe(browser, action) {
     for (let i = 0; i < 100 && !await snapped(); i++) await page.waitForTimeout(30);
     assert(await snapped(), 'Swipe did not reveal the second photo link');
     assert.equal(page.url(), start);
+    if (action === 'slideshow') {
+      assert.equal(await page.locator('[aria-label="Pause slideshow"]').count(), 0);
+      await page.locator(shot(2) + ' .play').tap();
+      await page.clock.fastForward(7100);
+      await page.locator(shot(3) + ':target .close').waitFor();
+      await page.touchscreen.tap(5, 235);
+      await page.locator('#tile-3:focus').waitFor();
+      return;
+    }
     const expected = new URL(await page.locator('#tile-2').getAttribute('href'), start).href;
     if (action === 'favourite') {
       const heart = page.locator(shot(2) + ' .favourite');
@@ -307,6 +319,7 @@ async function check(page, width) {
   await page.goto(new URL('/urban', process.argv[2]).href);
   assert.equal(await page.locator('#show-favourites:visible, .favourite:visible').count(), 0);
   assert.equal(await page.locator('.zoom').count(), 0);
+  assert.equal(await page.locator('.play, .fullscreen').count(), 0);
   if (width === 1440) {
     for (const panel of ['about', 'contact']) {
       const trigger = 'nav [popovertarget="panel-' + panel + '"]';
@@ -403,7 +416,9 @@ async function check(page, width) {
         await checkSwipe(browser, 'link');
         await checkSwipe(browser, 'enquire');
         await checkSwipe(browser, 'favourite');
+        await checkSwipe(browser, 'slideshow');
       }
+      await slideshow(browser, process.argv[2]);
       await favourites(browser, process.argv[2], process.argv.includes('--exif'));
       if (previews) await checkShared(browser);
       if (engine !== firefox) await checkLetterbox(browser);

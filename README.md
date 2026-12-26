@@ -2,7 +2,7 @@
 
 Darkroom serves a photography portfolio from a folder of photos. One Rust binary renders
 six gallery layouts, a photo viewer, About and Contact pages. Browsing, sharing and
-contact work with JavaScript disabled. Zoom and favourites use bundled scripts.
+contact work with JavaScript disabled. Zoom, slideshows and favourites use bundled scripts.
 Favourites also need browser storage.
 Fonts, styles and placeholder images ship with the site.
 
@@ -486,6 +486,25 @@ scroll the address bar can still show the previous photo. **Photo link** always
 points to the visible photo in its named gallery, even from the home page.
 Use Previous, Next and Close, or tap the empty space around the photo to close.
 Swipe and arrow scrolling depend on browser support. Escape does not close the viewer.
+
+### Play a slideshow
+
+Open a photo in a gallery with at least two pictures and choose **Play
+slideshow** beside the magnifier. No setup is needed. Playback always starts
+with the photo on screen, fits it to the viewer, then advances every seven
+seconds. After the last photo it goes back to the first. Opening a gallery
+or following a photo link never starts playback.
+
+Move the pointer to reveal the controls. Choose **Pause slideshow**, tap the
+photo, swipe, zoom or switch tabs to pause. To use the keyboard, Tab to Play
+and press Space or Enter. Press it again to pause. Slide changes are instant.
+With reduced motion enabled, controls disappear without fading.
+
+If your browser offers **Enter fullscreen**, you can choose it before
+pressing Play. Choose **Exit fullscreen** to return to the window. Playback
+also works in the usual viewer. Both features need JavaScript.
+
+### Zoom and photo enquiries
 
 With JavaScript enabled, use the magnifier by the photo number or double-click
 or double-tap a point on the photo to zoom to 2×. Pinch or use the mouse wheel

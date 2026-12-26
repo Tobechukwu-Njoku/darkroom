@@ -519,7 +519,7 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
 .shot.magnified img:active { cursor: grabbing; }
 .shot .detail img { pointer-events: none; }
 .shot:has(.detail) picture img { opacity: 0; }
-.legend .zoom {
+.legend button {
   display: inline-grid;
   place-items: center;
   vertical-align: middle;
@@ -532,8 +532,35 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   border-radius: 50%;
 }
 .zoom:disabled { opacity: .5; cursor: default; }
-.zoom:enabled:hover, .zoom:focus-visible, .magnified .zoom { background: #30303a; color: var(--text); }
+.legend button:enabled:hover, .legend button:focus-visible, .magnified .zoom { background: #30303a; color: var(--text); }
 .magnified .zoom .plus { display: none; }
+.legend:has(.play) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+.legend:has(.play) p { flex-basis: 100%; order: 1; min-width: 0; }
+.play[aria-label="Play slideshow"] path:last-child,
+.play[aria-label="Pause slideshow"] path:first-child { display: none; }
+/* The next slide's scroll timeline may still be hiding its controls
+   when fragment navigation hands keyboard focus to Pause. */
+.play[aria-label="Pause slideshow"] { visibility: visible; }
+/* Opacity on Close would raise its full-slide backdrop above the photo
+   and intercept zoom gestures. Fade only the rim, fill and X strokes. */
+.viewer.idle .close {
+  color: transparent;
+  background-color: transparent;
+  border-color: transparent;
+  transition: color .2s, background-color .2s, border-color .2s;
+}
+/* Leave the slide geometry and keyboard Pause in place. */
+.viewer.idle :is(.controls > a, .photo-actions, .legend > :not(.play), .play:not(:focus-visible)) {
+  opacity: 0;
+  transition: opacity .2s;
+}
+.viewer.idle :is(.controls > a, .photo-actions > *, .legend > :not(.play)) { pointer-events: none; }
 /* Fragment links work everywhere. Only allow manual scrolling when the
    visible shot can also select the controls in the keyboard focus order.
    Keep the shot itself focusable so repeated arrow presses still scroll. */

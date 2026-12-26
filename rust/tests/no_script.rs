@@ -1,4 +1,4 @@
-//! Permit only the two bundled viewer enhancements and declarative speculation rules.
+//! Permit only the two bundled viewer scripts and declarative speculation rules.
 //!
 //! The markup is parsed by `html5ever` (a dev-dependency only), the same tree builder Servo uses, so the
 //! check sees the document a browser builds: insertion modes, raw-text elements (`<style>`, `<textarea>`,
@@ -71,12 +71,12 @@ const FREE_TEXT_ATTRS: &[&str] = &[
 #[derive(Default)]
 struct Scripts {
     rules: usize,
-    zoom: usize,
+    viewer: usize,
     favourites: usize,
 }
 
 const FAVOURITES: &str = include_str!("../assets/favourites.js");
-const ZOOM: &str = include_str!("../assets/zoom.js");
+const VIEWER: &str = include_str!("../assets/viewer.js");
 
 /// Every violation in `src`, empty when it is clean.
 fn violations(src: &str) -> Vec<String> {
@@ -96,7 +96,7 @@ fn violations(src: &str) -> Vec<String> {
     let mut scripts = Scripts::default();
     walk(&dom.document, &mut found, &mut scripts);
 
-    if scripts.rules > 1 || scripts.zoom > 1 || scripts.favourites > 1 {
+    if scripts.rules > 1 || scripts.viewer > 1 || scripts.favourites > 1 {
         found.push("duplicate script block".into());
     }
     found
@@ -173,7 +173,7 @@ fn walk(node: &Handle, found: &mut Vec<String>, scripts: &mut Scripts) {
         if local == "script" {
             if name.ns == html5ever::ns!(html) && attrs.is_empty() {
                 match text_of(node).as_str() {
-                    ZOOM => scripts.zoom += 1,
+                    VIEWER => scripts.viewer += 1,
                     FAVOURITES => scripts.favourites += 1,
                     _ => found.push("unexpected inline script".into()),
                 }
@@ -228,17 +228,17 @@ fn walk(node: &Handle, found: &mut Vec<String>, scripts: &mut Scripts) {
 }
 
 #[test]
-fn only_one_exact_inline_zoom_script_is_allowed_alongside_the_rules() {
-    let zoom = format!("<script>{ZOOM}</script>");
+fn only_one_exact_inline_viewer_script_is_allowed_alongside_the_rules() {
+    let viewer = format!("<script>{VIEWER}</script>");
     let rules = r#"<script type="speculationrules">{}</script>"#;
-    let found = violations(&format!("{rules}{zoom}"));
+    let found = violations(&format!("{rules}{viewer}"));
     assert!(found.is_empty(), "{found:?}");
     for invalid in [
         format!("{rules}{rules}"),
-        format!("{zoom}{zoom}"),
-        format!("<script>{ZOOM} </script>"),
-        format!("<script src='/other'>{ZOOM}</script>"),
-        format!("<svg>{zoom}</svg>"),
+        format!("{viewer}{viewer}"),
+        format!("<script>{VIEWER} </script>"),
+        format!("<script src='/other'>{VIEWER}</script>"),
+        format!("<svg>{viewer}</svg>"),
     ] {
         assert!(!violations(&invalid).is_empty(), "accepted altered script");
     }
