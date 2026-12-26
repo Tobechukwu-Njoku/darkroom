@@ -407,7 +407,7 @@ impl AppState {
     }
 }
 
-const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules' 'sha256-L0Z/nFwduOPTPCubysL0PUH46EsXdAmyHHzz5SYrSDY='; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 pub(crate) async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
     let api = request.uri().path() == "/api/contact";

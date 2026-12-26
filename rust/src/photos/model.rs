@@ -136,6 +136,7 @@ impl Library {
                 let fields = photo.as_object_mut().expect("validated photo");
                 fields.remove("sources");
                 fields.remove("photoId");
+                fields.remove("originalBytes");
                 fields.remove("viewerExif");
             }
             photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
@@ -146,6 +147,7 @@ impl Library {
                     photo["w"] = json!(source.width);
                     photo["h"] = json!(source.height);
                     photo["photoId"] = json!(source.id);
+                    photo["originalBytes"] = json!(source.source.size);
                     photo["sources"] = source.sources(&path);
                     source.add_settings(photo);
                     if photo["alt"]
@@ -177,6 +179,7 @@ impl Library {
                 let mut tile = json!({
                     "src": format!("images/{}?{}", encoded(&path), photo.version_query(&path)),
                     "photoId": photo.id,
+                    "originalBytes": photo.source.size,
                     "sources": photo.sources(&path),
                     "w": photo.width,
                     "h": photo.height,
@@ -452,13 +455,17 @@ mod tests {
             "autoScanFolders":false, "about":{"photo":""},
             "categories":[{"id":"film","photos":[{
                 "src":"images/film/1.webp","w":32,"h":16,"caption":"Custom",
-                "full":true,"feature":true,"isolate":true
+                "full":true,"feature":true,"isolate":true,"originalBytes":1
             }]}]
         });
         library.populate(&mut model);
         let photo = &model["categories"][0]["photos"][0];
         assert_eq!(photo["w"], 16);
         assert_eq!(photo["h"], 32);
+        assert_eq!(
+            photo["originalBytes"],
+            include_bytes!("../../tests/fixtures/rotated.webp").len()
+        );
         assert_eq!(photo["caption"], "Custom");
         for flag in ["full", "feature", "isolate"] {
             assert_eq!(photo[flag], true);
