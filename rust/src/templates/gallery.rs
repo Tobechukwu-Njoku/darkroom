@@ -268,7 +268,7 @@ pub(super) fn render(
                         (photo.shot(id, &photos, photo.publish(id, gallery, published).as_deref()))
                     }
                 }
-                script { (Html::from_already_escaped_const(include_str!("../../assets/zoom.js"))) }
+                script { (Html::from_already_escaped_const(include_str!("../../assets/viewer.js"))) }
             }
         },
     )

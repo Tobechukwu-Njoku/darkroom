@@ -23,7 +23,7 @@ impl Reply {
             .expect("policy");
         assert_eq!(policy.contains("sha256-"), viewer, "{path}");
         for source in [
-            include_str!("../assets/zoom.js"),
+            include_str!("../assets/viewer.js"),
             include_str!("../assets/favourites.js"),
         ] {
             assert_eq!(
@@ -74,7 +74,7 @@ async fn request(app: &Router, method: &str, path: &str, fields: &[(&str, &str)]
     let policy = parts.headers[header::CONTENT_SECURITY_POLICY]
         .to_str()
         .expect("policy");
-    let hash = "'sha256-EWnecxPwFtYHrksMN6fYNGlmgo7Q8eHmQP30LS8k2kA=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8=' ";
+    let hash = "'sha256-BSnbw0l27XUb2aAhp7wZmvsoV+IvvAQLIYSFFeHzLXA=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8=' ";
     assert_eq!(
         policy.replacen(hash, "", 1),
         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -677,7 +677,7 @@ async fn static_page_goldens() {
                 include_str!("../assets/favourites.js"),
                 "/* bundled favourites */",
             )
-            .replace(include_str!("../assets/zoom.js"), "/* bundled zoom */")
+            .replace(include_str!("../assets/viewer.js"), "/* bundled viewer */")
             .replace("><", ">\n<");
         let path = format!("tests/golden/{id}.html");
         if std::env::var_os("UPDATE_GOLDEN").is_some() {

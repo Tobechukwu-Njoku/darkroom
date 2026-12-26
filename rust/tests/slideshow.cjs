@@ -1,0 +1,121 @@
+// Called by viewer.cjs with the synthetic gallery. Advance the browser's
+// clock instead of waiting through a whole show for each assertion.
+const assert = require('node:assert/strict');
+
+module.exports = async function slideshow(browser, base) {
+  for (const mobile of [false, true]) {
+    const page = await browser.newPage({
+      viewport: mobile ? { width: 320, height: 568 } : { width: 1280, height: 800 },
+      hasTouch: mobile, reducedMotion: mobile ? 'reduce' : 'no-preference',
+    });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    const key = k => page.keyboard.press(k);
+    const play = page.getByRole('button', { name: 'Play slideshow' });
+    const pause = page.getByRole('button', { name: 'Pause slideshow' });
+    const shot = page.locator('.shot:target');
+    const tick = () => page.clock.fastForward(7100);
+    try {
+      await page.clock.install();
+      if (mobile) await page.addInitScript(() => {
+        Object.defineProperty(document, 'fullscreenEnabled', { value: false });
+      });
+      await page.goto(new URL('/urban', base).href);
+      const last = page.locator('.frame').last();
+      await last.focus();
+      await key('Enter');
+      await shot.locator('.zoom:enabled').waitFor();
+      const start = page.url();
+      await tick();
+      assert.equal(page.url(), start);
+      assert.equal(await play.count(), 1);
+      const box = await play.boundingBox();
+      assert.equal(box.width, 44);
+      assert.equal(box.height, 44);
+      assert(await play.evaluate(e => {
+        const r = e.getBoundingClientRect();
+        return r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth &&
+          e.contains(document.elementFromPoint(r.left + 22, r.top + 22));
+      }));
+      if (mobile) {
+        assert.equal(await page.locator('.fullscreen').count(), 0);
+        await play.tap();
+      } else {
+        await play.focus();
+        await key('Space');
+      }
+      await pause.waitFor();
+      await page.clock.fastForward(3000);
+      await page.locator('.viewer.idle').waitFor();
+      assert.equal(page.url(), start);
+      if (mobile) assert.equal(await shot.locator('.close').evaluate(e =>
+        getComputedStyle(e).transitionDuration), '0s');
+      await page.clock.fastForward(4100);
+      await page.locator('#shot-1').locator('..').locator('.play[aria-label="Pause slideshow"]').waitFor();
+      await tick();
+      await page.locator('.shot:target > #shot-2').waitFor();
+      const second = await page.locator('#tile-2').getAttribute('href');
+      assert.equal(new URL(page.url()).hash, second);
+      if (mobile) {
+        await page.touchscreen.tap(160, 260);
+      } else {
+        await page.locator('.shot:target .play:focus').waitFor();
+        await key('Enter');
+      }
+      await play.waitFor();
+      assert.equal(await shot.locator('.enquire').getAttribute('href'), '/contact?photo=urban.' + second.slice(1));
+      assert.equal(new URL(await shot.locator('.permalink').getAttribute('href'), base).hash, second);
+      await shot.locator('.favourite').click();
+      assert.equal(await shot.locator('.favourite[aria-pressed=true]').getAttribute('data-key'), 'urban.' + second.slice(1));
+      await tick();
+      assert.equal(new URL(page.url()).hash, second);
+
+      await play.click();
+      await page.clock.fastForward(3000);
+      await page.mouse.move(20, 150);
+      await page.locator('.viewer:not(.idle)').waitFor();
+      await pause.waitFor();
+      await key('+');
+      await page.locator('.shot:target.magnified').waitFor();
+      await play.click();
+      assert.equal(await page.locator('.magnified').count(), 0);
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await play.waitFor();
+      await tick();
+      assert.equal(new URL(page.url()).hash, second);
+
+      const full = shot.locator('.fullscreen');
+      if (await full.count()) {
+        await full.click();
+        await page.waitForFunction(() => document.fullscreenElement || document.querySelector('.shot:target .fullscreen').hidden);
+        if (await full.isVisible()) {
+          assert.equal(await full.getAttribute('aria-label'), 'Exit fullscreen');
+          await full.click();
+          await page.waitForFunction(() => !document.fullscreenElement);
+          await full.click();
+          await page.waitForFunction(() => document.fullscreenElement);
+        }
+      }
+      await play.click();
+      await page.clock.fastForward(3000);
+      await page.mouse.click(5, 180);
+      await page.locator('#tile-2:focus').waitFor();
+      await page.waitForFunction(() => !document.fullscreenElement);
+      await key('Enter');
+      await play.waitFor();
+      await tick();
+      assert.equal(new URL(page.url()).hash, second);
+      assert.deepEqual(errors, []);
+    } catch (error) {
+      throw new Error(browser.browserType().name() + ' slideshow ' + (mobile ? 'mobile' : 'desktop'), { cause: error });
+    } finally {
+      await page.close();
+    }
+  }
+};
