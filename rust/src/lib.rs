@@ -157,7 +157,9 @@ impl std::fmt::Display for StartupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Mail(error) => error.fmt(f),
-            Self::Appearance(error) => write!(f, "cannot use appearance.json: {error}"),
+            Self::Appearance(error) => {
+                write!(f, "check appearance.json and appearance settings: {error}")
+            }
             Self::Content { source, .. } => source.fmt(f),
         }
     }

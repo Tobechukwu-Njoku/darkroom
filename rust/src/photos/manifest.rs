@@ -6,6 +6,7 @@ use std::{
     io::{self, BufReader, Read, Seek, Write},
     os::unix::fs::MetadataExt,
     path::PathBuf,
+    sync::Arc,
 };
 
 use axum::body::Bytes;
@@ -20,6 +21,8 @@ use super::{
 use crate::Config;
 
 pub(super) const LADDER: [u32; 6] = [400, 800, 1200, 1600, 2000, 2400];
+// A separate WebP for protected zoom, outside the responsive source list.
+pub(super) const DETAIL: u32 = 3840;
 const INDEX: &str = "manifest.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +44,8 @@ pub(super) struct Variant {
 #[serde(deny_unknown_fields)]
 pub(super) struct Photo {
     pub source: Stamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watermark: Option<String>,
     // Only the open original can supply this, never the on-disk cache.
     #[serde(skip)]
     pub id: String,
@@ -67,6 +72,19 @@ pub(super) fn source_key(path: &str, stamp: Stamp) -> String {
 }
 
 impl Photo {
+    fn cache_key(&self, path: &str) -> String {
+        match &self.watermark {
+            Some(mark) => digest(
+                &serde_json::to_vec(&(source_key(path, self.source), mark)).expect("cache key"),
+            ),
+            None => source_key(path, self.source),
+        }
+    }
+
+    fn same_generation(&self, other: &Self) -> bool {
+        self.source == other.source && self.watermark == other.watermark
+    }
+
     pub fn landscape(&self) -> bool {
         f64::from(self.width) > f64::from(self.height) * 1.1
     }
@@ -137,6 +155,7 @@ struct Mounts {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Library {
+    pub(super) watermark: Option<Arc<super::Watermark>>,
     pub(super) root: PathBuf,
     pub(super) locale: Option<String>,
     pub(super) cache: PathBuf,
@@ -150,6 +169,10 @@ pub(crate) struct Library {
 }
 
 impl Library {
+    pub(super) fn protected(&self) -> bool {
+        self.watermark.as_ref().is_some_and(|m| m.protect)
+    }
+
     pub(crate) fn scan(
         cfg: &Config,
         previous: Option<&Self>,
@@ -188,7 +211,7 @@ impl Library {
         let Some((_, photo)) = self
             .photos
             .iter()
-            .find(|(path, p)| p.width > 0 && source_key(path, p.source) == key)
+            .find(|(path, p)| p.width > 0 && p.cache_key(path) == key)
         else {
             return;
         };
@@ -214,6 +237,7 @@ impl Library {
         mut probe: impl FnMut(&File) -> io::Result<Option<metadata::Dimensions>>,
     ) -> io::Result<Self> {
         let mut library = Self {
+            watermark: cfg.appearance.watermark()?,
             decoded: previous.map_or_else(
                 || WebpHistory {
                     automatic: cfg.appearance.automatic(),
@@ -279,9 +303,13 @@ impl Library {
                 if *entry == Entry::Directory {
                     pending.push(path);
                 } else if is_image(name) {
-                    let old = previous.and_then(|p| p.photos.get(&path));
+                    let mark = library.watermark.as_ref().map(|m| &m.id);
+                    let old = previous
+                        .and_then(|p| p.photos.get(&path))
+                        .filter(|p| p.watermark.as_ref() == mark);
                     match discover(&dir, name, &path, old, writes, cfg.show_exif, &mut probe) {
-                        Ok(photo) => {
+                        Ok(mut photo) => {
+                            photo.watermark = mark.cloned();
                             library.photos.insert(path, photo);
                         }
                         Err(_) => {
@@ -378,14 +406,14 @@ impl Library {
             photo.variants.clear();
             if let Some(old) = stored
                 .get(path)
-                .filter(|old| old.source == photo.source && photo.width > 0)
+                .filter(|old| old.same_generation(photo) && photo.width > 0)
             {
                 photo.load_variants(path, &cache, old, &self.photos[path], &mut self.decoded);
             }
         }
         let mut obsolete = Vec::new();
         for (path, old) in &stored {
-            if next.get(path).is_some_and(|p| p.source == old.source) {
+            if next.get(path).is_some_and(|p| p.same_generation(old)) {
                 continue;
             }
             // Exclude uncertain sources from public discovery, but carry their
@@ -393,7 +421,7 @@ impl Library {
             if self.uncertain(path) || !self.confirmed(path) {
                 next.insert(path.clone(), old.clone());
             } else {
-                obsolete.push(source_key(path, old.source));
+                obsolete.push(old.cache_key(path));
             }
         }
         if !disk.swept {
@@ -410,7 +438,7 @@ impl Library {
         for (path, photo) in &mut self.photos {
             if let Some(mut record) = next
                 .remove(path)
-                .filter(|record| record.source == photo.source)
+                .filter(|record| record.same_generation(photo))
             {
                 // Unreadable candidates are retained only on disk for retry.
                 record.variants.retain(|v| v.stamp.is_some());
@@ -421,7 +449,7 @@ impl Library {
         for key in obsolete {
             // A rejected corrupt variant is no longer listed. Derive the finite
             // set of owned names, never a pathname supplied by the manifest.
-            for w in LADDER {
+            for w in LADDER.into_iter().chain([DETAIL]) {
                 for format in ["webp", "avif"] {
                     let file = format!("v3-{key}-{w}.{format}");
                     if let Err(e) = fs::unlinkat(&cache, file, AtFlags::empty())
@@ -491,7 +519,7 @@ fn discover(
     }
     let (width, height, orientation) = probe(&file)?.unwrap_or((0, 0, 1));
     let id = if width > 0 {
-        original_id(&mut file, source.size)?
+        original_id(&mut file, source)?
     } else {
         String::new()
     };
@@ -501,6 +529,7 @@ fn discover(
     }
     Ok(Photo {
         source,
+        watermark: None,
         id,
         width,
         height,
@@ -513,13 +542,13 @@ fn discover(
 // Renumbering changes the name and ctime. The file identity keeps separate
 // copies distinct, while the bytes distinguish even same-size edits with
 // restored mtimes. Only newly discovered or changed originals need a read.
-fn original_id(file: &mut File, size: u64) -> io::Result<String> {
-    let metadata = file.metadata()?;
+fn original_id(file: &mut File, source: Stamp) -> io::Result<String> {
+    let (dev, ino) = source.identity();
     let mut hash = Sha256::new();
-    hash.update(metadata.dev().to_le_bytes());
-    hash.update(metadata.ino().to_le_bytes());
+    hash.update(dev.to_le_bytes());
+    hash.update(ino.to_le_bytes());
     file.rewind()?;
-    let mut reader = file.take(size);
+    let mut reader = file.take(source.size);
     let mut buf = [0; 8192];
     while reader.limit() > 0 {
         let n = reader.read(&mut buf)?;
@@ -540,11 +569,16 @@ impl Photo {
         prior: &Self,
         decoded: &mut WebpHistory,
     ) {
-        // At most twelve slots. Record conflicts before opening any file.
+        // Record conflicts before opening any file.
         // Sort by width and put WebP first at a tie.
         let mut slots = BTreeMap::new();
         for variant in &stored.variants {
-            if !LADDER.contains(&variant.w) || !matches!(variant.format.as_str(), "webp" | "avif") {
+            let detail =
+                self.watermark.is_some() && variant.w == DETAIL && variant.format == "webp";
+            if !detail
+                && (!LADDER.contains(&variant.w)
+                    || !matches!(variant.format.as_str(), "webp" | "avif"))
+            {
                 continue;
             }
             slots
@@ -559,7 +593,7 @@ impl Photo {
         for variant in slots.into_values().flatten() {
             let file = format!(
                 "v3-{}-{}.{}",
-                source_key(path, self.source),
+                self.cache_key(path),
                 variant.w,
                 variant.format
             );
@@ -655,6 +689,14 @@ fn verify(
         .find(|v| v.file == name && v.hash == variant.hash && v.stamp == Some(stamp))
     {
         return Ok((stamp, known.tint));
+    }
+    // Even a valid full-size WebP with matching manifest hash must not
+    // reproduce the original bytes. Use the source identity for both reads.
+    if prior.watermark.is_some() && stamp.size == prior.source.size {
+        if original_id(&mut file, prior.source)? == prior.id {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        file.rewind()?;
     }
     if variant.format == "webp" {
         let result = check_webp(&mut file, stamp, size, Some(&variant.hash), decoded)?;
@@ -782,7 +824,7 @@ pub(super) fn publish(
     let Some(record) = disk
         .photos
         .get_mut(path)
-        .filter(|p| p.source == photo.source)
+        .filter(|p| p.same_generation(photo))
     else {
         return Ok(());
     };
@@ -794,7 +836,7 @@ pub(super) fn publish(
     {
         return Ok(());
     }
-    let file = format!("v3-{}-{w}.{format}", source_key(path, photo.source));
+    let file = format!("v3-{}-{w}.{format}", photo.cache_key(path));
     if Stamp::read(&files::relative(&root, path)?)? != photo.source {
         return Ok(());
     }

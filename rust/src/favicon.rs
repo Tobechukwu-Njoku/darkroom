@@ -101,6 +101,10 @@ fn read_icon(path: &Path) -> io::Result<Bytes> {
 }
 
 pub(crate) fn validate(bytes: &[u8]) -> Result<(), png::DecodingError> {
+    validate_png(bytes, true)
+}
+
+pub(crate) fn validate_png(bytes: &[u8], allow_animation: bool) -> Result<(), png::DecodingError> {
     let mut options = png::DecodeOptions::default();
     options.set_ignore_checksums(false);
     options.set_skip_ancillary_crc_failures(false);
@@ -116,6 +120,9 @@ pub(crate) fn validate(bytes: &[u8]) -> Result<(), png::DecodingError> {
     // The decoder's own budget excludes our output buffer. Bound total frame work too.
     // In APNG the default image can be separate from the animation.
     let info = reader.info();
+    if !allow_animation && info.animation_control.is_some() {
+        return Err(io::Error::other("expected a static PNG").into());
+    }
     let frames = info.animation_control.map_or(1, |animation| {
         u64::from(animation.num_frames) + u64::from(info.frame_control.is_none())
     });

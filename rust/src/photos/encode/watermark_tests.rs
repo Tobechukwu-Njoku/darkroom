@@ -1,0 +1,284 @@
+use super::{
+    tests::{png, profiled_png},
+    *,
+};
+use crate::{
+    AppState, Env,
+    photos::{Position, Watermark},
+    router_with, startup_at,
+};
+use axum::{
+    Router,
+    body::{Body, Bytes, to_bytes},
+    http::{Request, StatusCode},
+};
+use image::Rgba;
+use std::fs;
+use tower::ServiceExt;
+
+const PATH: &str = "featured/sky.png";
+const URL: &str = "/images/featured/sky.png";
+
+fn solid(w: u32, h: u32, color: [u8; 4]) -> Vec<u8> {
+    png(&RgbaImage::from_pixel(w, h, Rgba(color)))
+}
+
+#[test]
+fn placement_respects_aspect_ratio_alpha_and_opacity() -> io::Result<()> {
+    use Position::{BottomLeft, BottomRight, Center, TopLeft, TopRight};
+    let bytes = solid(40, 20, [255, 0, 0, 128]);
+    for (position, x, y) in [
+        (TopLeft, 3, 3),
+        (TopRight, 77, 3),
+        (BottomLeft, 3, 187),
+        (BottomRight, 77, 187),
+        (Center, 40, 95),
+    ] {
+        let mut image = RgbaImage::from_pixel(100, 200, Rgba([0, 0, 0, 255]));
+        Watermark::new(&bytes, position, 20, 50, true)?.apply(&mut image)?;
+        for (i, j, pixel) in image.enumerate_pixels() {
+            let marked = (x..x + 20).contains(&i) && (y..y + 10).contains(&j);
+            assert!(pixel[0].abs_diff(if marked { 64 } else { 0 }) <= 1);
+            assert_eq!(pixel[3], 255);
+        }
+    }
+    Ok(())
+}
+
+async fn get(app: &Router, uri: &str, status: StatusCode) -> Bytes {
+    let req = Request::builder()
+        .uri(uri)
+        .body(Body::empty())
+        .expect("request");
+    let response = app.clone().oneshot(req).await.expect("router");
+    assert_eq!(response.status(), status, "{uri}");
+    to_bytes(response.into_body(), 2 * 1024 * 1024)
+        .await
+        .expect("body")
+}
+
+fn job(library: &Library, path: &str, w: u32, format: &'static str) -> Job {
+    Job {
+        path: path.into(),
+        source: library.photos[path].source,
+        w,
+        format,
+    }
+}
+
+fn check_mark(bytes: &[u8], width: u32) {
+    let image = image::load_from_memory(bytes)
+        .expect("marked WebP")
+        .into_rgba8();
+    assert_eq!(image.width(), width);
+    let pixel = image.get_pixel(width / 2, image.height() / 2);
+    assert!(pixel[0] > 180 && pixel[2] < 60, "{pixel:?}");
+    assert!(image.get_pixel(0, 0)[2] > 180);
+}
+
+#[tokio::test]
+async fn protected_gallery_previews_and_zoom_only_serve_marked_pixels() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut env = Env::empty();
+    env.set("PUBLIC_URL", "https://photos.example")
+        .set("GALLERIES", "featured")
+        .set("PROTECT_ORIGINALS", "true")
+        .set("WATERMARK_POSITION", "center")
+        .set("WATERMARK_OPACITY", "100")
+        .set("WATERMARK_SIZE", "50");
+    fs::create_dir(dir.path().join("config"))?;
+    fs::write(
+        dir.path().join("config/watermark.png"),
+        solid(32, 12, [255, 0, 0, 255]),
+    )?;
+    let (cfg, content) = startup_at(&env, dir.path()).expect("config");
+    let source = solid(4200, 840, [0, 0, 255, 255]);
+    fs::create_dir_all(cfg.photos_dir.join("featured"))?;
+    fs::write(cfg.photos_dir.join(PATH), &source)?;
+    fs::write(
+        cfg.photos_dir.join("featured/skip.avif"),
+        include_bytes!("../../../tests/fixtures/wide.avif"),
+    )?;
+    fs::write(
+        cfg.photos_dir.join("failed.png"),
+        profiled_png(vec![0; 256]),
+    )?;
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let library = Library::scan(&cfg, None, None)?;
+    let id = &library.photos[PATH].id;
+    let share = format!("/photo/featured.photo-{id}");
+    let mut queue = Pipeline::new(1);
+    queue.reconcile(Arc::new(library), false);
+    assert!(
+        queue
+            .pending
+            .iter()
+            .all(|job| job.path != "featured/skip.avif")
+    );
+    let library = &queue.library;
+    assert!(
+        job(library, "failed.png", 400, "webp")
+            .run(library)
+            .is_err()
+    );
+    for url in [
+        URL,
+        &share,
+        "/images/featured/skip.avif?original",
+        "/images/failed.png",
+        "/config/watermark.png",
+    ] {
+        get(&app, url, StatusCode::NOT_FOUND).await;
+    }
+    for task in &queue.pending {
+        if task.path == PATH && task.format == "webp" && matches!(task.w, 400 | DETAIL) {
+            task.run(library)?;
+        }
+    }
+    state.refresh(&cfg, content, 2026)?;
+    let page = String::from_utf8(get(&app, &share, StatusCode::OK).await.to_vec()).expect("HTML");
+    assert!(page.contains("data-zoom=\"3840 768 "));
+    assert!(!page.contains("skip.avif"));
+    assert!(!page.contains("?w=3840"));
+    let (_, rest) = page
+        .split_once("property=\"og:image\" content=\"https://photos.example")
+        .expect("preview");
+    let preview = rest.split('"').next().expect("URL");
+    assert!(preview.contains("&amp;mark="));
+    let xml = get(&app, "/sitemap.xml", StatusCode::OK).await;
+    assert!(String::from_utf8_lossy(&xml).contains(preview));
+    for url in [
+        URL,
+        &preview.replace("&amp;", "&"),
+        "/%69mages/featured/sky.png?w=9999&hash=stale&format=gif",
+    ] {
+        check_mark(&get(&app, url, StatusCode::OK).await, 400);
+    }
+    let detail = get(&app, &format!("{URL}?original&format=png"), StatusCode::OK).await;
+    check_mark(&detail, DETAIL);
+    let req = Request::builder()
+        .uri(format!("{URL}?%6Friginal"))
+        .method("HEAD")
+        .body(Body::empty())
+        .expect("HEAD");
+    let head = app.clone().oneshot(req).await.expect("router");
+    assert_eq!(head.headers()["content-length"], detail.len().to_string());
+    assert_eq!(head.headers()["content-type"], "image/webp");
+    assert_eq!(head.headers()["cache-control"], "no-store");
+    assert_eq!(fs::read(cfg.photos_dir.join(PATH))?, source);
+    fs::write(cfg.photos_dir.join(PATH), solid(60, 50, [0, 255, 0, 255]))?;
+    get(&app, URL, StatusCode::NOT_FOUND).await;
+    get(&app, &share, StatusCode::NOT_FOUND).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn protected_small_webp_needs_its_own_marked_copy() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut env = Env::empty();
+    env.set("PROTECT_ORIGINALS", "true")
+        .set("WATERMARK_POSITION", "center")
+        .set("WATERMARK_OPACITY", "100");
+    fs::create_dir(root.path().join("config"))?;
+    fs::write(
+        root.path().join("config/watermark.png"),
+        solid(8, 8, [255, 0, 0, 255]),
+    )?;
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    fs::create_dir_all(cfg.photos_dir.join("featured"))?;
+    let path = "featured/small.webp";
+    let bytes = encode(
+        &RgbaImage::from_pixel(200, 120, Rgba([0, 0, 255, 255])),
+        "webp",
+    )?;
+    fs::write(cfg.photos_dir.join(path), &bytes)?;
+    let library = Arc::new(Library::scan(&cfg, None, None)?);
+    let mut queue = Pipeline::new(1);
+    queue.reconcile(library.clone(), false);
+    assert_eq!(queue.pending.len(), 2);
+    // A copied original with a matching hash and natural dimensions is
+    // still an invalid cache hit, even on a cold start.
+    manifest::publish(&library, path, 400, "webp", &bytes)?;
+    assert_eq!(
+        Library::scan(&cfg, None, None)?.photos[path].variants.len(),
+        0
+    );
+    queue.pending[0].run(&library)?;
+    let app = router_with(AppState::new(&cfg, content, 2026)?);
+    check_mark(
+        &get(&app, "/images/featured/small.webp?original", StatusCode::OK).await,
+        200,
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn settings_and_mark_replacements_invalidate_old_cache_and_late_jobs() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut env = Env::empty();
+    let (cfg, _) = startup_at(&env, root.path()).expect("config");
+    fs::create_dir_all(cfg.photos_dir.join("featured"))?;
+    let source = solid(800, 400, [0, 0, 255, 255]);
+    fs::write(cfg.photos_dir.join(PATH), &source)?;
+    let plain = Library::scan(&cfg, None, None)?;
+    job(&plain, PATH, 400, "webp").run(&plain)?;
+    let warm = Library::scan(&cfg, None, None)?;
+    let stale = warm.photos[PATH].variants[0].clone();
+    fs::create_dir(&cfg.config_dir)?;
+    let mark = cfg.config_dir.join("watermark.png");
+    fs::write(&mark, solid(12, 12, [255, 0, 0, 255]))?;
+    let (cfg, content) = startup_at(&env, root.path()).expect("mark");
+    let marked = Library::scan(&cfg, Some(&warm), None)?;
+    assert_eq!(marked.photos[PATH].variants.len(), 0);
+    job(&plain, PATH, 400, "webp").run(&plain)?;
+    job(&marked, PATH, 400, "webp").run(&marked)?;
+    job(&marked, PATH, 400, "avif").run(&marked)?;
+    let warm = Library::scan(&cfg, None, None)?;
+    assert_eq!(warm.photos[PATH].variants.len(), 2);
+    assert_ne!(warm.photos[PATH].variants[0].hash, stale.hash);
+    let app = router_with(AppState::new(&cfg, content, 2026)?);
+    assert_eq!(
+        get(&app, &format!("{URL}?original"), StatusCode::OK).await,
+        source
+    );
+    env.set("PROTECT_ORIGINALS", "true");
+    let (cfg, content) = startup_at(&env, root.path()).expect("protected");
+    let app = router_with(AppState::new(&cfg, content.clone(), 2026)?);
+    get(
+        &app,
+        &format!("{URL}?w=400&hash={}", stale.hash),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let protected = Library::scan(&cfg, None, None)?;
+    job(&protected, PATH, 400, "webp").run(&protected)?;
+    let warm = Library::scan(&cfg, None, None)?;
+    let file = cfg.cache_dir.join(&warm.photos[PATH].variants[0].file);
+    let app = router_with(AppState::new(&cfg, content, 2026)?);
+    fs::write(file, &source)?;
+    get(&app, &format!("{URL}?original"), StatusCode::NOT_FOUND).await;
+    assert_eq!(
+        Library::scan(&cfg, None, None)?.photos[PATH].variants.len(),
+        0
+    );
+    job(&protected, PATH, 400, "webp").run(&protected)?;
+    for (key, value) in [
+        ("WATERMARK_SIZE", "30"),
+        ("WATERMARK_OPACITY", "80"),
+        ("WATERMARK_POSITION", "top-right"),
+    ] {
+        env.set(key, value);
+        let (cfg, _) = startup_at(&env, root.path()).expect("new settings");
+        let next = Library::scan(&cfg, None, None)?;
+        assert_eq!(next.photos[PATH].variants.len(), 0);
+        job(&next, PATH, 400, "webp").run(&next)?;
+    }
+    fs::write(mark, solid(12, 12, [0, 255, 0, 255]))?;
+    let (cfg, _) = startup_at(&env, root.path()).expect("new mark");
+    assert_eq!(
+        Library::scan(&cfg, None, None)?.photos[PATH].variants.len(),
+        0
+    );
+    Ok(())
+}

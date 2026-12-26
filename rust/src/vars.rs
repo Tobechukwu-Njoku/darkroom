@@ -101,6 +101,26 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
+        name: "WATERMARK_POSITION",
+        default: "bottom-right",
+        exempt: &[],
+    },
+    Var {
+        name: "WATERMARK_SIZE",
+        default: "20",
+        exempt: &[],
+    },
+    Var {
+        name: "WATERMARK_OPACITY",
+        default: "65",
+        exempt: &[],
+    },
+    Var {
+        name: "PROTECT_ORIGINALS",
+        default: "false",
+        exempt: &[],
+    },
+    Var {
         name: "ABOUT_BIO",
         default: "placeholder text",
         exempt: &[],

@@ -587,6 +587,7 @@ fn fit_inside_respects_both_limits_without_upscaling() {
     ] {
         let photo = Photo {
             source,
+            watermark: None,
             id: String::new(),
             width,
             height,

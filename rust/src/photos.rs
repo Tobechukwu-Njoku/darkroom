@@ -11,6 +11,8 @@ mod preflight;
 pub use preflight::check_metadata;
 mod serving;
 mod viewer;
+mod watermark;
+pub(crate) use watermark::{Position, Watermark};
 mod webp;
 mod writes;
 pub(crate) use manifest::Library;

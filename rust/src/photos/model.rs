@@ -5,7 +5,11 @@ use std::io;
 
 use serde_json::{Value, json};
 
-use super::{DEFAULT_COLLATOR, DirPhotos, Library, Photos, image_route, serving::ImageRoute};
+use super::{
+    DEFAULT_COLLATOR, DirPhotos, Library, Photos, image_route,
+    manifest::{DETAIL, Photo},
+    serving::ImageRoute,
+};
 use crate::{content::encode_uri_component, representation::Resource};
 
 pub(crate) fn encoded(path: &str) -> String {
@@ -59,6 +63,15 @@ impl Photos for Library {
 }
 
 impl Library {
+    fn displayable(&self, photo: &Photo) -> bool {
+        photo.width > 0
+            && (!self.protected()
+                || photo
+                    .variants
+                    .iter()
+                    .any(|v| v.w != DETAIL && v.format == "webp"))
+    }
+
     pub(crate) fn listings(
         &self,
         routes: &mut HashMap<String, Resource>,
@@ -145,12 +158,7 @@ impl Library {
                 ImageRoute::Rejected => false,
                 ImageRoute::Local(path) => {
                     let source = &self.photos[&path];
-                    photo["w"] = json!(source.width);
-                    photo["h"] = json!(source.height);
-                    photo["photoId"] = json!(source.id);
-                    photo["originalBytes"] = json!(source.source.size);
-                    photo["sources"] = source.sources(&path);
-                    source.add_settings(photo);
+                    source.populate(photo, &path, self.protected());
                     if photo["alt"]
                         .as_str()
                         .is_none_or(|alt| alt.trim().is_empty())
@@ -174,18 +182,13 @@ impl Library {
             for name in self.images_in(&id) {
                 let path = format!("{id}/{name}");
                 let photo = &self.photos[&path];
-                if photo.width == 0 || configured.contains(&path) {
+                if !self.displayable(photo) || configured.contains(&path) {
                     continue;
                 }
                 let mut tile = json!({
                     "src": format!("images/{}?{}", encoded(&path), photo.version_query(&path)),
-                    "photoId": photo.id,
-                    "originalBytes": photo.source.size,
-                    "sources": photo.sources(&path),
-                    "w": photo.width,
-                    "h": photo.height,
                 });
-                photo.add_settings(&mut tile);
+                photo.populate(&mut tile, &path, self.protected());
                 tile["alt"] = json!(filename_alt(&name, Some(&mut tile)));
                 found.push(tile);
             }
@@ -219,7 +222,7 @@ impl Library {
         let ImageRoute::Local(path) = &route else {
             return route;
         };
-        let Some(photo) = self.photos.get(path).filter(|p| p.width > 0) else {
+        let Some(photo) = self.photos.get(path).filter(|p| self.displayable(p)) else {
             return ImageRoute::Rejected;
         };
         let (url, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
@@ -234,12 +237,30 @@ impl Library {
     }
 }
 
-impl super::manifest::Photo {
+impl Photo {
     fn version_query(&self, path: &str) -> String {
         format!("v={}&photo={}", &self.revision(path)[..32], self.id)
     }
 
-    fn add_settings(&self, tile: &mut Value) {
+    fn populate(&self, tile: &mut Value, path: &str, protected: bool) {
+        tile["photoId"] = json!(self.id);
+        tile["sources"] = self.sources(path);
+        let (width, height) = if protected {
+            // The viewer's existing memory limits apply to the marked detail,
+            // even when the original is far too large to load in a browser.
+            let size = self.fit(DETAIL);
+            if let Some(detail) = self.variants.iter().rev().find(|v| v.format == "webp")
+                && self.fit(detail.w) == size
+            {
+                tile["originalBytes"] = json!(detail.bytes);
+            }
+            size
+        } else {
+            tile["originalBytes"] = json!(self.source.size);
+            (self.width, self.height)
+        };
+        tile["w"] = json!(width);
+        tile["h"] = json!(height);
         if let Some(tint) = self.variants.iter().find_map(|v| v.tint) {
             tile["tint"] = json!(tint);
         }
@@ -255,6 +276,7 @@ impl super::manifest::Photo {
         let widest = self
             .variants
             .iter()
+            .filter(|v| v.w != DETAIL)
             .map(|v| self.fit(v.w).0)
             .max()
             .unwrap_or(0);
@@ -263,7 +285,11 @@ impl super::manifest::Photo {
             let mut candidates = Vec::new();
             let mut last = 0;
             let mut detail = String::new();
-            for v in self.variants.iter().filter(|v| v.format == format) {
+            for v in self
+                .variants
+                .iter()
+                .filter(|v| v.w != DETAIL && v.format == format)
+            {
                 // Portrait rungs can have identical pixel widths. HTML
                 // descriptors name real pixels and must be unique.
                 let width = self.fit(v.w).0;
@@ -283,7 +309,10 @@ impl super::manifest::Photo {
             }
             // For a source inside the largest box, the last step is the
             // original itself. A larger source still observes the height cap.
-            if last < self.width && self.fit(2400) == (self.width, self.height) {
+            if self.watermark.is_none()
+                && last < self.width
+                && self.fit(2400) == (self.width, self.height)
+            {
                 detail = format!("{url}?original&{}", self.version_query(path));
                 candidates.push(format!("{detail} {}w", self.width));
             }
@@ -512,6 +541,7 @@ mod responsive_tests {
 
     fn ladder(width: u32, webp: u32, avif: u32) -> io::Result<Photo> {
         let mut photo = Photo {
+            watermark: None,
             source: Stamp::read(&tempfile::tempfile()?)?,
             id: "ab".repeat(16),
             width,
