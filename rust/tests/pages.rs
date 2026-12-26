@@ -54,10 +54,30 @@ async fn request(app: &Router, method: &str, path: &str, fields: &[(&str, &str)]
         .expect("router");
     let (parts, body) = res.into_parts();
     let body = body.collect().await.expect("body").to_bytes();
+    let policy = parts.headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .expect("policy");
+    let hash = "'sha256-vvMqE+ADPlVxCSj6QJ0bvGQThSk48zpzz31CFWGc7Js=' ";
     assert_eq!(
-        parts.headers[header::CONTENT_SECURITY_POLICY],
+        policy.replacen(hash, "", 1),
         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     );
+    if policy.contains(hash) {
+        assert!(matches!(
+            parts.status,
+            StatusCode::OK | StatusCode::NOT_MODIFIED
+        ));
+        assert!(!matches!(
+            path,
+            "/contact" | "/thanks" | "/about" | "/sitemap"
+        ));
+        if parts.status == StatusCode::OK {
+            assert_eq!(
+                parts.headers[header::CONTENT_TYPE],
+                "text/html; charset=utf-8"
+            );
+        }
+    }
     assert_eq!(parts.headers[header::X_FRAME_OPTIONS], "DENY");
     assert_eq!(parts.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
     assert_eq!(
@@ -86,6 +106,16 @@ async fn all_text_routes_support_head_conditional_get_and_three_variants() {
     let app = router_with(state);
     for path in paths {
         let original = get(&app, &path).await;
+        assert_eq!(
+            original.headers[header::CONTENT_SECURITY_POLICY]
+                .to_str()
+                .expect("policy")
+                .contains("sha256-"),
+            original
+                .text()
+                .contains(include_str!("../assets/favourites.js")),
+            "{path}"
+        );
         let mut tags = std::collections::HashSet::new();
         for encoding in ["identity", "gzip", "br"] {
             let accept = ("accept-encoding", encoding);
@@ -537,7 +567,7 @@ async fn about_escapes_unknown_social_labels_and_omits_empty_lists() {
 }
 
 /// Stable HTML covering the shell, escaping, complete configured photo list and form semantics.
-/// Exclude only the bundled stylesheet. Regenerate with `UPDATE_GOLDEN=1 cargo test --test pages`.
+/// Exclude the bundled stylesheet and script. Regenerate with `UPDATE_GOLDEN=1 cargo test --test pages`.
 #[tokio::test]
 async fn static_page_goldens() {
     let root = tempfile::tempdir().expect("root");
@@ -561,7 +591,12 @@ async fn static_page_goldens() {
         let page = get(&app, &format!("/{id}")).await;
         let (start, rest) = page.text().split_once("<style>").expect("inline CSS");
         let (_, end) = rest.split_once("</style>").expect("style end");
-        let html = format!("{start}<style>/* bundled CSS */</style>{end}\n").replace("><", ">\n<");
+        let html = format!("{start}<style>/* bundled CSS */</style>{end}\n")
+            .replace(
+                include_str!("../assets/favourites.js"),
+                "/* bundled favourites */",
+            )
+            .replace("><", ">\n<");
         let path = format!("tests/golden/{id}.html");
         if std::env::var_os("UPDATE_GOLDEN").is_some() {
             std::fs::write(&path, &html).expect("write golden");

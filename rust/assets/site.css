@@ -530,6 +530,80 @@ body:has(.viewer :target) [popover], body:has(.viewer :target) [popover]::backdr
 .legend p { margin: 4px 0 0; max-height: 20dvh; overflow: auto; }
 .legend .exif { display: block; font-size: 13px; line-height: 1.45; }
 
+/* Keep the heart in each slide's own control group, including after a swipe. */
+.favourite {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  pointer-events: auto;
+  background: #16161c;
+  border-color: var(--line-strong);
+}
+.favourite:hover, #show-favourites:hover { background: #30303a; }
+.favourite[aria-pressed="true"] svg, #show-favourites:has(.count:not(:empty)) svg {
+  fill: currentColor;
+  color: #ffb8bf;
+}
+.saved:not(:empty) {
+  position: absolute;
+  top: 50px;
+  left: 0;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  background: #16161c;
+}
+#show-favourites {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 14px;
+  border: 0;
+}
+.count:empty { display: none; }
+@media (width > 820px) {
+  .brand:has(+ #show-favourites:not([hidden])) { max-width: calc(100% - 340px); }
+}
+@media (width <= 820px) {
+  #show-favourites { left: 5px; top: calc(50% - 22px); width: 44px; padding: 0; }
+  #show-favourites span:first-of-type { display: none; }
+  .count { position: absolute; bottom: 0; right: 0; background: #16161c; border-radius: 8px; padding: 0 3px; font-size: 12px; }
+}
+@media (width <= 350px) {
+  .photo-actions:has(.favourite:not([hidden])) { gap: 5px; }
+  .photo-actions:has(.favourite:not([hidden])) a { padding-inline: 8px; font-size: 13px; }
+}
+body:has(#favourites[open]) { overflow: hidden; }
+#favourites:not([open]) { display: none; }
+#favourites {
+  position: fixed;
+  margin: auto;
+  width: min(34rem, 94%);
+  max-height: 92dvh;
+  overscroll-behavior: contain;
+  padding: 28px min(5%, 32px);
+  color: var(--text);
+  background: #111117f5;
+}
+#favourites::backdrop { background: #0009; }
+#favourites h2 { margin: 0 36px; font-weight: 400; }
+#favourites p { color: var(--text-2); }
+#favourites ol { list-style: none; padding: 0; }
+#favourites li, #favourites a { display: flex; align-items: center; gap: 10px; }
+#favourites li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+#favourites a { flex: 1; min-width: 0; text-align: left; }
+#favourites img { width: min(20vw, 90px); height: 80px; object-fit: contain; }
+#favourites li button, #favourites .clear { min-height: 44px; font-size: 14px; }
+#favourites summary { padding: 14px; margin-top: 1rem; cursor: pointer; background: var(--text); color: var(--bg); border-radius: var(--radius-sm); }
+
 @media (prefers-reduced-motion: reduce) {
   .blob, .site-header__glass { animation: none; }
   *, *::before, *::after { transition: none !important; }

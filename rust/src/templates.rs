@@ -1,4 +1,4 @@
-//! Static documents. The only unescaped strings are the bundled CSS and constant ruleset.
+//! Static documents. Only bundled CSS, favourites code and the constant ruleset are unescaped.
 mod gallery;
 mod social;
 
@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::{
     config::social_url,
-    contact::Fields,
+    contact::{Fields, MAX_FAVOURITES, MAX_KEY, Selection},
     pages::{FONT_PATH, tile_path},
     placeholders,
 };
@@ -102,6 +102,7 @@ impl<'a> Site<'a> {
     fn page(&self, id: &str, title: &str, preload: Option<Html>, body: &Html) -> Html {
         let name = text(self.model, "name");
         let slogan = text(self.model, "slogan");
+        let gallery = preload.is_some();
         html! {
             (DOCTYPE)
             html lang="en" {
@@ -128,6 +129,13 @@ impl<'a> Site<'a> {
                             a.brand href="/" {
                                 span.brand__name { (name) }
                                 @if !slogan.is_empty() { span.brand__slogan { (slogan) } }
+                            }
+                            @if gallery {
+                                button #show-favourites hidden type="button" aria-haspopup="dialog" {
+                                    (heart())
+                                    span { "Favourites" }
+                                    span.count {}
+                                }
                             }
                             nav aria-label="Galleries" {
                                 (self.links(id,true))
@@ -165,12 +173,37 @@ impl<'a> Site<'a> {
                             }
                         }
                     }
+                    // A closed details after the viewer intercepts Chromium's
+                    // Tab wrap after ArrowLeft, even with scripting off.
+                    @if gallery { (Self::favourites()) }
                     main.page #page tabindex="-1" { (body) }
                     footer.site-footer {
                         span { "© " (self.year) " " (name) }
                         a href="/sitemap" { "Site map" }
                         span { "All photographs, all rights reserved" }
                     }
+                    @if gallery {
+                        script { (Html::from_already_escaped_const(include_str!("../assets/favourites.js"))) }
+                    }
+                }
+            }
+        }
+    }
+
+    fn favourites() -> Html {
+        html! {
+            dialog.panel.glass #favourites aria-labelledby="favourites-title"
+                data-limit=(MAX_FAVOURITES) data-key-limit=(MAX_KEY) {
+                button.close type="button" aria-label="Close favourites" autofocus {}
+                h2 #favourites-title { "Favourites" }
+                p role="status" {}
+                ol {}
+                button.clear type="button" { "Clear all" }
+                details {
+                    summary { "Enquire about favourites" }
+                    (Self::form(&Fields::default(), [false; 3], None, Some(html! {
+                        p { "Send all the photos listed above with one message." }
+                    })))
                 }
             }
         }
@@ -240,7 +273,7 @@ impl<'a> Site<'a> {
     }
 
     pub fn contact(&self) -> Html {
-        self.contact_form(&Fields::default(), [false; 3], None, None)
+        self.contact_form(&Fields::default(), [false; 3], None, &[])
     }
 
     pub fn contact_form(
@@ -248,13 +281,19 @@ impl<'a> Site<'a> {
         fields: &Fields,
         invalid: [bool; 3],
         error: Option<&str>,
-        photo: Option<(&String, &PublishedPhoto)>,
+        photos: &[(&String, &PublishedPhoto)],
     ) -> Html {
-        let preview = photo.map(|(key, photo)| {
-            let gallery = self.galleries[photo.gallery];
-            let data = &gallery["photos"][photo.index];
-            html! {
-                input type="hidden" name="photo" value=(key);
+        let multiple = matches!(fields.selection, Selection::Favourites(_));
+        let preview = (!photos.is_empty()).then(|| html! {
+            @if photos.len() < fields.selection.keys().len() {
+                p.errors role="alert" {
+                    "Some favourites are unavailable. Review the remaining photos before sending again."
+                }
+            }
+            @for (key, photo) in photos {
+                @let gallery = self.galleries[photo.gallery];
+                @let data = &gallery["photos"][photo.index];
+                input type="hidden" name=(if multiple { "favourite" } else { "photo" }) value=(key);
                 a.enquiry href=(&photo.link) {
                     (picture(data, "80px", &html! {
                         img src=(original(data, "src")) alt=(text(data, "alt"));
@@ -282,13 +321,20 @@ impl<'a> Site<'a> {
         error: Option<&str>,
         preview: Option<Html>,
     ) -> Html {
-        let missing = fields.photo.is_some() && preview.is_none();
+        let missing = !matches!(fields.selection, Selection::None) && preview.is_none();
         html! {
             form action="/contact" method="post" {
                 @if let Some(preview) = preview {
                     (preview)
                 } @else if missing {
-                    p.errors role="alert" { "This photo is unavailable. You can still send a general message." }
+                    p.errors role="alert" {
+                        @if matches!(fields.selection, Selection::Favourites(_)) {
+                            "These favourites are unavailable."
+                        } @else {
+                            "This photo is unavailable."
+                        }
+                        " You can still send a general message."
+                    }
                 } @else {
                     p { "Prints, commissions, collaborations, or just a kind word." }
                 }
@@ -312,7 +358,13 @@ impl<'a> Site<'a> {
                         (fields.message)
                     } }
                     input hidden name="company" tabindex="-1" autocomplete="off" aria-hidden="true";
-                    button type="submit" { @if missing { "Send without photo" } @else { "Send" } }
+                    button type="submit" {
+                        @if missing { "Send without photo" }
+                        @else if matches!(fields.selection, Selection::Favourites(_)) {
+                            "Send with listed photos"
+                        }
+                        @else { "Send" }
+                    }
                 }
             }
         }
@@ -342,6 +394,15 @@ impl<'a> Site<'a> {
                 section.panel.glass { h1.intro__title { "Site map" } (self.links("",false)) }
             },
         )
+    }
+}
+
+fn heart() -> Html {
+    html! {
+        svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+            stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" {
+            path d="M12 21 3.6 12.5C-1.5 7.2 5.4-.7 12 6.1 18.6-.7 25.5 7.2 20.4 12.5Z" {}
+        }
     }
 }
 

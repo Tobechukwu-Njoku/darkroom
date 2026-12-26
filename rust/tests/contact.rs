@@ -418,9 +418,13 @@ async fn local_mail() -> (Router, TcpListener) {
 }
 
 async fn enquiry_key(site: &Router) -> String {
+    gallery_key(site, "/").await
+}
+
+async fn gallery_key(site: &Router, path: &str) -> String {
     let response = site
         .clone()
-        .oneshot(Request::get("/").body(Body::empty()).expect("request"))
+        .oneshot(Request::get(path).body(Body::empty()).expect("request"))
         .await
         .expect("router");
     let bytes = response
@@ -551,6 +555,75 @@ async fn enquiry_follows_the_file_and_rejects_a_replacement() -> std::io::Result
 }
 
 #[tokio::test]
+async fn favourites_send_together_or_preserve_the_draft() -> std::io::Result<()> {
+    use std::fs;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let mut env = smtp_env(&listener);
+    env.set("SMTP_SECURE", "false")
+        .set("GALLERIES", "featured,urban");
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos");
+    for gallery in ["featured", "urban"] {
+        fs::create_dir_all(dir.join(gallery))?;
+        fs::write(
+            dir.join(gallery).join("view.jpg"),
+            include_bytes!("fixtures/wide.jpeg"),
+        )?;
+    }
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    let site = router_with(AppState::new(&cfg, content, 2026)?);
+    let first = gallery_key(&site, "/urban").await;
+    let second = enquiry_key(&site).await;
+    let body = format!("{ENCODED}&favourite={first}&favourite={second}&file=forged");
+    for invalid in [
+        format!("{body}&photo={first}"),
+        format!("{body}&favourite={first}"),
+        format!("{body}&favourite="),
+        format!("{body}&favourite=..%2Fforged"),
+        format!("{body}&favourite={}", "a".repeat(321)),
+    ] {
+        let result = tokio::select! {
+            reply = post(&site, FORM, &invalid) => reply,
+            _ = listener.accept() => panic!("invalid selection reached SMTP"),
+        };
+        assert!(result.2.contains("was not sent") && result.2.contains("Print?</textarea>"));
+        assert!(!result.2.contains("forged"));
+    }
+    let rejected = exchange(&site, &listener, FORM, &body, true).await.0;
+    assert_eq!(rejected.2.matches("name=\"favourite\"").count(), 2);
+    assert!(rejected.2.contains("Print?</textarea>") && rejected.2.contains("could not be sent"));
+    let (reply, mail) = exchange(&site, &listener, FORM, &body, false).await;
+    assert_eq!(reply.0, 303);
+    let parsed = parse_mail(mail.as_bytes()).expect("mail");
+    assert_eq!(
+        parsed.headers.get_first_value("Subject").as_deref(),
+        Some("Photo enquiry from Sam via your portfolio")
+    );
+    let text = parsed.get_body().expect("plain text");
+    assert!(text.starts_with(&format!(
+        "Photo enquiry: /{}\r\nFile: images/urban/view.jpg\r\n\r\nPhoto enquiry: /{}\r\nFile: images/featured/view.jpg\r\n\r\nPrint?",
+        first.replace('.', "#"),
+        second.replace('.', "#")
+    )));
+    assert!(!text.contains("forged"));
+
+    // The last original changed before the watcher published a new snapshot.
+    fs::write(
+        dir.join("featured/view.jpg"),
+        include_bytes!("fixtures/square.jpeg"),
+    )?;
+    let result = tokio::select! {
+        reply = post(&site, FORM, &body) => reply,
+        _ = listener.accept() => panic!("partially stale selection reached SMTP"),
+    };
+    assert!(result.2.contains("Some favourites are unavailable"));
+    assert!(result.2.contains("Print?</textarea>") && result.2.contains("Send with listed photos"));
+    assert!(result.2.contains(&first) && !result.2.contains(&second));
+    assert_eq!(result.2.matches("name=\"favourite\"").count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn invalid_references_never_send_or_consume_quota_and_json_ignores_photo() {
     let (site, listener) = local_mail().await;
     let key = enquiry_key(&site).await;
@@ -569,7 +642,7 @@ async fn invalid_references_never_send_or_consume_quota_and_json_ignores_photo()
             assert!(!html.contains("name=\"photo\"") && !html.contains("untrusted.invalid"));
         }
     }
-    let data = json!({"name":"Sam","email":"visitor@example.org","message":"Print?","photo":key});
+    let data = json!({"name":"Sam","email":"visitor@example.org","message":"Print?","photo":key,"favourite":[key]});
     let (_, mail) = exchange(&site, &listener, API, &data.to_string(), false).await;
     assert_body(&mail, "Print?");
     let ordinary = parse_mail(mail.as_bytes()).expect("JSON mail");
@@ -596,9 +669,14 @@ async fn photo_forms_share_the_limit_and_preserve_context_when_mail_is_off() {
     assert_eq!(post(&site, FORM, "photo=bad&company=bot").await.0, 303);
     let reply = post(&site, FORM, &form).await;
     assert!(reply.2.contains(&hidden) && reply.2.contains("can't be sent"));
-    for _ in 0..4 {
+    let saved = format!("{ENCODED}&favourite={key}");
+    let reply = post(&site, FORM, &saved).await;
+    assert!(reply.2.contains(&key) && reply.2.contains("can't be sent"));
+    for _ in 0..3 {
         assert_eq!(post(&site, API, VALID).await.0, 503);
     }
+    let reply = post(&site, FORM, &saved).await;
+    assert!(reply.2.contains(&key) && reply.2.contains(LIMIT));
     let reply = post(&site, FORM, &form).await;
     assert!(reply.2.contains(&hidden) && reply.2.contains(LIMIT));
 }

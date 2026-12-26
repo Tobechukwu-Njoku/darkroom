@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{fmt::Write, time::Duration};
 
 use lettre::{
     Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
@@ -58,7 +58,7 @@ impl Mailer {
         &self,
         fields: &Fields,
         reply: Address,
-        photo: Option<&PublishedPhoto>,
+        photos: &[PublishedPhoto],
     ) -> Result<Message, Failure> {
         let Fields {
             name,
@@ -67,14 +67,20 @@ impl Mailer {
             ..
         } = fields;
         let site = &self.site;
-        let subject = if photo.is_some() {
-            "Photo enquiry"
-        } else {
+        let subject = if photos.is_empty() {
             "New message"
+        } else {
+            "Photo enquiry"
         };
-        let reference = photo.map_or_else(String::new, |photo| {
-            format!("Photo enquiry: {}\nFile: {}\n\n", photo.link, photo.file)
-        });
+        let mut reference = String::new();
+        for photo in photos {
+            writeln!(
+                reference,
+                "Photo enquiry: {}\nFile: {}\n",
+                photo.link, photo.file
+            )
+            .expect("writing to String");
+        }
         Message::builder()
             .from(Mailbox::new(Some(one_line(&format!("{site} · Portfolio"))), self.from.clone()))
             .to(Mailbox::new(None, self.to.clone()))
@@ -91,11 +97,11 @@ impl Mailer {
         &self,
         fields: &Fields,
         reply: Address,
-        photo: Option<&PublishedPhoto>,
+        photos: &[PublishedPhoto],
     ) -> Result<(), Failure> {
         // Bound the entire exchange, including name resolution. SMTP diagnostics
         // may quote addresses, commands or credentials, so never forward them.
-        let message = self.message(fields, reply, photo)?;
+        let message = self.message(fields, reply, photos)?;
         tokio::time::timeout(TIMEOUT, self.transport.send(message))
             .await
             .map_err(|_| Failure::Delivery)?

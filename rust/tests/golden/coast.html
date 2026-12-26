@@ -29,6 +29,15 @@
 <span class="brand__name">Black &amp; White</span>
 <span class="brand__slogan">Near &lt; far</span>
 </a>
+<button id="show-favourites" hidden type="button" aria-haspopup="dialog">
+<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+<path d="M12 21 3.6 12.5C-1.5 7.2 5.4-.7 12 6.1 18.6-.7 25.5 7.2 20.4 12.5Z">
+</path>
+</svg>
+<span>Favourites</span>
+<span class="count">
+</span>
+</button>
 <nav aria-label="Galleries">
 <ul class="nav__list">
 <li>
@@ -105,6 +114,33 @@
 <a href="/contact">Contact page</a>
 </div>
 </div>
+<dialog class="panel glass" id="favourites" aria-labelledby="favourites-title" data-limit="20" data-key-limit="320">
+<button class="close" type="button" aria-label="Close favourites" autofocus>
+</button>
+<h2 id="favourites-title">Favourites</h2>
+<p role="status">
+</p>
+<ol>
+</ol>
+<button class="clear" type="button">Clear all</button>
+<details>
+<summary>Enquire about favourites</summary>
+<form action="/contact" method="post">
+<p>Send all the photos listed above with one message.</p>
+<fieldset>
+<label>Name<input name="name" autocomplete="name" required maxlength="100" value="">
+</label>
+<label>Email<input type="email" name="email" autocomplete="email" required maxlength="200" value="">
+</label>
+<label>Message<textarea name="message" rows="4" required maxlength="5000">
+</textarea>
+</label>
+<input hidden name="company" tabindex="-1" autocomplete="off" aria-hidden="true">
+<button type="submit">Send</button>
+</fieldset>
+</form>
+</details>
+</dialog>
 <main class="page" id="page" tabindex="-1">
 <header class="intro">
 <div class="intro__index">01 / 01</div>
@@ -155,6 +191,14 @@
 <div class="photo-actions">
 <a class="permalink" href="/coast#photo-67fab3d7297594785a8f199ed18a58ad">Photo link</a>
 <a class="enquire" href="/contact?photo=coast.photo-67fab3d7297594785a8f199ed18a58ad">Enquire</a>
+<button class="favourite" hidden type="button" data-key="coast.photo-67fab3d7297594785a8f199ed18a58ad" aria-label="Favourite this photograph" aria-pressed="false" title="Favourite">
+<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+<path d="M12 21 3.6 12.5C-1.5 7.2 5.4-.7 12 6.1 18.6-.7 25.5 7.2 20.4 12.5Z">
+</path>
+</svg>
+</button>
+<span class="saved" role="status">
+</span>
 </div>
 </div>
 </div>
@@ -178,6 +222,14 @@
 <div class="photo-actions">
 <a class="permalink" href="/coast#photo-ac2df37629852baf957d3bc3ea60cb10">Photo link</a>
 <a class="enquire" href="/contact?photo=coast.photo-ac2df37629852baf957d3bc3ea60cb10">Enquire</a>
+<button class="favourite" hidden type="button" data-key="coast.photo-ac2df37629852baf957d3bc3ea60cb10" aria-label="Favourite this photograph" aria-pressed="false" title="Favourite">
+<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+<path d="M12 21 3.6 12.5C-1.5 7.2 5.4-.7 12 6.1 18.6-.7 25.5 7.2 20.4 12.5Z">
+</path>
+</svg>
+</button>
+<span class="saved" role="status">
+</span>
 </div>
 </div>
 </div>
@@ -188,5 +240,6 @@
 <a href="/sitemap">Site map</a>
 <span>All photographs, all rights reserved</span>
 </footer>
+<script>/* bundled favourites */</script>
 </body>
 </html>

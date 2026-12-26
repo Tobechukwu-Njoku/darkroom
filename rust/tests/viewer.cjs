@@ -2,8 +2,9 @@
 // node rust/tests/viewer.cjs http://127.0.0.1:8080
 // With the synthetic EXIF gallery, run from rust/ instead:
 // cargo test --locked --test metadata viewer_exif_browsers -- --ignored
-// Browser automation only. No script runs in the served document.
+// Keep the core viewer suite script-free. Enable scripting for favourites.
 const assert = require('node:assert/strict');
+const favourites = require('./favourites.cjs');
 const { chromium, firefox, webkit } = require('playwright');
 const shot = n => '.shot:has(> #shot-' + n + ')';
 
@@ -112,9 +113,9 @@ async function checkLetterbox(browser) {
 
 // A swipe changes the visible controls without changing :target. Activate
 // the link on that slide and then follow the copied URL in a fresh document.
-async function checkSwipe(browser, enquire) {
+async function checkSwipe(browser, action) {
   const page = await browser.newPage({
-    viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, javaScriptEnabled: false,
+    viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, javaScriptEnabled: action === 'favourite',
   });
   page.setDefaultTimeout(5000);
   try {
@@ -145,7 +146,21 @@ async function checkSwipe(browser, enquire) {
     assert(await snapped(), 'Swipe did not reveal the second photo link');
     assert.equal(page.url(), start);
     const expected = new URL(await page.locator('#tile-2').getAttribute('href'), start).href;
-    if (enquire) {
+    if (action === 'favourite') {
+      const heart = page.locator(shot(2) + ' .favourite');
+      const box = await heart.boundingBox();
+      const enquire = await page.locator(shot(2) + ' .enquire').boundingBox();
+      const close = await page.locator(shot(2) + ' .close').boundingBox();
+      assert(box.width === 44 && box.height === 44 && box.x > enquire.x + enquire.width && box.x + 44 < close.x);
+      await page.touchscreen.tap(box.x + 22, box.y + 22);
+      assert.equal(await heart.getAttribute('aria-pressed'), 'true');
+      await page.locator(shot(2) + ' .close').tap();
+      await page.locator('#tile-2:focus').waitFor();
+      await page.locator('#show-favourites').tap();
+      assert.equal(await page.locator('#favourites li a').getAttribute('href'), '/urban' + new URL(expected).hash);
+      return;
+    }
+    if (action === 'enquire') {
       const box = await page.locator(shot(2) + ' .enquire').boundingBox();
       const close = await page.locator(shot(2) + ' .close').boundingBox();
       assert(box.x > 0 && box.width >= 44 && box.height === 44 && box.x + box.width < close.x);
@@ -246,6 +261,7 @@ async function check(page, width) {
   };
 
   await page.goto(new URL('/urban', process.argv[2]).href);
+  assert.equal(await page.locator('#show-favourites:visible, .favourite:visible').count(), 0);
   if (width === 1440) {
     for (const panel of ['about', 'contact']) {
       const trigger = 'nav [popovertarget="panel-' + panel + '"]';
@@ -320,9 +336,11 @@ async function check(page, width) {
     const browser = await engine.launch();
     try {
       if (engine === chromium) {
-        await checkSwipe(browser, false);
-        await checkSwipe(browser, true);
+        await checkSwipe(browser, 'link');
+        await checkSwipe(browser, 'enquire');
+        await checkSwipe(browser, 'favourite');
       }
+      await favourites(browser, process.argv[2], process.argv.includes('--exif'));
       if (engine !== firefox) await checkLetterbox(browser);
       for (const width of [390, 1440]) {
         const page = await browser.newPage({

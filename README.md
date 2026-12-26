@@ -1,8 +1,8 @@
 # Darkroom
 
 Darkroom serves a photography portfolio from a folder of photos. One Rust binary renders
-six gallery layouts, a photo viewer, About and Contact pages. Everything works with
-JavaScript disabled. The only script element contains browser speculation rules as JSON.
+six gallery layouts, a photo viewer, About and Contact pages. All of these work with
+JavaScript disabled. Only the optional favourites list needs JavaScript and browser storage.
 Fonts, styles and placeholder images ship with the site.
 
 Run one container per portfolio. If you're coming from the Node image, read
@@ -297,6 +297,31 @@ If a photo is removed, its link opens the gallery with the viewer closed
 as long as the gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
 a gallery while another still has photos can make its URL return 404.
 Older links like `/urban#shot-2` still open the photo currently in that position.
+
+### Favourites
+
+Open a photo and choose the heart to save it. Choose it again to remove it.
+The heart in the gallery header opens **Favourites**. Review up to 20 photos
+across galleries, open a photo in a new tab, remove individual photos or
+choose **Clear all**. No setup is needed when adding files to folders.
+
+Choose **Enquire about favourites** to send one message about the whole list.
+Only **Send** submits the selection. The usual message limits apply once per
+enquiry. The separate **Enquire** link still asks about just the photo on screen.
+If any selected photo is unavailable, nothing is sent. Review the remaining
+photos alongside your draft before sending again, or send a general message
+if none remain. Sending a message leaves your local list intact.
+
+Favourites belong to this site in this browser. There is no account, tracking
+or sync across devices. The browser saves photo references, labels and small
+previews made from already loaded images in local storage. If a preview can't
+be made, the link still works. Previews can outlive a removed or replaced
+original. Clear the list on shared devices. Clearing site data also removes
+the list, and private browsing may discard it when the session ends.
+
+Gallery pages allow one bundled script by its content hash alongside the
+browser's speculation rules. If scripts or storage are blocked, you can still
+browse, share photo links and send ordinary or single-photo enquiries.
 
 ### Rollback
 

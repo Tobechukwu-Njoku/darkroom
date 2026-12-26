@@ -1,6 +1,6 @@
 //! All successful static routes, including aliases, live in one immutable snapshot.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     sync::{Arc, LazyLock},
 };
@@ -52,6 +52,7 @@ struct Pages {
     year: i32,
     icon: Bytes,
     routes: HashMap<String, Resource>,
+    gallery_paths: HashSet<String>,
     missing: Resource,
     wrong_method: Resource,
 }
@@ -91,10 +92,12 @@ impl Pages {
             Resource::refresh_text(cached(path), HTML, "no-cache", html.into_string().into())
         };
         let mut published = PhotoIndex::new();
+        let mut gallery_paths = HashSet::from(["/".to_owned(), "/index.html".to_owned()]);
         for (index, category) in site.galleries.iter().enumerate() {
             let id = category["id"].as_str().expect("validated gallery");
             let path = format!("/{id}");
             let resource = page(&path, site.gallery(index, category, &mut published))?;
+            gallery_paths.insert(path.clone());
             if index == 0 {
                 routes.insert("/".into(), resource.clone());
                 routes.insert("/index.html".into(), resource.clone());
@@ -151,6 +154,7 @@ impl Pages {
             year,
             icon,
             routes,
+            gallery_paths,
             missing: Resource::text(PLAIN, "no-store", "Not Found".into())?,
             wrong_method: Resource::text(PLAIN, "no-store", "Method Not Allowed".into())?,
         })
@@ -196,10 +200,14 @@ impl AppState {
         })
     }
 
-    pub(crate) async fn published_photo(&self, key: &str) -> Option<PublishedPhoto> {
+    pub(crate) async fn published_photos(&self, keys: &[String]) -> Option<Vec<PublishedPhoto>> {
         let pages = self.pages.load_full();
-        let (_, photo) = pages.enquiry_photo(key).await?;
-        Some(photo.clone())
+        let mut photos = Vec::with_capacity(keys.len());
+        for key in keys {
+            let (_, photo) = pages.enquiry_photo(key).await?;
+            photos.push(photo.clone());
+        }
+        Some(photos)
     }
 
     pub(crate) async fn contact_form(
@@ -209,12 +217,14 @@ impl AppState {
         message: Option<&str>,
     ) -> String {
         let pages = self.pages.load_full();
-        let photo = match &fields.photo {
-            Some(key) => pages.enquiry_photo(key).await,
-            None => None,
-        };
+        let mut photos = Vec::new();
+        for key in fields.selection.keys() {
+            if let Some(entry) = pages.enquiry_photo(key).await {
+                photos.push(entry);
+            }
+        }
         Site::new(&pages.model, pages.year)
-            .contact_form(fields, invalid, message, photo)
+            .contact_form(fields, invalid, message, &photos)
             .into_string()
     }
 
@@ -381,6 +391,16 @@ impl AppState {
 
 const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
+// openssl dgst -sha256 -binary assets/favourites.js | openssl base64
+static GALLERY_CSP: LazyLock<HeaderValue> = LazyLock::new(|| {
+    CSP.replace(
+        "script-src",
+        "script-src 'sha256-vvMqE+ADPlVxCSj6QJ0bvGQThSk48zpzz31CFWGc7Js='",
+    )
+    .parse()
+    .expect("gallery policy")
+});
+
 pub(crate) async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
     let api = request.uri().path() == "/api/contact";
     let form = request.uri().path() == "/contact";
@@ -432,7 +452,15 @@ async fn serve_static(state: &AppState, request: Request) -> Response {
     {
         respond(&pages.wrong_method, StatusCode::METHOD_NOT_ALLOWED)
     } else if let Some(resource) = resource {
-        respond(resource, StatusCode::OK)
+        let mut response = respond(resource, StatusCode::OK);
+        if pages.gallery_paths.contains(path)
+            && matches!(response.status(), StatusCode::OK | StatusCode::NOT_MODIFIED)
+        {
+            response
+                .headers_mut()
+                .insert(header::CONTENT_SECURITY_POLICY, GALLERY_CSP.clone());
+        }
+        response
     } else if let Some(path) = image.filter(|path| read && photos::is_image(path)) {
         pages
             .photos
@@ -451,10 +479,9 @@ async fn serve_static(state: &AppState, request: Request) -> Response {
 }
 
 fn add_headers(headers: &mut axum::http::HeaderMap, hsts: bool) {
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CSP),
-    );
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(CSP));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
