@@ -218,8 +218,10 @@ dark theme, Inter and the original spacing and corners for each gallery.
 2. Pick a font pair and a theme. Switch between Desktop and Mobile and scroll
    the sample Featured gallery. Move a slider for a fixed size, or choose
    **Default** to leave that setting out. Try your own name, photos or a logo
-   in **Preview only**. They stay in the tab. Your actual gallery order and
-   layout depend on your photos.
+   in **Preview only**. They stay in the tab. **Auto** estimates the colours
+   from the sample cover or your selected photos. Your gallery order, the
+   available WebP previews and how the browser resizes images can change the
+   result. Only the choice of Auto goes into the file.
 3. Choose **Download appearance.json**. Copy that file into the folder you
    mounted at `/config` for your site. Keep the exact filename, even if the
    browser added a number. Copy any `logo.png` separately. Check the environment

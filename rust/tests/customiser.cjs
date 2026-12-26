@@ -48,7 +48,7 @@ async function renderer(browser, json, desktop, mobile) {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'roundtrip-'));
   try {
     await fs.writeFile(path.join(cwd, 'appearance.json'), json);
-    await fs.copyFile(logo, path.join(cwd, 'logo.png'));
+    if (desktop[2].logo) await fs.copyFile(logo, path.join(cwd, 'logo.png'));
     const child = spawn(binary, [], {
       cwd, env: { CONFIG_DIR: cwd, PORT: '0', NO_COLOR: '1' }, stdio: ['ignore', 'ignore', 'pipe'],
     });
@@ -77,6 +77,47 @@ async function renderer(browser, json, desktop, mobile) {
   } finally {
     await fs.rm(cwd, { recursive: true, force: true });
   }
+}
+
+async function checkAutomatic(browser, page, preview) {
+  await page.locator('[value=auto]').press('Space');
+  const auto = await download(page);
+  assert.deepEqual(JSON.parse(auto), { theme: 'auto' });
+  await page.locator('#settings').setInputFiles({
+    name: 'auto.json', mimeType: 'application/json', buffer: Buffer.from('{"theme":" Auto "}'),
+  });
+  await page.getByText(/Imported appearance/).waitFor();
+  assert.equal(await download(page), auto);
+  const sample = await inspect(preview);
+  assert.notEqual(sample.background, 'rgb(6, 6, 8)');
+  const photo = async (colour, width, height) => {
+    const data = await page.evaluate(([fill, w, h]) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = fill;
+      ctx.fillRect(0, 0, w, h);
+      return canvas.toDataURL().split(',')[1];
+    }, [colour, width, height]);
+    return { name: colour + '.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') };
+  };
+  const pictures = page.locator('#pictures');
+  await pictures.setInputFiles([
+    await photo('blue', 32, 16), await photo('red', 48, 32), await photo('green', 48, 32),
+  ]);
+  await preview.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(24, 8, 8)');
+  assert.equal((await inspect(preview)).accent, 'rgb(238, 190, 190)');
+  assert.equal(await download(page), auto);
+  await pictures.setInputFiles(await photo('gray', 16, 32));
+  await preview.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(6, 6, 8)');
+  const mobile = await inspect(preview);
+  assert.equal(mobile.accent, 'rgb(224, 224, 229)');
+  await page.locator('#desktop').click();
+  const desktop = await inspect(preview);
+  // The server's placeholder gallery has no WebP cover. It must match the
+  // same neutral colours as the local grey photograph, including the accent.
+  await renderer(browser, auto, [1120, 800, desktop], [390, 780, mobile]);
 }
 
 async function check(browser, screenshots) {
@@ -147,6 +188,10 @@ async function check(browser, screenshots) {
   assert.deepEqual(JSON.parse(await download(page)), { typography: 'gallery', theme: 'ocean', cornerRadius: 0 });
   await page.locator('#cornerRadius-default').click();
   assert.deepEqual(JSON.parse(await download(page)), { typography: 'gallery', theme: 'ocean' });
+  if (screenshots) {
+    await page.locator('[value=auto]').press('Space');
+    await page.screenshot({ path: 'automatic.png' });
+  }
 
   const input = page.locator('#settings');
   await input.setInputFiles(file('appearance.example.json'));
@@ -154,7 +199,7 @@ async function check(browser, screenshots) {
   const exported = await download(page);
   assert.deepEqual(JSON.parse(exported), example);
   for (const text of [
-    '{', '[]', 'null', '{"theme":"auto"}', '{"typography":null}', '{"extra":true}',
+    '{', '[]', 'null', '{"theme":"unknown"}', '{"typography":null}', '{"extra":true}',
     '{"theme":"ocean","th\\u0065me":"ember"}', '{"logoSize":"56"}', '{"nameSize":16.0}',
     '{"cornerRadius":-0}', '{"gallerySpacing":3}', '{"cornerRadius":33}', '{"logoSize":81}',
     '{"nameSize":37}', '{"nameSize":16e0}', ' '.repeat(16384) + '{}',
@@ -200,13 +245,14 @@ async function check(browser, screenshots) {
   await page.addInitScript(() => Object.defineProperty(window, 'localStorage', {
     get() { throw new DOMException('denied', 'SecurityError'); },
   }));
-  await load();
+  const denied = await load();
   await page.getByText(/storage unavailable/).waitFor();
   await input.setInputFiles(file('appearance.example.json'));
   await page.getByText(/Imported appearance/).waitFor();
   assert.equal(await download(page), exported);
   await page.locator('#reset').click();
   assert.deepEqual(JSON.parse(await download(page)), {});
+  await checkAutomatic(browser, page, denied);
   assert.deepEqual(errors, []);
   await page.close();
 }

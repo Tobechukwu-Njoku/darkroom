@@ -97,6 +97,8 @@ main { display: grid; grid-template-columns: 25rem minmax(0, 1fr); align-items: 
   background: linear-gradient(120deg, var(--bg) 50%, var(--glass) 50%);
 }
 #swatches input:checked + span::after { content: '✓'; font-size: 1.1rem; color: var(--accent); }
+#swatches .auto { grid-column: 1 / -1; display: flex; gap: .8rem; align-items: center; }
+#swatches .auto span { width: 22%; height: 2rem; margin: 0; }
 .size {
   margin-top: 1rem;
   display: grid;

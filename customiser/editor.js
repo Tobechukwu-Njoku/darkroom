@@ -16,6 +16,7 @@ const themes = {
   ocean: ['#05111d', '#102637', '#a8ddff'],
   forest: ['#07130f', '#122b22', '#b3e6ca'],
   ember: ['#180d09', '#321e17', '#ffcca8'],
+  auto: ['#060608', '#17171c', '#e0e0e5'],
 };
 
 // The last value is just the starting position for a slider. Never export
@@ -184,7 +185,11 @@ for (const [key, [bg, glass, accent]] of Object.entries(themes)) {
   const swatch = document.createElement('span');
   swatch.setAttribute('aria-hidden', 'true');
   swatch.style.cssText = `--bg:${bg};--glass:${glass};--accent:${accent}`;
-  label.append(input, swatch, title(key));
+  if (key === 'auto') {
+    label.className = 'auto';
+    input.setAttribute('aria-describedby', 'autoHelp');
+  }
+  label.append(input, swatch, key === 'auto' ? 'Auto · From the gallery cover' : title(key));
   byId('swatches').append(label);
 }
 

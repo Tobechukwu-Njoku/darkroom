@@ -41,6 +41,59 @@ let photos = samples;
 let logo;
 const revision = { pictures: 0, mark: 0 };
 
+// Match gallery_cover, then sample the same cell centres as photos/webp.rs.
+// Browser decoding and scaling approximate the server's small WebP.
+function coverPalette(images) {
+  let cover = images[0];
+  let best = Infinity;
+  for (const image of images) {
+    const ratio = image.naturalWidth / image.naturalHeight;
+    const crop = Math.max(ratio / 1.5, 1.5 / ratio);
+    if (ratio > 1 && crop < best) {
+      best = crop;
+      cover = image;
+    }
+  }
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1, 400 / cover.naturalWidth, 2400 / cover.naturalHeight);
+  const w = canvas.width = Math.max(1, Math.round(cover.naturalWidth * scale));
+  const h = canvas.height = Math.max(1, Math.round(cover.naturalHeight * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return themes.auto;
+  ctx.drawImage(cover, 0, 0, w, h);
+  const pixels = ctx.getImageData(0, 0, w, h).data;
+  function centres(n) {
+    const cells = Math.min(n, 32);
+    return Array.from({ length: cells }, (_, i) => Math.floor((2 * i + 1) * n / (2 * cells)));
+  }
+  const columns = centres(w);
+  const sums = [0, 0, 0];
+  let count = 0;
+  for (const y of centres(h)) {
+    for (const x of columns) {
+      const start = 4 * (y * w + x);
+      if (pixels[start + 3] < 224) continue;
+      for (let i = 0; i < 3; i++) sums[i] += pixels[start + i];
+      count++;
+    }
+  }
+  const low = Math.min(...sums);
+  const span = Math.max(...sums) - low;
+  if (!count || span < 12 * count) return themes.auto;
+  const tint = sums.map(sum => Math.floor(255 * (sum - low) / span));
+  return shades(tint);
+}
+
+function shades(tint) {
+  const shade = (base, range) => '#' + tint.map(value =>
+    (base + Math.floor(value * range / 255)).toString(16).padStart(2, '0')).join('');
+  return [shade(8, 16), shade(20, 22), shade(190, 48)];
+}
+
+// Local file URLs can taint a canvas. Store the sample sunset's tint here.
+const sunset = shades([255, 110, 0]);
+let automatic = sunset;
+
 function showImages() {
   if (!preview) return;
   const mark = preview.querySelector('.brand__logo');
@@ -95,8 +148,14 @@ function render() {
   if (!preview) return;
   const root = preview.documentElement.style;
   const [heading, body] = presets[settings.typography ?? 'modern'];
-  const [bg, glass, accent] = themes[settings.theme ?? 'classic'];
-  const tinted = bg !== themes.classic[0];
+  const auto = settings.theme === 'auto';
+  const [bg, glass, accent] = auto ? automatic : themes[settings.theme ?? 'classic'];
+  const tinted = Boolean(settings.theme && settings.theme !== 'classic');
+  byId('autoHelp').hidden = !auto;
+  const swatch = document.querySelector('.auto span').style;
+  swatch.setProperty('--bg', automatic[0]);
+  swatch.setProperty('--glass', automatic[1]);
+  swatch.setProperty('--accent', automatic[2]);
   const weight = family => {
     if (['Inter', 'Manrope', 'Source Sans 3', 'Nunito Sans'].includes(family)) return 200;
     if (family === 'DM Sans') return 100;
@@ -138,6 +197,7 @@ function restoreImages() {
   ++revision.mark;
   release([...photos, logo]);
   photos = samples;
+  automatic = sunset;
   logo = undefined;
   byId('sampleLogo').checked = false;
   byId('sampleLogo').parentElement.hidden = false;
@@ -180,6 +240,8 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark']]) {
         logo = loaded[0];
         byId('sampleLogo').parentElement.hidden = true;
       } else {
+        try { automatic = coverPalette(loaded); }
+        catch { automatic = themes.auto; }
         release(photos);
         photos = loaded.map(image => ({
           src: image.src, ratio: image.naturalWidth / image.naturalHeight, alt: 'Local preview photo',
