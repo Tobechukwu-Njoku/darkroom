@@ -1,8 +1,12 @@
-//! Synthetic metadata on tiny test photos. Exercise the installed CLI contract.
+//! Synthetic metadata on tiny test photos for the CLI and gallery viewer.
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::Command;
+
+use darkroom::{AppState, jsenv::Env, router_with, startup_at};
+use serde_json::json;
+use tower::ServiceExt;
 
 const JPEG: &[u8] = include_bytes!("fixtures/square.jpeg");
 const PNG: &[u8] = include_bytes!("fixtures/tall.png");
@@ -67,6 +71,145 @@ fn app1(payload: &[u8]) -> Vec<u8> {
 fn jpeg(tiff: &[u8]) -> Vec<u8> {
     let segment = app1(&[b"Exif\0\0", tiff].concat());
     [&JPEG[..2], &segment, &JPEG[2..]].concat()
+}
+
+fn camera() -> Vec<u8> {
+    let mut tiff = b"II*\0\x08\0\0\0\x04\0".to_vec();
+    entry(&mut tiff, 0x0110, 2, 6, 214); // model
+    entry(&mut tiff, 0x013b, 2, 8, 182); // artist
+    entry(&mut tiff, 0x8769, 4, 1, 62);
+    entry(&mut tiff, 0x8825, 4, 1, 164);
+    tiff.extend([0, 0, 0, 0, 8, 0]);
+    entry(&mut tiff, 0x829a, 5, 1, 190); // exposure time
+    entry(&mut tiff, 0x829d, 5, 1, 198); // f-number
+    entry(&mut tiff, 0x8827, 3, 1, 400);
+    entry(&mut tiff, 0x9003, 2, 8, 182); // date
+    entry(&mut tiff, 0x920a, 5, 1, 206); // focal length
+    entry(&mut tiff, 0xa431, 2, 8, 182); // serial
+    entry(&mut tiff, 0xa434, 2, 73, 220); // lens model
+    entry(&mut tiff, 0xa435, 2, 8, 182); // lens serial
+    tiff.extend([0, 0, 0, 0, 1, 0]);
+    entry(&mut tiff, 0x0012, 2, 8, 182); // GPS map datum
+    tiff.extend([0; 4]);
+    tiff.extend(b"PRIVATE\0");
+    for n in [1_u32, 125, 28, 10, 50, 1] {
+        tiff.extend(n.to_le_bytes());
+    }
+    tiff.extend(b"X <&>\0");
+    tiff.extend([b'L'; 72]);
+    tiff.push(0);
+    tiff
+}
+
+fn gallery(root: &Path) -> std::io::Result<(darkroom::config::Config, darkroom::content::Content)> {
+    let dir = root.join("photos/film");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("1.jpg"), jpeg(&camera()))?;
+    fs::write(dir.join("2.jpg"), JPEG)?;
+    fs::write(dir.join("3.jpg"), jpeg(b"PRIVATE"))?;
+    let mut partial = camera();
+    partial[194..198].fill(0); // invalid shutter denominator
+    partial[221] = b'\n'; // invalid model
+    fs::write(dir.join("4.png"), png(b"eXIf", &partial))?;
+    let (cfg, mut content) = startup_at(&Env::empty(), root).expect("site");
+    let film = content.model["categories"]
+        .as_array_mut()
+        .expect("galleries")
+        .iter_mut()
+        .find(|c| c["id"] == "film")
+        .expect("film");
+    film["photos"] = json!([{
+        "src":"images/film/1.jpg", "w":1, "h":1, "caption":"Evening light", "viewerExif":"PRIVATE"
+    }]);
+    Ok((cfg, content))
+}
+
+async fn page(state: &AppState, path: &str) -> String {
+    let response = router_with(state.clone())
+        .oneshot(
+            axum::http::Request::get(path)
+                .body(axum::body::Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("page");
+    String::from_utf8(body.to_vec()).expect("text")
+}
+
+#[tokio::test]
+#[ignore = "requires Node, Playwright and its browsers"]
+async fn viewer_exif_browsers() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (mut cfg, content) = gallery(tmp.path())?;
+    cfg.show_exif = true;
+    let app = router_with(AppState::new(&cfg, content, 2026)?);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let status = tokio::task::spawn_blocking(move || {
+        Command::new("node")
+            .args(["tests/viewer.cjs", &url, "--exif"])
+            .status()
+    })
+    .await?;
+    server.abort();
+    assert!(status?.success());
+    Ok(())
+}
+
+#[tokio::test]
+async fn viewer_only_publishes_selected_settings_for_the_current_original() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (mut cfg, content) = gallery(tmp.path())?;
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let off = page(&state, "/film").await;
+    assert!(
+        !off.contains("PRIVATE") && !off.contains("ISO 400") && !off.contains("class=\"exif\"")
+    );
+    cfg.show_exif = true;
+    state.refresh(&cfg, content.clone(), 2026)?;
+    let on = page(&state, "/film").await;
+    assert!(!on.contains("PRIVATE"));
+    assert_eq!(on.matches("Evening light").count(), 2);
+    let settings: Vec<_> = on
+        .split("<span class=\"exif\">")
+        .skip(1)
+        .map(|s| s.split_once("</span>").expect("settings").0)
+        .collect();
+    assert_eq!(
+        settings,
+        [
+            format!(
+                "X &lt;&amp;&gt; · {} · 50 mm · f/2.8 · 1/125 s · ISO 400",
+                "L".repeat(72)
+            ),
+            "X &lt;&amp;&gt; · 50 mm · f/2.8 · ISO 400".to_owned()
+        ]
+    );
+    for other in [
+        page(&state, "/images/film/").await,
+        page(&state, "/about").await,
+        fs::read_to_string(cfg.cache_dir.join("manifest.json"))?,
+    ] {
+        assert!(!other.contains("PRIVATE") && !other.contains("ISO 400"));
+    }
+    state.refresh(&cfg, content.clone(), 2026)?;
+    assert_eq!(page(&state, "/film").await, on);
+    cfg.show_exif = false;
+    state.refresh(&cfg, content.clone(), 2026)?;
+    assert_eq!(page(&state, "/film").await, off);
+    cfg.show_exif = true;
+    state.refresh(&cfg, content.clone(), 2026)?;
+    fs::write(tmp.path().join("photos/film/1.jpg"), JPEG)?;
+    state.refresh(&cfg, content, 2026)?;
+    let replaced = page(&state, "/film").await;
+    assert_eq!(replaced.matches("ISO 400").count(), 1);
+    assert!(!replaced.contains("1/125 s"));
+    Ok(())
 }
 
 #[test]

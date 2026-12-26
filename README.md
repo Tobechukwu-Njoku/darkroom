@@ -148,6 +148,19 @@ decode a WebP frame to check completeness, but it does not validate every pixel
 or search embedded thumbnails, colour profiles, arbitrary private fields or
 visible details in the picture. Exit `0` cannot guarantee privacy.
 
+### Show camera settings in the viewer
+
+Set `SHOW_EXIF=true` in the site's environment and recreate the container.
+Keep dropping photos into gallery folders as usual. The viewer shows the
+camera model, lens model, focal length, aperture, shutter speed and ISO
+when available. It skips missing or invalid fields. Only local JPEG, PNG
+and still WebP originals within the inspection limits above are supported.
+
+The default is off, so Darkroom skips this extra inspection. When enabled,
+review the model names in your exports before publishing. These are text
+fields. The viewer does not display location, time or serial number tags.
+**Visitors can still download originals with all their metadata in either mode.**
+
 ## Settings
 
 | Variable | Default | What it does |
@@ -165,6 +178,7 @@ visible details in the picture. Exit `0` cannot guarantee privacy.
 | `GALLERY_<ID>_TAGLINE` | per gallery | The quote under a gallery's title |
 | `SHOW_PLACEHOLDERS` | `true` | `false` hides empty galleries unless all are empty |
 | `MARK_PLACEHOLDERS` | `true` | Small "Placeholder" tag on stand-in photos |
+| `SHOW_EXIF` | `false` | Only the exact value `true` shows camera settings in the viewer |
 | `CONTACT_TO` | *(empty)* | Where contact-form messages go |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | *(empty)* | The Gmail account that sends them (see below) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | `smtp.gmail.com`, `465`, `true` | Use another mail server instead of Gmail. Darkroom rejects non-integer or out-of-range ports at startup |

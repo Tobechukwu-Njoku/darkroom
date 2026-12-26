@@ -91,6 +91,10 @@ pub struct HttpOptions {
 
 /// The whole configuration of one site.
 #[derive(Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent site setting"
+)]
 pub struct Config {
     /// `PORT`.
     pub port: u16,
@@ -126,6 +130,8 @@ pub struct Config {
     pub show_placeholders: bool,
     /// `MARK_PLACEHOLDERS`.
     pub mark_placeholders: bool,
+    /// Only an explicit `SHOW_EXIF=true` publishes camera settings.
+    pub show_exif: bool,
     /// `CONTACT_TO`.
     pub contact_to: String,
     /// The mail settings.
@@ -238,6 +244,7 @@ impl Config {
                 .collect(),
             show_placeholders: env.flag("SHOW_PLACEHOLDERS", true),
             mark_placeholders: env.flag("MARK_PLACEHOLDERS", true),
+            show_exif: env.exact_true_dialect("SHOW_EXIF"),
             contact_to: env.get_or_empty("CONTACT_TO").to_owned(),
             mail: Mail {
                 user: env.get_or_empty("GMAIL_USER").to_owned(),
@@ -428,6 +435,15 @@ mod tests {
     use super::*;
 
     const KNOWN: [&str; 6] = ["featured", "fauna", "people", "landscape", "urban", "film"];
+
+    #[test]
+    fn exif_requires_an_explicit_opt_in() {
+        assert!(!config(&[]).show_exif);
+        for value in ["", "false", "1", "TRUE", "true ", "typo"] {
+            assert!(!config(&[("SHOW_EXIF", value)]).show_exif);
+        }
+        assert!(config(&[("SHOW_EXIF", "true")]).show_exif);
+    }
 
     #[test]
     fn bounded_encoding() {

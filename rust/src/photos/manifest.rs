@@ -44,6 +44,10 @@ pub(super) struct Photo {
     pub width: u32,
     pub height: u32,
     pub orientation: u8,
+    // None means inspection was disabled. Cache an empty result too, so a
+    // missing or unreadable EXIF block isn't scanned again on every refresh.
+    #[serde(skip)]
+    pub viewer_exif: Option<String>,
     pub variants: Vec<Variant>,
 }
 
@@ -260,7 +264,7 @@ impl Library {
                     pending.push(path);
                 } else if is_image(name) {
                     let old = previous.and_then(|p| p.photos.get(&path));
-                    match discover(&dir, name, &path, old, writes, &mut probe) {
+                    match discover(&dir, name, &path, old, writes, cfg.show_exif, &mut probe) {
                         Ok(photo) => {
                             library.photos.insert(path, photo);
                         }
@@ -457,6 +461,7 @@ fn discover(
     path: &str,
     previous: Option<&Photo>,
     writes: Option<&super::Writes>,
+    show_exif: bool,
     probe: &mut impl FnMut(&File) -> io::Result<Option<metadata::Dimensions>>,
 ) -> io::Result<Photo> {
     let mut file = files::open(dir, name, false)?;
@@ -465,7 +470,7 @@ fn discover(
     if writes.is_some_and(|w| !w.ready(path, source, old.is_some(), &file)) {
         return Err(io::ErrorKind::WouldBlock.into());
     }
-    if let Some(old) = old {
+    if let Some(old) = old.filter(|p| p.viewer_exif.is_some() == show_exif) {
         return Ok(old.clone());
     }
     let (width, height, orientation) = probe(&file)?.unwrap_or((0, 0, 1));
@@ -474,6 +479,7 @@ fn discover(
     } else {
         String::new()
     };
+    let viewer_exif = show_exif.then(|| super::viewer::settings(&file));
     if Stamp::read(&file)? != source {
         return Err(io::ErrorKind::WouldBlock.into());
     }
@@ -483,6 +489,7 @@ fn discover(
         width,
         height,
         orientation,
+        viewer_exif,
         variants: vec![],
     })
 }
