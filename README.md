@@ -131,6 +131,22 @@ Without a valid address, canonical and photo links stay relative to the site roo
 Descriptions and structured data still work. Darkroom omits both crawler files
 and logs a warning for an invalid address. Visitors can always use `/sitemap`.
 
+### Link previews
+
+With `PUBLIC_URL` set, sharing a gallery gives messaging apps the gallery title,
+photographer, a short description and the automatic cover from the site map.
+For an individual photograph, copy **Photo link** in the viewer. Darkroom uses
+that photograph and its description, caption or alternative text. It provides
+Open Graph and large-image card tags without contacting any sharing service.
+Apps decide how to display previews and may cache them.
+
+Photo links include the stable photo ID in the path so an app can read it
+without the `#` fragment. After moving to another photo, copy **Photo link**
+again to share the new selection. A removed or replaced photo returns
+“Not Found” at its old share address. Existing gallery links with just a
+fragment still open the viewer. Without a valid public address, Darkroom
+keeps those links and omits the preview tags.
+
 ### Check metadata before publishing
 
 Export copies to a private staging folder **outside the served photos directory**.
@@ -230,7 +246,7 @@ without changing your site. Nothing is uploaded. Visitors never load the editor.
 | File setting | Environment override | Default | What you can choose |
 |---|---|---|---|
 | `typography` | `TYPOGRAPHY` | `modern` | Any [font pair below](#choosing-fonts) |
-| `theme` | `THEME` | `classic` | Classic dark, or a tinted dark theme with blue (`ocean`), green (`forest`) or warm (`ember`) accents |
+| `theme` | `THEME` | `classic` | Classic dark, automatic colour from each gallery cover (`auto`), or fixed blue (`ocean`), green (`forest`) or warm (`ember`) accents |
 | `cornerRadius` | `CORNER_RADIUS` | 10–18 by layout | 0–32 pixels, with 0 for square. Film and the viewer always stay square |
 | `gallerySpacing` | `GALLERY_SPACING` | Varies by layout | 4–32 pixels between tiles. Isolated photos keep extra breathing room |
 | `nameSize` | `NAME_SIZE` | Responsive | 16–36 pixels for your name in the header |
@@ -242,6 +258,17 @@ takes precedence over a local `.env`. Remove the sample `TYPOGRAPHY: gallery`
 from Compose or clear **Typography** in Unraid to let the file choose your fonts.
 Invalid theme or size overrides in the environment give a warning and are ignored.
 An unknown environment font preset selects Modern.
+
+To match each gallery to its photos, put `{"theme":"auto"}` in `appearance.json`
+or set `THEME=auto`, then restart. Darkroom uses the same cover you see on the
+site map to tint the background, glass panels and accents. When the cover
+changes, reload the page after Darkroom finishes preparing the preview.
+The photos stay unchanged and the full-screen viewer stays neutral.
+
+Other pages and empty galleries use neutral dark colours. You’ll also see
+these while the cover’s small WebP preview is missing or if its colours
+average to grey. A small original that needs no resized copy, a GIF or
+an AVIF may have no preview. You can always choose a fixed theme instead.
 
 Use a regular JSON file up to 16 KiB. Darkroom checks the whole file on startup,
 including overridden fields. Unknown or repeated keys, invalid values and
@@ -430,8 +457,9 @@ apart. Editing a file changes its link. Replacing it, restoring a backup or
 moving to different storage can also change the link. Keep the gallery URL
 the same. Repeated uses of one file are numbered in order of appearance.
 
-If a photo is removed, its link opens the gallery with the viewer closed
-as long as the gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
+If you remove a photo, its `/photo/…` share link returns 404. A link like
+`/urban#photo-…` opens the gallery with the viewer closed as long as the
+gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
 a gallery while another still has photos can make its URL return 404.
 Older links like `/urban#shot-2` still open the photo currently in that position.
 

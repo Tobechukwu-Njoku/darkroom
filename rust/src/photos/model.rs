@@ -138,6 +138,7 @@ impl Library {
                 fields.remove("photoId");
                 fields.remove("originalBytes");
                 fields.remove("viewerExif");
+                fields.remove("tint");
             }
             photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
                 ImageRoute::Other => true,
@@ -239,6 +240,9 @@ impl super::manifest::Photo {
     }
 
     fn add_settings(&self, tile: &mut Value) {
+        if let Some(tint) = self.variants.iter().find_map(|v| v.tint) {
+            tile["tint"] = json!(tint);
+        }
         if let Some(settings) = &self.viewer_exif
             && !settings.is_empty()
         {
@@ -526,6 +530,7 @@ mod responsive_tests {
                         hash: "ab".repeat(32),
                         bytes: 1,
                         stamp: Some(photo.source),
+                        tint: None,
                     });
                 }
             }

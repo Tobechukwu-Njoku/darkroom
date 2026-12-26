@@ -144,7 +144,15 @@ async fn page(state: &AppState, path: &str) -> String {
 #[ignore = "requires Node, Playwright and its browsers"]
 async fn viewer_exif_browsers() -> std::io::Result<()> {
     let tmp = tempfile::tempdir()?;
-    let (mut cfg, content) = gallery(tmp.path())?;
+    let (_, content) = gallery(tmp.path())?;
+    let urban = tmp.path().join("photos/urban");
+    fs::create_dir_all(&urban)?;
+    for n in 1..=6 {
+        fs::write(urban.join(format!("{n}.jpg")), JPEG)?;
+    }
+    let mut env = Env::empty();
+    env.set("PUBLIC_URL", "https://photos.example");
+    let (mut cfg, _) = startup_at(&env, tmp.path()).expect("site");
     cfg.show_exif = true;
     let app = router_with(AppState::new(&cfg, content, 2026)?);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -152,7 +160,7 @@ async fn viewer_exif_browsers() -> std::io::Result<()> {
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
     let status = tokio::task::spawn_blocking(move || {
         Command::new("node")
-            .args(["tests/viewer.cjs", &url, "--exif"])
+            .args(["tests/viewer.cjs", &url, "--exif", "--previews"])
             .status()
     })
     .await?;

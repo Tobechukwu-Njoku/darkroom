@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use maud::{Html, html};
 use serde_json::Value;
 
-use super::{Site, items, text};
+use super::{PublishedPhoto, Site, gallery_cover, items, text};
 use crate::config::DEFAULT_BIO;
 
 fn nonempty<'a>(data: &'a Value, key: &str) -> Option<&'a str> {
@@ -23,6 +23,76 @@ pub(super) fn meta_text(value: &str) -> bool {
 }
 
 impl Site<'_> {
+    pub(crate) fn photo_preview(&self, photo: &PublishedPhoto, path: &str) -> Option<Html> {
+        let gallery = self.galleries[photo.gallery];
+        let selected = &gallery["photos"][photo.index];
+        self.photo_url(selected)?;
+        Some(self.preview(
+            gallery,
+            Some(selected),
+            &self.public_url.path(path),
+            text(gallery, "title"),
+        ))
+    }
+
+    // Keep the preview short even when a photographer uses a long caption.
+    // Check the final text against the script-free inventory's URL rules.
+    fn preview_text(value: &str) -> Option<String> {
+        let value = value.trim().chars().take(200).collect::<String>();
+        (!value.is_empty() && meta_text(&value)).then_some(value)
+    }
+
+    pub(super) fn preview(
+        &self,
+        gallery: &Value,
+        selected: Option<&Value>,
+        url: &str,
+        description: &str,
+    ) -> Html {
+        let name = self.photographer().and_then(Self::preview_text);
+        let mut title =
+            Self::preview_text(text(gallery, "title")).unwrap_or_else(|| "Photography".into());
+        if let Some(name) = &name {
+            title.push_str(" · ");
+            title.push_str(name);
+        }
+        let description = selected
+            .and_then(|photo| {
+                ["description", "caption", "alt"]
+                    .into_iter()
+                    .find_map(|key| Self::preview_text(text(photo, key)))
+            })
+            .or_else(|| Self::preview_text(description));
+        let image = selected
+            .or_else(|| gallery_cover(gallery))
+            .and_then(|photo| Some((self.photo_url(photo)?, photo)));
+        html! {
+            link rel="canonical" href=(url);
+            meta property="og:type" content="website";
+            meta property="og:url" content=(url);
+            meta property="og:title" content=(&title);
+            meta name="twitter:title" content=(&title);
+            @if let Some(name) = name {
+                meta property="og:site_name" content=(name);
+            }
+            @if let Some(description) = description {
+                meta property="og:description" content=(&description);
+                meta name="twitter:description" content=(description);
+            }
+            @if let Some((image, photo)) = image {
+                meta property="og:image" content=(&image);
+                meta name="twitter:card" content="summary_large_image";
+                meta name="twitter:image" content=(image);
+                @if let Some(alt) = Self::preview_text(text(photo, "alt")) {
+                    meta property="og:image:alt" content=(&alt);
+                    meta name="twitter:image:alt" content=(alt);
+                }
+            } @else {
+                meta name="twitter:card" content="summary";
+            }
+        }
+    }
+
     fn photographer(&self) -> Option<&str> {
         nonempty(self.model, "name").filter(|name| *name != "[Your Name]")
     }

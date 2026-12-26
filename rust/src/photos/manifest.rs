@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     files::{self, Entry, Stamp},
-    is_image, metadata,
+    is_image, metadata, webp,
 };
 use crate::Config;
 
@@ -32,6 +32,9 @@ pub(super) struct Variant {
     pub bytes: u64,
     #[serde(skip)]
     pub stamp: Option<Stamp>,
+    // Derived only from verified pixels. Never trust or persist a disk colour.
+    #[serde(skip)]
+    pub tint: Option<[u8; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +108,13 @@ struct DiskIndex {
 struct DecodedWebp {
     hash: [u8; 32],
     size: (u32, u32),
+    result: webp::Decoded,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct WebpHistory {
+    automatic: bool,
+    entries: VecDeque<DecodedWebp>,
 }
 
 // A bind mount can expose the same directory at unrelated absolute paths.
@@ -136,7 +146,7 @@ pub(crate) struct Library {
     ready: bool,
     pub(super) directories: BTreeMap<String, Vec<(String, Entry)>>,
     incomplete: BTreeSet<String>,
-    decoded: VecDeque<DecodedWebp>,
+    decoded: WebpHistory,
 }
 
 impl Library {
@@ -204,7 +214,13 @@ impl Library {
         mut probe: impl FnMut(&File) -> io::Result<Option<metadata::Dimensions>>,
     ) -> io::Result<Self> {
         let mut library = Self {
-            decoded: previous.map_or_else(VecDeque::new, |p| p.decoded.clone()),
+            decoded: previous.map_or_else(
+                || WebpHistory {
+                    automatic: cfg.appearance.automatic(),
+                    ..WebpHistory::default()
+                },
+                |p| p.decoded.clone(),
+            ),
             root: cfg.photos_dir.clone(),
             locale: cfg.photo_locale.clone(),
             cache: cfg.cache_dir.clone(),
@@ -522,7 +538,7 @@ impl Photo {
         cache: &File,
         stored: &Self,
         prior: &Self,
-        decoded: &mut VecDeque<DecodedWebp>,
+        decoded: &mut WebpHistory,
     ) {
         // At most twelve slots. Record conflicts before opening any file.
         // Sort by width and put WebP first at a tie.
@@ -551,8 +567,9 @@ impl Photo {
                 continue;
             }
             match verify(cache, &file, variant, prior, self.fit(variant.w), decoded) {
-                Ok(stamp) => self.variants.push(Variant {
+                Ok((stamp, tint)) => self.variants.push(Variant {
                     stamp: Some(stamp),
+                    tint,
                     ..variant.clone()
                 }),
                 Err(e)
@@ -623,8 +640,8 @@ fn verify(
     variant: &Variant,
     prior: &Photo,
     size: (u32, u32),
-    decoded: &mut VecDeque<DecodedWebp>,
-) -> io::Result<Stamp> {
+    decoded: &mut WebpHistory,
+) -> io::Result<(Stamp, Option<[u8; 3]>)> {
     #[cfg(test)]
     VERIFY_CALLS.set(VERIFY_CALLS.get() + 1);
     let mut file = files::open(cache, name, false)?;
@@ -632,16 +649,21 @@ fn verify(
     if stamp.size != variant.bytes || stamp.size == 0 {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    if prior
+    if let Some(known) = prior
         .variants
         .iter()
-        .any(|v| v.file == name && v.hash == variant.hash && v.stamp == Some(stamp))
+        .find(|v| v.file == name && v.hash == variant.hash && v.stamp == Some(stamp))
     {
-        return Ok(stamp);
+        return Ok((stamp, known.tint));
     }
     if variant.format == "webp" {
-        check_webp(&mut file, stamp, size, Some(&variant.hash), decoded)?;
-        return Ok(stamp);
+        let result = check_webp(&mut file, stamp, size, Some(&variant.hash), decoded)?;
+        let tint = if variant.w == LADDER[0] {
+            result.tint
+        } else {
+            None
+        };
+        return Ok((stamp, tint));
     }
     let mut reader = BufReader::new(&file);
     let kind = imagesize::reader_type(&mut reader).map_err(invalid_header)?;
@@ -665,7 +687,7 @@ fn verify(
     if hex(&hash.finalize()) != variant.hash || Stamp::read(&file)? != stamp {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(stamp)
+    Ok((stamp, None))
 }
 
 fn check_webp(
@@ -673,8 +695,8 @@ fn check_webp(
     stamp: Stamp,
     size: (u32, u32),
     expected: Option<&str>,
-    decoded: &mut VecDeque<DecodedWebp>,
-) -> io::Result<()> {
+    decoded: &mut WebpHistory,
+) -> io::Result<webp::Decoded> {
     // Read, hash and validate one bounded snapshot. Never pass mutable
     // file-backed input to a decoder after inspecting its dimensions.
     let length = usize::try_from(stamp.size)
@@ -683,24 +705,34 @@ fn check_webp(
         .ok_or(io::ErrorKind::InvalidData)?;
     let mut bytes = vec![0; length];
     file.read_exact(&mut bytes)?;
-    let check = DecodedWebp {
-        hash: Sha256::digest(&bytes).into(),
-        size,
-    };
-    let known = decoded.contains(&check);
-    if expected.is_some_and(|hash| hex(&check.hash) != hash)
-        || (!known && !super::webp::valid(&bytes, size))
-        || Stamp::read(file)? != stamp
-    {
+    let hash: [u8; 32] = Sha256::digest(&bytes).into();
+    if expected.is_some_and(|expected| hex(&hash) != expected) {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    if !known {
-        if decoded.len() == 256 {
-            decoded.pop_front();
-        }
-        decoded.push_back(check);
+    // Equal fitted sizes can occur at different ladder widths for tall photos.
+    // Key sampling by pixel size so prechecks and cache hits agree.
+    let known = decoded
+        .entries
+        .iter()
+        .find(|v| v.hash == hash && v.size == size);
+    let result = if let Some(known) = known {
+        known.result
+    } else {
+        webp::validate(&bytes, size, decoded.automatic && size.0 <= LADDER[0])
+            .ok_or(io::ErrorKind::InvalidData)?
+    };
+    if Stamp::read(file)? != stamp {
+        return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(())
+    if known.is_none() {
+        if decoded.entries.len() == 256 {
+            decoded.entries.pop_front();
+        }
+        decoded
+            .entries
+            .push_back(DecodedWebp { hash, size, result });
+    }
+    Ok(result)
 }
 
 fn sweep_v2(cache: &File) -> io::Result<()> {
@@ -779,6 +811,7 @@ pub(super) fn publish(
         hash: digest(bytes),
         bytes: bytes.len() as u64,
         stamp: None,
+        tint: None,
     });
     record.variants.sort_by_key(|v| (v.w, v.format != "webp"));
     persist(&cache, &serde_json::to_vec(&disk)?, stamp)

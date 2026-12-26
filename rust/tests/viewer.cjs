@@ -6,6 +6,8 @@
 const assert = require('node:assert/strict');
 const { chromium, firefox, webkit } = require('playwright');
 const shot = n => '.shot:has(> #shot-' + n + ')';
+const previews = process.argv.includes('--previews');
+const permalink = hash => (previews ? '/photo/urban.' + hash.slice(1) : '/urban') + hash;
 
 // Measure the painted X inside the rim. A centred line box can still
 // leave a font's multiplication sign visibly below the centre.
@@ -159,11 +161,12 @@ async function checkSwipe(browser, enquire) {
       await checkEnquiry(page, expected);
       return;
     }
+    const shared = new URL(permalink(new URL(expected).hash), start).href;
     await page.touchscreen.tap(40, 32);
-    await page.waitForURL(expected);
-    assert.equal(page.url(), expected);
+    await page.waitForURL(shared);
+    assert.equal(page.url(), shared);
     await page.goto('about:blank');
-    await page.goto(expected);
+    await page.goto(shared);
     await page.locator(shot(2) + ':target .close').tap();
     await page.locator('#tile-2:focus').waitFor();
   } finally {
@@ -223,7 +226,7 @@ async function check(page, width) {
         const fragment = await page.locator('#tile-' + n).getAttribute('href');
         assert.match(fragment, /^#photo-[a-f0-9]{32}(-\d+)?$/);
         const link = page.locator('.permalink:visible');
-        assert.equal(await link.getAttribute('href'), '/urban' + fragment);
+        assert.equal(await link.getAttribute('href'), permalink(fragment));
         const { x, y, width, height } = await link.boundingBox();
         const enquiry = page.locator('.enquire:visible');
         const box = await enquiry.boundingBox();
@@ -302,6 +305,25 @@ async function check(page, width) {
   }
 
   const fragment = await page.locator('#tile-5').getAttribute('href');
+  if (previews) {
+    const link = new URL(permalink(fragment), process.argv[2]);
+    for (const direct of [link.href, link.origin + link.pathname]) {
+      await page.goto('about:blank');
+      await page.goto(direct);
+      await visible(5);
+      await focused(shot(5));
+      assert.match(await page.locator('meta[property="og:image"]').getAttribute('content'),
+        /\/images\/urban\/5\.jpg\?photo=/);
+      await navigate(5, 'next', 6);
+      await page.locator('.permalink:visible').focus();
+      await key('Enter');
+      await focused(shot(6));
+      await visible(6);
+      assert.match(await page.locator('meta[property="og:image"]').getAttribute('content'),
+        /\/images\/urban\/6\.jpg\?photo=/);
+      await close(6);
+    }
+  }
   for (const hash of [fragment, '#shot-5']) {
     await page.goto('about:blank');
     await page.goto(new URL('/urban' + hash, process.argv[2]).href);
