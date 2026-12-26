@@ -56,7 +56,7 @@ async fn request(app: &Router, method: &str, path: &str, fields: &[(&str, &str)]
     let body = body.collect().await.expect("body").to_bytes();
     assert_eq!(
         parts.headers[header::CONTENT_SECURITY_POLICY],
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules' 'sha256-lHt2k7EPxtLHZaOXEPz3Yc7fV2FeL/QQf58lAn3u6UY='; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules' 'sha256-KpbqFX35la2wvJ8U4JEb+TlwDUj9kMFOUeK4TNRY9+w='; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     );
     assert_eq!(parts.headers[header::X_FRAME_OPTIONS], "DENY");
     assert_eq!(parts.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");

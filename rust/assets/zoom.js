@@ -20,6 +20,14 @@
     const button = document.createElement('button');
     button.className = 'zoom';
     button.type = 'button';
+    const img = counter.closest('.shot').querySelector('img');
+    button.disabled = !img.naturalWidth;
+    img.addEventListener('load', () => {
+      button.disabled = false;
+      // The zoom delay may have elapsed while the fitted pixels were
+      // arriving. A pending timer or original already covers this view.
+      if (active?.img === img && !active.timer && !active.original) upgrade(active);
+    });
     button.setAttribute('aria-keyshortcuts', '+ - 0');
     button.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15L21 21M7 10H13"/><path class="plus" d="M10 7V13"/></svg>';
     label(button);
@@ -67,7 +75,8 @@
       return;
     }
     if (active !== view) return;
-    const layer = document.createElement('picture');
+    // Moving a decoded img into a picture can start source selection again.
+    const layer = document.createElement('div');
     layer.className = 'detail';
     layer.setAttribute('aria-hidden', 'true');
     layer.append(image);
@@ -136,7 +145,10 @@
         else if (!active.layer.isConnected) shot.append(active.layer);
       } else if (!active.original && active.img.dataset.zoom) {
         const view = active;
-        view.timer = setTimeout(() => upgrade(view), 120);
+        view.timer = setTimeout(() => {
+          view.timer = null;
+          upgrade(view);
+        }, 120);
       }
     }
   }
@@ -213,9 +225,18 @@
     if (!gesture) return;
     const p = position(e.touches);
     const dx = p.x - gesture.x, dy = p.y - gesture.y;
-    if (e.touches.length === 1 && scale() === 1) {
-      if (Math.hypot(dx, dy) > 8) gesture = tap = null;
-      return;
+    if (e.touches.length === 1) {
+      // Measure tap drift from the original contact, not the previous
+      // event. Once a pan starts, subsequent moves use incremental deltas.
+      if (gesture.shot && Math.hypot(dx, dy) <= 8) {
+        if (scale() > 1) e.preventDefault();
+        return;
+      }
+      tap = null;
+      if (scale() === 1) {
+        gesture = null;
+        return;
+      }
     }
     e.preventDefault();
     const ratio = gesture.distance ? p.distance / gesture.distance : 1;
