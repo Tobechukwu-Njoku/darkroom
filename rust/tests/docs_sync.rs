@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use darkroom::jsenv::Env;
 use darkroom::vars::{NOT_SETTINGS, Place, VARS, canonical, find};
 
 fn repo() -> PathBuf {
@@ -100,19 +101,20 @@ fn unraid_choices(target: &str) -> String {
         "TRUST_PROXY" | "HSTS_ENABLED" | "EARLY_HINTS" | "SHOW_EXIF" => "false|true".into(),
         "ENCODE_CONCURRENCY" => format!("2|1|{}", numbers(3, 8)),
         "TRUST_PROXY_HOPS" => numbers(1, 32),
-        // Empty overrides inherit appearance.json, including protection of originals.
+        // Unraid substitutes the whole option list for an empty selection.
         "TYPOGRAPHY" => {
-            "|modern|editorial|gallery|scandinavian|cinematic|documentary|analog|natural".into()
+            "inherit|modern|editorial|gallery|scandinavian|cinematic|documentary|analog|natural"
+                .into()
         }
-        "THEME" => "|classic|auto|ocean|forest|ember".into(),
-        "CORNER_RADIUS" => format!("|{}", numbers(0, 32)),
-        "GALLERY_SPACING" => format!("|{}", numbers(4, 32)),
-        "NAME_SIZE" => format!("|{}", numbers(16, 36)),
-        "LOGO_SIZE" => format!("|{}", numbers(24, 80)),
-        "WATERMARK_POSITION" => "|bottom-right|bottom-left|top-right|top-left|center".into(),
-        "WATERMARK_SIZE" => format!("|{}", numbers(5, 50)),
-        "WATERMARK_OPACITY" => format!("|{}", numbers(1, 100)),
-        "PROTECT_ORIGINALS" => "|false|true".into(),
+        "THEME" => "inherit|classic|auto|ocean|forest|ember".into(),
+        "CORNER_RADIUS" => format!("inherit|{}", numbers(0, 32)),
+        "GALLERY_SPACING" => format!("inherit|{}", numbers(4, 32)),
+        "NAME_SIZE" => format!("inherit|{}", numbers(16, 36)),
+        "LOGO_SIZE" => format!("inherit|{}", numbers(24, 80)),
+        "WATERMARK_POSITION" => "inherit|bottom-right|bottom-left|top-right|top-left|center".into(),
+        "WATERMARK_SIZE" => format!("inherit|{}", numbers(5, 50)),
+        "WATERMARK_OPACITY" => format!("inherit|{}", numbers(1, 100)),
+        "PROTECT_ORIGINALS" => "inherit|false|true".into(),
         // Explicit empty IDs would fail validation on a root start.
         "PUID" => "99".into(),
         "PGID" => "100".into(),
@@ -124,9 +126,14 @@ fn unraid_choices(target: &str) -> String {
     }
 }
 
-#[test]
-fn unraid_selects_the_first_choice_and_passes_only_that_value() {
-    let mut env = darkroom::jsenv::Env::empty();
+// Docker Manager's Helpers.php checks strlen(Value), so "0" survives but a
+// blank selection passes the entire Default string to the container.
+fn unraid_value<'a>(current: &'a str, default: &'a str) -> &'a str {
+    if current.is_empty() { default } else { current }
+}
+
+fn unraid_env() -> Env {
+    let mut env = Env::empty();
     for line in read("unraid/Darkroom.xml").lines().map(str::trim) {
         if !line.starts_with("<Config ") {
             continue;
@@ -145,7 +152,12 @@ fn unraid_selects_the_first_choice_and_passes_only_that_value() {
         if attr("Type") == "Variable" {
             assert_eq!(default, unraid_choices(target), "{target}");
             assert!(!env.has(target), "duplicate {target}");
-            env.set(target, current);
+            for choice in default.split('|') {
+                assert_eq!(unraid_value(choice, default), choice, "{target}");
+            }
+            let value = unraid_value(current, default);
+            assert!(!value.contains('|'), "{target} received the option list");
+            env.set(target, value);
             if target == "GMAIL_APP_PASSWORD" {
                 assert_eq!(attr("Mask"), "true");
             }
@@ -153,10 +165,16 @@ fn unraid_selects_the_first_choice_and_passes_only_that_value() {
             assert!(!default.contains('|'), "{target}");
         }
     }
+    env
+}
+
+#[test]
+fn unraid_selects_the_first_choice_and_passes_only_that_value() {
     let config =
         |env| darkroom::config::Config::from_env(env, &["featured"]).expect("valid config");
+    let env = unraid_env();
     let selected = config(&env);
-    let defaults = config(&darkroom::jsenv::Env::empty());
+    let defaults = config(&Env::empty());
     assert_eq!(selected.show_placeholders, defaults.show_placeholders);
     assert_eq!(selected.mark_placeholders, defaults.mark_placeholders);
     assert_eq!(selected.show_exif, defaults.show_exif);
@@ -165,6 +183,48 @@ fn unraid_selects_the_first_choice_and_passes_only_that_value() {
     assert_eq!(selected.http.hsts_enabled, defaults.http.hsts_enabled);
     assert_eq!(selected.http.early_hints, defaults.http.early_hints);
     assert_eq!(selected.encode_concurrency, defaults.encode_concurrency);
+}
+
+async fn check_unraid_heading(env: &Env, root: &Path, heading: &str) -> std::io::Result<()> {
+    use axum::{body::Body, http::Request};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let (cfg, content) = darkroom::startup_at(env, root).expect("Unraid startup");
+    let app = darkroom::router_with(darkroom::AppState::new(&cfg, content, 2026)?);
+    let page = app
+        .oneshot(Request::get("/").body(Body::empty()).expect("request"))
+        .await
+        .expect("response");
+    let body = page.into_body().collect().await.expect("body").to_bytes();
+    assert!(std::str::from_utf8(&body).expect("HTML").contains(heading));
+    Ok(())
+}
+
+#[tokio::test]
+async fn unraid_inherits_file_protection_and_fonts_until_overridden() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("config");
+    std::fs::create_dir(&dir)?;
+    let mut env = unraid_env();
+    check_unraid_heading(&env, root.path(), "--heading: 'Inter'").await?;
+    std::fs::write(
+        dir.join("appearance.json"),
+        r#"{"typography":"gallery","protectOriginals":true}"#,
+    )?;
+    let mark = dir.join("watermark.png");
+    std::fs::copy(repo().join("assets/icon.png"), &mark)?;
+    check_unraid_heading(&env, root.path(), "--heading: 'Cormorant Garamond'").await?;
+    std::fs::remove_file(mark)?;
+    let error = darkroom::startup_at(&env, root.path()).expect_err("file protection applies");
+    assert!(
+        error
+            .to_string()
+            .contains("protectOriginals requires watermark.png")
+    );
+    env.set("PROTECT_ORIGINALS", "false")
+        .set("TYPOGRAPHY", "editorial");
+    check_unraid_heading(&env, root.path(), "--heading: 'Playfair Display'").await
 }
 
 fn sets() -> Vec<(Place, BTreeSet<String>)> {
