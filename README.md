@@ -212,6 +212,11 @@ dark theme, Inter and the original spacing and corners for each gallery.
 
 ### Preview changes offline
 
+The editor supports fonts, colours, sizes and spacing. Set [watermarks and
+original protection](#watermarks-and-original-protection) separately. If you
+use those settings, keep them in the environment or add them back to each
+download before replacing your site’s file.
+
 1. On the project's GitHub page, choose **Code → Download ZIP**. Open your
    Downloads folder and extract the whole ZIP (on Windows, choose **Extract
    All**). Open the extracted folder and double-click **appearance.html**.
