@@ -1,5 +1,9 @@
 //! All successful static routes, including aliases, live in one immutable snapshot.
-use std::{collections::HashMap, io, sync::Arc};
+use std::{
+    collections::HashMap,
+    io,
+    sync::{Arc, LazyLock},
+};
 
 use arc_swap::ArcSwap;
 use axum::{
