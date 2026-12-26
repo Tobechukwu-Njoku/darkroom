@@ -437,7 +437,8 @@ mod tests {
             ]},
             {"id":"winter","title":"Repeat","photos":[]}
         ]});
-        let html = Site::new(&model, 2026).sitemap().into_string();
+        let public_url = PublicUrl::default();
+        let html = Site::new(&model, 2026, &public_url).sitemap().into_string();
         let (_, body) = html.split_once("<main").expect("main");
         let (main, _) = body.split_once("</main>").expect("end main");
         let (winter, rest) = main.split_once("href=\"/autumn\"").expect("second gallery");
