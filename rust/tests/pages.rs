@@ -395,7 +395,7 @@ async fn typography_limits_assets_and_preloads_to_the_selected_pair() {
         ("documentary", "Libre Baskerville", "Source Sans 3"),
         ("analog", "Space Grotesk", "IBM Plex Mono"),
         ("natural", "Lora", "Nunito Sans"),
-        ("</style><script>untrusted()</script>", "Inter", "Inter"),
+        ("</style><script>untrustedPreset()</script>", "Inter", "Inter"),
     ] {
         let mut env = Env::empty();
         env.set("TYPOGRAPHY", preset).set("GALLERIES", "featured");
@@ -404,7 +404,7 @@ async fn typography_limits_assets_and_preloads_to_the_selected_pair() {
         let app = router_with(state);
         let page = get(&app, "/").await;
         let html = page.text();
-        assert!(!html.contains("untrusted"));
+        assert!(!html.contains("untrustedPreset"));
         assert!(html.contains(&format!("--heading: '{heading}',")));
         assert!(html.contains(&format!("--font: '{body}',")));
         let mut families = vec![heading, body];
