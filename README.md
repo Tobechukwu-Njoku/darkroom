@@ -85,6 +85,9 @@ photos/
 - Number photos to set their file-name order (`01-`, `02-`, …).
 - By default, real photos replace placeholders in each gallery. Set `SHOW_PLACEHOLDERS=false`
   to hide empty galleries. If all are empty, placeholders keep the site visible.
+- The site map (`/sitemap`) shows your galleries in order. Darkroom picks the landscape
+  photo that best fits a 3:2 cover, using file order to break ties. With no landscape
+  photos, it uses the first photo. Only the preview is cropped.
 - Add a layout flag to the file name, before the extension:
   - `--full` (Featured): give a photo its own row, sized to fit the screen
   - `--isolate` (Urban): set apart on its own with breathing room

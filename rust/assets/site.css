@@ -227,6 +227,21 @@ body { isolation: isolate; overflow-wrap: anywhere; }
 .skip { position: absolute; left: 1rem; top: -10rem; z-index: 60; }
 .skip:focus { top: 1rem; background: var(--bg); padding: 1rem; }
 .page { padding: clamp(30px, 4.8vh, 62px) var(--gutter) 32px; }
+.site-map { max-width: 1200px; margin: auto; text-align: center; }
+.covers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px 24px; margin: 36px 0; }
+@media (min-width: 600px) { .covers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 960px) { .covers { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.cover { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; letter-spacing: .06em; }
+.cover img, .cover__empty {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  background: var(--glass-bg);
+}
+.cover__empty { display: grid; place-items: center; color: var(--text-2); }
+.cover:hover { text-decoration: underline; text-underline-offset: 4px; }
 .panel {
   max-width: 34rem;
   margin: 0 auto;

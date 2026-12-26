@@ -24,6 +24,23 @@ fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value[key].as_array().map_or(&[], Vec::as_slice)
 }
 
+/// Choose from the published snapshot. Minimise cropping in a 3:2 frame,
+/// keeping the first photo in gallery order on ties or without a landscape.
+pub(crate) fn gallery_cover(category: &Value) -> Option<&Value> {
+    let photos = items(category, "photos");
+    photos
+        .iter()
+        .filter_map(|photo| {
+            let w = photo["w"].as_f64()?;
+            let h = photo["h"].as_f64()?;
+            let ratio = w / h;
+            (w > h).then_some((photo, (ratio / 1.5).max(1.5 / ratio)))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(photo, _)| photo)
+        .or_else(|| photos.first())
+}
+
 // Always root-relative, even if an override supplies an absolute or network-path URL.
 fn image_url(src: &str) -> String {
     if let Some(tile) = placeholders::by_path(src) {
@@ -354,7 +371,33 @@ impl<'a> Site<'a> {
             "Site map",
             None,
             &html! {
-                section.panel.glass { h1.intro__title { "Site map" } (self.links("",false)) }
+                section.site-map {
+                    h1.intro__title { "Site map" }
+                    ul.covers {
+                        @for category in &self.galleries {
+                            li {
+                                a.cover href={"/" (text(category, "id"))} {
+                                    @if let Some(photo) = gallery_cover(category) {
+                                        (picture(photo, "(min-width: 1280px) 384px, (min-width: 960px) 31vw, (min-width: 600px) 47vw, 94vw", &html! {
+                                            img loading="lazy" decoding="async" src=(original(photo, "src"))
+                                                alt="" width=(photo["w"]) height=(photo["h"]);
+                                        }))
+                                        @if self.model["markPlaceholders"] == true && photo["placeholder"] == true {
+                                            span.ph__tag { "Placeholder" }
+                                        }
+                                    } @else {
+                                        span.cover__empty { "No photos yet" }
+                                    }
+                                    span { (text(category, "title")) }
+                                }
+                            }
+                        }
+                    }
+                    ul.nav__list {
+                        li { a.nav__link href="/about" { "About" } }
+                        li { a.nav__link href="/contact" { "Contact" } }
+                    }
+                }
             },
         )
     }
@@ -364,5 +407,52 @@ fn dismiss(id: &str, label: &str) -> Html {
     html! {
         button.close id={"close-" (id.strip_prefix("panel-").unwrap_or(id))}
             type="button" popovertarget=(id) popovertargetaction="hide" aria-label=(label) autofocus {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn covers_follow_crop_fit_then_gallery_order() {
+        let category = json!({"photos":[
+            {"w":70,"h":100}, {"w":400,"h":100}, {"w":160,"h":100}, {"w":320,"h":200}
+        ]});
+        assert_eq!(gallery_cover(&category), Some(&category["photos"][2]));
+        let portraits = json!({"photos":[{"w":50,"h":100}, {"w":90,"h":100}, {"w":100,"h":100}]});
+        assert_eq!(gallery_cover(&portraits), Some(&portraits["photos"][0]));
+        assert_eq!(gallery_cover(&json!({"photos":[]})), None);
+    }
+
+    #[test]
+    fn site_map_uses_published_links_and_responsive_cover_only() {
+        let model = json!({"categories":[
+            {"id":"winter","title":"Snow & ice","photos":[]},
+            {"id":"autumn","title":"Leaves","photos":[
+                {"src":"images/autumn/tree.jpg?v=1","w":600,"h":900},
+                {"src":"images/autumn/wood.jpg?v=2","w":900,"h":600,
+                 "sources":[{"type":"image/webp","srcset":"/small.webp 480w"}]}
+            ]},
+            {"id":"winter","title":"Repeat","photos":[]}
+        ]});
+        let public_url = PublicUrl::default();
+        let html = Site::new(&model, 2026, &public_url).sitemap().into_string();
+        let (_, body) = html.split_once("<main").expect("main");
+        let (main, _) = body.split_once("</main>").expect("end main");
+        let (winter, rest) = main.split_once("href=\"/autumn\"").expect("second gallery");
+        assert!(winter.contains("href=\"/winter\""));
+        assert!(winter.contains("Snow &amp; ice"));
+        assert!(winter.contains("No photos yet"));
+        assert!(!winter.contains("<img"));
+        assert!(!main.contains("Repeat"));
+        assert_eq!(main.matches("<img").count(), 1);
+        assert!(rest.contains("srcset=\"/small.webp 480w\" sizes="));
+        assert!(rest.contains("loading=\"lazy\""));
+        assert!(rest.contains("wood.jpg?original&amp;v=2"));
+        assert!(rest.contains("alt=\"\""));
+        assert!(rest.contains("href=\"/about\""));
+        assert!(rest.contains("href=\"/contact\""));
     }
 }
