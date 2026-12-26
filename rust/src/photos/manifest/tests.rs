@@ -29,6 +29,7 @@ fn put(
         hash: digest(bytes),
         bytes: bytes.len() as u64,
         stamp: None,
+        tint: None,
     });
     Ok(target)
 }
@@ -743,10 +744,12 @@ fn webp_admission_requires_a_complete_static_payload() -> io::Result<()> {
         let mut short = data[..32].to_vec();
         short[4..8].copy_from_slice(&24_u32.to_le_bytes());
         short[16..20].copy_from_slice(&12_u32.to_le_bytes());
-        assert!(!super::super::webp::valid(&short, (32, 16)));
+        for sample in [false, true] {
+            assert!(super::super::webp::validate(&short, (32, 16), sample).is_none());
+        }
     }
     header.extend_from_slice(&lossy[12..]);
-    assert!(!super::super::webp::valid(&header, (32, 16)));
+    assert!(super::super::webp::validate(&header, (32, 16), true).is_none());
     Ok(())
 }
 

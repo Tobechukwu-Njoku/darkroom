@@ -278,6 +278,88 @@ mod tests {
         data.into_inner()
     }
 
+    #[tokio::test]
+    async fn automatic_theme_tracks_verified_cover_across_refresh_and_restart() -> io::Result<()> {
+        use crate::{AppState, photos::webp::CHECKS, router_with, startup_at};
+        use axum::{Router, body::Body, http::Request};
+        use tower::ServiceExt;
+
+        async fn page(app: &Router, path: &str, bg: &str) -> String {
+            let req = Request::builder()
+                .uri(path)
+                .body(Body::empty())
+                .expect("request");
+            let response = app.clone().oneshot(req).await.expect("router");
+            let bytes = axum::body::to_bytes(response.into_body(), 512 * 1024)
+                .await
+                .expect("page");
+            let html = String::from_utf8(bytes.to_vec()).expect("HTML");
+            assert!(
+                html.contains(&format!("name=\"theme-color\" content=\"{bg}\"")),
+                "{path}"
+            );
+            assert!(html.contains(&format!(":root {{ --bg: {bg}; --accent:")));
+            html
+        }
+
+        let root = tempfile::tempdir()?;
+        let mut env = Env::empty();
+        env.set("THEME", "auto").set("GALLERIES", "featured,film");
+        let (cfg, content) = startup_at(&env, root.path()).expect("config");
+        let dir = cfg.photos_dir.join("featured");
+        fs::create_dir_all(&dir)?;
+        let cover = dir.join("2.png");
+        let solid = |rgba| png(&RgbaImage::from_pixel(600, 400, Rgba(rgba)));
+        fs::write(
+            dir.join("1.png"),
+            png(&RgbaImage::from_pixel(500, 600, Rgba([0, 255, 0, 255]))),
+        )?;
+        fs::write(&cover, solid([220, 20, 20, 255]))?;
+        let state = AppState::new(&cfg, content.clone(), 2026)?;
+        let app = router_with(state.clone());
+        let refresh = || state.refresh(&cfg, content.clone(), 2026);
+        let generate = |path: &str| -> io::Result<()> {
+            let library = Library::scan(&cfg, None, None)?;
+            Job {
+                path: path.into(),
+                source: library.photos[path].source,
+                w: 400,
+                format: "webp",
+            }
+            .run(&library)
+        };
+        generate("featured/1.png")?;
+        refresh()?;
+        page(&app, "/", "#060608").await;
+        generate("featured/2.png")?;
+        CHECKS.set(0);
+        refresh()?;
+        let red = page(&app, "/", "#180808").await;
+        assert!(red.contains(".viewer { --bg: #060608; }"));
+        page(&app, "/film", "#060608").await;
+        page(&app, "/contact", "#060608").await;
+        refresh()?;
+        assert_eq!(page(&app, "/featured", "#180808").await, red);
+        assert_eq!(CHECKS.get(), 1, "one decode on admission only");
+        let warm = router_with(AppState::new(&cfg, content.clone(), 2026)?);
+        assert_eq!(page(&warm, "/", "#180808").await, red);
+        assert!(!fs::read_to_string(cfg.cache_dir.join("manifest.json"))?.contains("tint"));
+        fs::write(&cover, solid([20, 20, 220, 255]))?;
+        refresh()?;
+        page(&app, "/", "#060608").await;
+        generate("featured/2.png")?;
+        refresh()?;
+        page(&app, "/", "#080818").await;
+        fs::write(&cover, solid([128, 128, 128, 255]))?;
+        generate("featured/2.png")?;
+        refresh()?;
+        page(&app, "/", "#060608").await;
+        fs::remove_file(&cover)?;
+        refresh()?;
+        page(&app, "/", "#081808").await;
+        Ok(())
+    }
+
     // Keep the responsive ladder deterministic without running background
     // jobs while the browsers are selecting sources.
     #[tokio::test]

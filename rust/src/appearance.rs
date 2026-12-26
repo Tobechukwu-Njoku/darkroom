@@ -45,6 +45,7 @@ struct Settings {
 enum Theme {
     #[default]
     Classic,
+    Auto,
     Ocean,
     Forest,
     Ember,
@@ -54,6 +55,7 @@ impl Theme {
     fn select(value: &str) -> Option<Self> {
         match value.to_ascii_lowercase().as_str() {
             "classic" => Some(Self::Classic),
+            "auto" => Some(Self::Auto),
             "ocean" => Some(Self::Ocean),
             "forest" => Some(Self::Forest),
             "ember" => Some(Self::Ember),
@@ -61,36 +63,50 @@ impl Theme {
         }
     }
 
-    fn palette(self) -> Palette {
+    fn palette(self, tint: Option<[u8; 3]>) -> Palette {
         match self {
             Self::Classic => Palette {
-                background: "#060608",
-                glass: "#121218",
-                accent: "#f2f2f5",
+                background: "#060608".into(),
+                css: String::new(),
             },
-            Self::Ocean => Palette {
-                background: "#05111d",
-                glass: "#102637",
-                accent: "#a8ddff",
-            },
-            Self::Forest => Palette {
-                background: "#07130f",
-                glass: "#122b22",
-                accent: "#b3e6ca",
-            },
-            Self::Ember => Palette {
-                background: "#180d09",
-                glass: "#321e17",
-                accent: "#ffcca8",
-            },
+            Self::Auto => Palette::automatic(tint),
+            Self::Ocean => Palette::new("#05111d", "#102637", "#a8ddff"),
+            Self::Forest => Palette::new("#07130f", "#122b22", "#b3e6ca"),
+            Self::Ember => Palette::new("#180d09", "#321e17", "#ffcca8"),
         }
     }
 }
 
-struct Palette {
-    background: &'static str,
-    glass: &'static str,
-    accent: &'static str,
+pub(crate) struct Palette {
+    pub background: String,
+    pub css: String,
+}
+
+impl Palette {
+    fn new(background: &str, glass: &str, accent: &str) -> Self {
+        Self {
+            background: background.into(),
+            css: format!(
+                ":root {{ --bg: {background}; --accent: {accent}; --glass-bg: {glass}99; \
+                 --header-bg: {glass}ed; --panel-bg: {glass}fa; --glow: {glass}; }}\n"
+            ),
+        }
+    }
+
+    fn automatic(tint: Option<[u8; 3]>) -> Self {
+        let Some(rgb) = tint else {
+            return Self::new("#060608", "#17171c", "#e0e0e5");
+        };
+        // Keep the cover's hue, but constrain each surface and the foreground
+        // independently. Even the darkest accent clears the lightest glass.
+        let shade = |base: u16, range: u16| {
+            let [r, g, b] = rgb.map(|c| base + u16::from(c) * range / 255);
+            format!("#{r:02x}{g:02x}{b:02x}")
+        };
+        let mut palette = Self::new(&shade(8, 16), &shade(20, 22), &shade(190, 48));
+        palette.css.push_str(".viewer { --bg: #060608; }\n");
+        palette
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -165,7 +181,7 @@ impl Appearance {
             theme: setting("THEME").and_then(|s| {
                 let theme = Theme::select(s);
                 if theme.is_none() {
-                    tracing::warn!("Ignoring THEME. Choose classic, ocean, forest or ember.");
+                    tracing::warn!("Ignoring THEME. Choose classic, auto, ocean, forest or ember.");
                 }
                 theme
             }),
@@ -240,27 +256,17 @@ impl Appearance {
         self.typography.unwrap_or_default()
     }
 
-    pub fn background(&self) -> &'static str {
-        self.theme.unwrap_or_default().palette().background
+    pub fn automatic(&self) -> bool {
+        matches!(self.theme, Some(Theme::Auto))
     }
 
-    /// Only bounded integers and fixed palette colours reach the raw style block.
+    pub fn palette(&self, tint: Option<[u8; 3]>) -> Palette {
+        self.theme.unwrap_or_default().palette(tint)
+    }
+
+    /// Shared across galleries, independent of their cover colours.
     pub fn stylesheet(&self) -> String {
         let mut css = self.typography().stylesheet();
-        let theme = self.theme.unwrap_or_default();
-        if !matches!(theme, Theme::Classic) {
-            let Palette {
-                background,
-                glass,
-                accent,
-            } = theme.palette();
-            writeln!(
-                css,
-                ":root {{ --bg: {background}; --accent: {accent}; --glass-bg: {glass}99; \
-                 --header-bg: {glass}ed; --panel-bg: {glass}fa; --glow: {glass}; }}"
-            )
-            .expect("string");
-        }
         for (key, value) in [
             ("corner-radius", self.corner_radius),
             ("gallery-spacing", self.gallery_spacing),
@@ -286,10 +292,41 @@ mod tests {
         let mut style = Appearance::from_env(&Env::empty());
         style.load(dir.path())?;
         assert!(style.logo.is_none());
-        assert_eq!(style.background(), "#060608");
+        assert_eq!(style.palette(None).background, "#060608");
+        assert!(style.palette(None).css.is_empty());
         assert_eq!(style.stylesheet(), Typography::default().stylesheet());
         style.merge(br#"{"theme":"classic","typography":"modern"}"#)?;
         assert_eq!(style.stylesheet(), Typography::default().stylesheet());
+        Ok(())
+    }
+
+    #[test]
+    fn automatic_palette_bounds_and_fixed_overrides() -> io::Result<()> {
+        let mut style = Appearance::default();
+        style.merge(br#"{"theme":"auto"}"#)?;
+        assert!(style.automatic());
+        assert_eq!(style.palette(None).background, "#060608");
+        let red = style.palette(Some([255, 0, 0]));
+        assert_eq!(red.background, "#180808");
+        assert!(red.css.contains("--accent: #eebebe"));
+        assert!(red.css.contains("--header-bg: #2a1414ed"));
+        // Worst-case bounds for every channel, including white behind the header.
+        let linear = |c: f64| ((c / 255.0 + 0.055) / 1.055).powf(2.4);
+        let header = 42.0 * 237.0 / 255.0 + 18.0;
+        assert!((linear(190.0) + 0.05) / (linear(header) + 0.05) >= 4.5);
+        for (theme, background) in [
+            ("classic", "#060608"),
+            ("ocean", "#05111d"),
+            ("forest", "#07130f"),
+            ("ember", "#180d09"),
+        ] {
+            let mut env = Env::empty();
+            env.set("THEME", theme);
+            let mut style = Appearance::from_env(&env);
+            style.merge(br#"{"theme":"auto"}"#)?;
+            assert!(!style.automatic());
+            assert_eq!(style.palette(Some([255, 0, 0])).background, background);
+        }
         Ok(())
     }
 
@@ -306,7 +343,7 @@ mod tests {
         let example = include_bytes!("../../appearance.example.json");
         style.merge(example)?;
         assert!(style.stylesheet().contains("IBM Plex Mono"));
-        assert_eq!(style.background(), "#07130f");
+        assert_eq!(style.palette(None).background, "#07130f");
         assert_eq!(style.corner_radius, Some(32));
         assert_eq!(style.gallery_spacing, Some(4));
         assert_eq!(style.name_size, Some(36));
@@ -320,7 +357,7 @@ mod tests {
         let mut style = Appearance::from_env(&env);
         style.merge(example)?;
         assert!(style.stylesheet().contains("Cormorant Garamond"));
-        assert_eq!(style.background(), "#05111d");
+        assert_eq!(style.palette(None).background, "#05111d");
         assert_eq!(style.corner_radius, Some(8));
         assert_eq!(style.gallery_spacing, Some(16));
         assert_eq!(style.name_size, Some(24));
@@ -336,7 +373,7 @@ mod tests {
             "{",
             "[]",
             "null",
-            r#"{"theme":"auto"}"#,
+            r#"{"theme":"unknown"}"#,
             r#"{"theme":"ember","theme":"forest"}"#,
             r#"{"typography":"</style><script>private"}"#,
             r#"{"logo":"../private"}"#,

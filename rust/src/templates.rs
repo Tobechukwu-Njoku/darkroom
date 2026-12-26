@@ -129,6 +129,15 @@ impl<'a> Site<'a> {
         let name = text(self.model, "name");
         let slogan = text(self.model, "slogan");
         let is_gallery = gallery.is_some();
+        let tint = if self.appearance.automatic() {
+            gallery
+                .as_ref()
+                .and_then(|(category, _)| gallery_cover(category))
+                .and_then(|cover| serde_json::from_value(cover["tint"].clone()).ok())
+        } else {
+            None
+        };
+        let palette = self.appearance.palette(tint);
         let canonical = self.canonical(id);
         let description = self.description(id, title, gallery.as_ref().map(|(data, _)| *data));
         let describe = seo::meta_text(&description);
@@ -144,7 +153,7 @@ impl<'a> Site<'a> {
                         @if describe { meta name="description" content=(&description); }
                         link rel="canonical" href=(&canonical);
                     }
-                    meta name="theme-color" content=(self.appearance.background());
+                    meta name="theme-color" content=(palette.background);
                     title { (title) " · " (name) }
                     link rel="icon" type="image/png" href="/favicon.png";
                     link rel="apple-touch-icon" href="/favicon.png";
@@ -152,7 +161,7 @@ impl<'a> Site<'a> {
                         link rel="preload" href=(font.path()) as="font" type="font/woff2" crossorigin;
                     }
                     @if let Some((_, hints)) = gallery { (hints) }
-                    style { (&self.css) }
+                    style { (&self.css) (Html::from_already_escaped(palette.css)) }
                     script type="speculationrules" { (Html::from_already_escaped_const(RULES)) }
                 }
                 body {
