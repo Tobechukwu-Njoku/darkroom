@@ -1,7 +1,7 @@
 // Called by viewer.cjs on a synthetic site. Stop at a validation error.
 const assert = require('node:assert/strict');
 
-module.exports = async function favourites(browser, base, exif) {
+module.exports = async function favourites(browser, base, exif, checkIcon) {
   const page = await browser.newPage({ viewport: { width: 320, height: 568 }, hasTouch: true });
   page.setDefaultTimeout(5000);
   const errors = [], requests = [];
@@ -55,6 +55,7 @@ module.exports = async function favourites(browser, base, exif) {
     const beforeReview = requests.length;
     await key('Enter');
     await panel.locator('.close:focus').waitFor();
+    await checkIcon(page, '#favourites .close');
     assert.equal(await panel.locator('li img[src^="data:image/jpeg"]').count(), 2);
     assert.deepEqual(await panel.locator('a').evaluateAll(links => links.map(a => a.getAttribute('href'))),
       [first, second].map(id => '/' + id.replace('.', '#')));

@@ -11,13 +11,13 @@ const shot = n => '.shot:has(> #shot-' + n + ')';
 const previews = process.argv.includes('--previews');
 const permalink = hash => (previews ? '/photo/urban.' + hash.slice(1) : '/urban') + hash;
 
-// Measure the painted X inside the rim. A centred line box can still
-// leave a font's multiplication sign visibly below the centre.
-async function checkClose(page, selector) {
+// Measure ink inside the rim. A centred line box can still leave a glyph low.
+async function checkIcon(page, selector, direction = 0) {
   const link = page.locator(selector);
   const { width, height } = await link.boundingBox();
-  assert.deepEqual([width, height], [44, 44]);
-  const png = await link.screenshot();
+  assert(Math.abs(width - 44) < 0.01 && Math.abs(height - 44) < 0.01,
+    selector + ' size ' + [width, height]);
+  const png = await link.screenshot({ scale: 'css' });
   const icon = await page.evaluateHandle(data => {
     const image = new Image();
     image.src = 'data:image/png;base64,' + data;
@@ -25,7 +25,7 @@ async function checkClose(page, selector) {
   }, png.toString('base64'));
   // Firefox with scripting disabled loads images but never resolves decode().
   await page.waitForFunction(image => image.complete, icon);
-  const [dx, dy] = await icon.evaluate(image => {
+  const [dx, dy, tip] = await icon.evaluate(image => {
     const ctx = document.createElement('canvas').getContext('2d');
     ctx.drawImage(image, 0, 0);
     const pixels = ctx.getImageData(8, 8, 28, 28).data;
@@ -37,10 +37,13 @@ async function checkClose(page, selector) {
       }
     }
     const centre = a => 8 + (Math.min(...a) + Math.max(...a) + 1) / 2;
-    return [centre(xs) - image.width / 2, centre(ys) - image.height / 2];
+    const middle = xs.filter((_, i) => Math.abs(ys[i] - 13.5) <= 1);
+    return [centre(xs) - image.width / 2, centre(ys) - image.height / 2,
+      centre(middle) - image.width / 2];
   });
   await icon.dispose();
-  assert(Math.abs(dx) <= 1 && Math.abs(dy) <= 1, selector + ' X offset ' + [dx, dy]);
+  assert(Math.abs(dx) <= 1 && Math.abs(dy) <= 1, selector + ' offset ' + [dx, dy]);
+  if (direction) assert(tip * direction > 2, selector + ' tip offset ' + tip);
 }
 
 async function checkExif(browser, javaScriptEnabled) {
@@ -326,7 +329,7 @@ async function check(page, width) {
       await page.locator(trigger).focus();
       await key('Enter');
       await focused('#panel-' + panel + ' .close');
-      await checkClose(page, '#panel-' + panel + ' .close');
+      await checkIcon(page, '#panel-' + panel + ' .close');
       for (let i = 0; i < 5; i++) {
         await key('Tab');
         assert.equal(await page.locator('.frame:focus').count(), 0);
@@ -338,6 +341,11 @@ async function check(page, width) {
       await visible(1);
       await close(1);
     }
+  } else {
+    await checkIcon(page, 'button.menu');
+    await page.locator('button.menu').click();
+    await checkIcon(page, '#menu .close');
+    await page.locator('#menu .close').click();
   }
 
   const count = await page.locator('.frame').count();
@@ -348,7 +356,9 @@ async function check(page, width) {
   }
   await open(count);
   await navigate(count, 'next', 1);
-  await checkClose(page, shot(1) + ' .close');
+  await checkIcon(page, shot(1) + ' .close');
+  await checkIcon(page, shot(1) + ' .prev', -1);
+  await checkIcon(page, shot(1) + ' .next', 1);
   await navigate(1, 'prev', count);
   await close(count);
 
@@ -419,7 +429,7 @@ async function check(page, width) {
         await checkSwipe(browser, 'slideshow');
       }
       await slideshow(browser, process.argv[2]);
-      await favourites(browser, process.argv[2], process.argv.includes('--exif'));
+      await favourites(browser, process.argv[2], process.argv.includes('--exif'), checkIcon);
       if (previews) await checkShared(browser);
       if (engine !== firefox) await checkLetterbox(browser);
       for (const width of [390, 1440]) {

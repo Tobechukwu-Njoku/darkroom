@@ -201,7 +201,7 @@ impl<'a> Photo<'a> {
                 }))
                 div.controls {
                     @if count > 1 {
-                        a.prev href={"#" (&prev.id)} aria-label="Previous photograph" { "‹" }
+                        a.prev href={"#" (&prev.id)} aria-label="Previous photograph" { (chevron()) }
                     }
                     div.legend {
                         span { (n) " / " (count) }
@@ -213,7 +213,7 @@ impl<'a> Photo<'a> {
                         }
                     }
                     @if count > 1 {
-                        a.next href={"#" (&next.id)} aria-label="Next photograph" { "›" }
+                        a.next href={"#" (&next.id)} aria-label="Next photograph" { (chevron()) }
                     }
                     div.photo-actions {
                         a.permalink href={
@@ -234,6 +234,15 @@ impl<'a> Photo<'a> {
                     }
                 }
             }
+        }
+    }
+}
+
+fn chevron() -> Html {
+    html! {
+        svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="none"
+            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" {
+            path d="M6 2 14 10 6 18" {}
         }
     }
 }
