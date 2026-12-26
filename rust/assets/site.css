@@ -547,9 +547,16 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
 /* The next slide's scroll timeline may still be hiding its controls
    when fragment navigation hands keyboard focus to Pause. */
 .play[aria-label="Pause slideshow"] { visibility: visible; }
-/* Leave the slide geometry, margin link and keyboard Pause in place.
-   Slide changes are instant. Only fade the chrome when motion is welcome. */
-.viewer.idle :is(.close, .controls > a, .photo-actions, .legend > :not(.play), .play:not(:focus-visible)) {
+/* Opacity on Close would raise its full-slide backdrop above the photo
+   and intercept zoom gestures. Fade only the rim, fill and X strokes. */
+.viewer.idle .close {
+  color: transparent;
+  background-color: transparent;
+  border-color: transparent;
+  transition: color .2s, background-color .2s, border-color .2s;
+}
+/* Leave the slide geometry and keyboard Pause in place. */
+.viewer.idle :is(.controls > a, .photo-actions, .legend > :not(.play), .play:not(:focus-visible)) {
   opacity: 0;
   transition: opacity .2s;
 }

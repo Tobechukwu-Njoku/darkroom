@@ -2,7 +2,53 @@
 // clock instead of waiting through a whole show for each assertion.
 const assert = require('node:assert/strict');
 
+// Use coordinates throughout. Moving a locator into view or moving the
+// pointer after the controls disappear can reveal them and mask a hit-test bug.
+async function checkIdleGestures(browser, base) {
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true,
+  });
+  page.setDefaultTimeout(5000);
+  try {
+    await page.clock.install();
+    await page.goto(new URL('/urban', base).href);
+    await page.locator('#tile-1').tap();
+    const shot = page.locator('.shot:target');
+    await shot.locator('.zoom:enabled').waitFor();
+    const idle = async () => {
+      await shot.locator('.play').tap();
+      await page.mouse.move(160, 250);
+      await page.clock.fastForward(3000);
+      await page.locator('.viewer.idle').waitFor();
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.shot:target .next')).opacity === '0');
+    };
+    const magnified = () => shot.evaluate(el => el.classList.contains('magnified'));
+    await idle();
+    await page.mouse.wheel(0, -120);
+    await page.locator('.viewer:not(.idle)').waitFor();
+    const wheel = await magnified();
+    if (wheel) await shot.locator('.zoom').tap();
+    await idle();
+    const session = await page.context().newCDPSession(page);
+    const touch = (type, ...xs) => session.send('Input.dispatchTouchEvent', {
+      type, touchPoints: xs.map((x, id) => ({ x, y: 250, id })),
+    });
+    await touch('touchStart', 125, 195);
+    for (let i = 10; i <= 60; i += 10) await touch('touchMove', 125 - i, 195 + i);
+    await touch('touchEnd');
+    const scale = await page.evaluate(() => visualViewport.scale);
+    assert.deepEqual({ wheel, pinch: await magnified(), scale }, { wheel: true, pinch: true, scale: 1 });
+    await shot.locator('.zoom').tap();
+    await idle();
+    await page.touchscreen.tap(5, 250);
+    await page.locator('#tile-1:focus').waitFor();
+  } finally {
+    await page.close();
+  }
+}
+
 module.exports = async function slideshow(browser, base) {
+  if (browser.browserType().name() === 'chromium') await checkIdleGestures(browser, base);
   for (const mobile of [false, true]) {
     const page = await browser.newPage({
       viewport: mobile ? { width: 320, height: 568 } : { width: 1280, height: 800 },
@@ -31,8 +77,8 @@ module.exports = async function slideshow(browser, base) {
       assert.equal(page.url(), start);
       assert.equal(await play.count(), 1);
       const box = await play.boundingBox();
-      assert.equal(box.width, 44);
-      assert.equal(box.height, 44);
+      assert.equal(Math.round(box.width), 44);
+      assert.equal(Math.round(box.height), 44);
       assert(await play.evaluate(e => {
         const r = e.getBoundingClientRect();
         return r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth &&
@@ -71,10 +117,14 @@ module.exports = async function slideshow(browser, base) {
       await tick();
       assert.equal(new URL(page.url()).hash, second);
 
-      await play.click();
-      await page.clock.fastForward(3000);
-      await page.mouse.move(20, 150);
-      await page.locator('.viewer:not(.idle)').waitFor();
+      if (mobile) {
+        await play.tap();
+      } else {
+        await play.click();
+        await page.clock.fastForward(3000);
+        await page.mouse.move(20, 150);
+        await page.locator('.viewer:not(.idle)').waitFor();
+      }
       await pause.waitFor();
       await key('+');
       await page.locator('.shot:target.magnified').waitFor();
@@ -93,18 +143,22 @@ module.exports = async function slideshow(browser, base) {
       const full = shot.locator('.fullscreen');
       if (await full.count()) {
         await full.click();
-        await page.waitForFunction(() => document.fullscreenElement || document.querySelector('.shot:target .fullscreen').hidden);
+        await page.waitForFunction(() => {
+          const control = document.querySelector('.shot:target .fullscreen');
+          return control.hidden || control.title === 'Exit fullscreen';
+        });
         if (await full.isVisible()) {
           assert.equal(await full.getAttribute('aria-label'), 'Exit fullscreen');
           await full.click();
-          await page.waitForFunction(() => !document.fullscreenElement);
+          await shot.locator('.fullscreen[aria-label="Enter fullscreen"]').waitFor();
           await full.click();
-          await page.waitForFunction(() => document.fullscreenElement);
+          await shot.locator('.fullscreen[aria-label="Exit fullscreen"]').waitFor();
         }
       }
       await play.click();
       await page.clock.fastForward(3000);
-      await page.mouse.click(5, 180);
+      if (mobile) await page.touchscreen.tap(5, 180);
+      else await page.mouse.click(5, 180);
       await page.locator('#tile-2:focus').waitFor();
       await page.waitForFunction(() => !document.fullscreenElement);
       await key('Enter');

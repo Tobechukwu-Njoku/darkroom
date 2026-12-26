@@ -335,6 +335,8 @@
   document.addEventListener('fullscreenchange', () => {
     pause();
     const full = document.fullscreenElement === viewer;
+    // Close navigates to a tile that is inert until fullscreen ends.
+    if (!full) document.querySelector('.frame:target')?.focus();
     for (const control of viewer.querySelectorAll('.fullscreen')) {
       setLabel(control, full ? 'Exit fullscreen' : 'Enter fullscreen');
     }
