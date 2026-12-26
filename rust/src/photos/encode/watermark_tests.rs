@@ -174,6 +174,55 @@ async fn protected_gallery_previews_and_zoom_only_serve_marked_pixels() -> io::R
 }
 
 #[tokio::test]
+async fn protected_home_and_navigation_follow_the_first_ready_gallery() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut env = Env::empty();
+    env.set("PROTECT_ORIGINALS", "true")
+        .set("GALLERIES", "featured,film")
+        .set("SHOW_PLACEHOLDERS", "false");
+    fs::create_dir(root.path().join("config"))?;
+    fs::write(
+        root.path().join("config/watermark.png"),
+        solid(12, 12, [255, 0, 0, 255]),
+    )?;
+    fs::create_dir_all(root.path().join("photos/featured"))?;
+    fs::create_dir_all(root.path().join("photos/film"))?;
+    fs::write(
+        root.path().join("photos/featured/a.avif"),
+        include_bytes!("../../../tests/fixtures/wide.avif"),
+    )?;
+    fs::write(
+        root.path().join("photos/film/b.jpg"),
+        include_bytes!("../../../tests/fixtures/wide.jpeg"),
+    )?;
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let empty = get(&app, "/", StatusCode::OK).await;
+    assert!(String::from_utf8_lossy(&empty).contains("href=\"/featured\""));
+    let library = Library::scan(&cfg, None, None)?;
+    job(&library, "film/b.jpg", 400, "webp").run(&library)?;
+    state.refresh(&cfg, content.clone(), 2026)?;
+    let warm = router_with(AppState::new(&cfg, content, 2026)?);
+    for site in [&app, &warm] {
+        let home = get(site, "/", StatusCode::OK).await;
+        assert_eq!(home, get(site, "/film", StatusCode::OK).await);
+        let html = String::from_utf8_lossy(&home);
+        assert!(html.contains("images/film/b.jpg"));
+        assert!(html.contains("href=\"/film\" aria-current=\"page\""));
+        assert!(!html.contains("href=\"/featured\""));
+        get(site, "/featured", StatusCode::NOT_FOUND).await;
+        get(
+            site,
+            "/images/featured/a.avif?original",
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn protected_small_webp_needs_its_own_marked_copy() -> io::Result<()> {
     let root = tempfile::tempdir()?;
     let mut env = Env::empty();

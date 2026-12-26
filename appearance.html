@@ -14,15 +14,18 @@
   <header class="top">
     <h1><img src="assets/icon.png" alt="" width="32" height="32"> Darkroom <span>Appearance</span></h1>
     <div class="actions">
-      <button id="reset">Reset</button>
+      <button id="reset" aria-describedby="protection">Reset</button>
       <button id="import">Import</button>
       <input type="file" id="settings" accept=".json,application/json" hidden>
-      <button id="download">
+      <button id="download" aria-describedby="protection">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
         Download appearance.json
       </button>
     </div>
   </header>
+  <p id="protection"><strong>Protecting originals?</strong> Downloads omit watermark settings and original protection.
+    Replacing or removing your settings file can make originals public. Keep <code>PROTECT_ORIGINALS=true</code>
+    in your site’s environment and copy your watermark settings into the new file before replacing it.</p>
   <p id="notice" role="status">Extract the whole ZIP, keep the folders together and enable JavaScript to open this editor.</p>
   <main>
     <section class="preview" aria-label="Live preview">
@@ -85,9 +88,9 @@
           <ol>
             <li>Download <code>appearance.json</code>. Put it beside <code>content.json</code> in your site's config folder (mounted at <code>/config</code> in Docker). Keep the exact filename.</li>
             <li>For a logo, copy <code>logo.png</code> separately to the same folder. The entire PNG becomes public, including metadata. Use a small transparent image.</li>
-            <li>Clear matching environment overrides, including any sample <code>TYPOGRAPHY</code>. They take priority over the file. Restart Darkroom or recreate your container after environment changes.</li>
+            <li>Clear only the font, theme or size overrides you want the file to control, such as the sample <code>TYPOGRAPHY</code>. Keep <code>PROTECT_ORIGINALS=true</code> and any watermark overrides. Restart Darkroom or recreate your container after environment changes.</li>
           </ol>
-          <p>Import a file to edit it again. Reset only clears the editor. To restore site defaults remove both files, clear overrides and restart.</p>
+          <p>Reset only clears the editor. To restore site defaults, remove just the appearance choices you want to reset. Keep <code>protectOriginals</code>, your watermark settings and <code>watermark.png</code> in place.</p>
         </details>
         <p id="storage"></p>
       </div>

@@ -212,10 +212,11 @@ dark theme, Inter and the original spacing and corners for each gallery.
 
 ### Preview changes offline
 
-The editor supports fonts, colours, sizes and spacing. Set [watermarks and
-original protection](#watermarks-and-original-protection) separately. If you
-use those settings, keep them in the environment or add them back to each
-download before replacing your site’s file.
+**Protecting originals?** The editor cannot import or export [watermark and
+protection settings](#watermarks-and-original-protection). Replacing or deleting
+`appearance.json` can make originals public. Keep `PROTECT_ORIGINALS=true` in
+the environment and copy your watermark settings into each download before
+replacing the file. Keep `watermark.png` in the config folder.
 
 1. On the project's GitHub page, choose **Code → Download ZIP**. Open your
    Downloads folder and extract the whole ZIP (on Windows, choose **Extract

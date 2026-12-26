@@ -169,7 +169,7 @@ pub(crate) struct Library {
 }
 
 impl Library {
-    pub(super) fn protected(&self) -> bool {
+    pub(crate) fn protected(&self) -> bool {
         self.watermark.as_ref().is_some_and(|m| m.protect)
     }
 

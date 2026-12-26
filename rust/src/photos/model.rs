@@ -52,7 +52,11 @@ impl Photos for Library {
         };
         let mut names: Vec<_> = entries
             .iter()
-            .filter(|(name, _)| self.photos.contains_key(&format!("{folder}/{name}")))
+            .filter(|(name, _)| {
+                self.photos
+                    .get(&format!("{folder}/{name}"))
+                    .is_some_and(|photo| !self.protected() || self.displayable(photo))
+            })
             .map(|(name, _)| name.clone())
             .collect();
         let order = DirPhotos::with_locale(&self.root, self.locale.as_deref());

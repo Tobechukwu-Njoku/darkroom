@@ -165,6 +165,39 @@ fn each_reader_finds_a_plausible_number_of_settings() {
 }
 
 #[test]
+fn offline_editor_warns_before_replacing_protection_settings() {
+    let html = read("appearance.html");
+    for button in ["download", "reset"] {
+        assert!(html.contains(&format!(r#"id="{button}" aria-describedby="protection""#)));
+    }
+    let warning = html
+        .split_once(r#"<p id="protection">"#)
+        .expect("warning")
+        .1
+        .split_once("</p>")
+        .expect("end")
+        .0;
+    for text in [
+        "omit watermark settings",
+        "make originals public",
+        "PROTECT_ORIGINALS=true",
+    ] {
+        assert!(warning.contains(text), "{text}");
+    }
+    assert!(!html.contains("remove both files, clear overrides"));
+    let editor = read("customiser/editor.js");
+    let download = editor
+        .split_once("byId('download').onclick")
+        .expect("download")
+        .1
+        .split_once("byId('reset').onclick")
+        .expect("reset")
+        .0;
+    assert!(download.contains("omits protection and watermark settings"));
+    assert!(download.contains("PROTECT_ORIGINALS=true"));
+}
+
+#[test]
 fn container_and_proxy_settings_are_documented() {
     let found = sets();
     for name in [
