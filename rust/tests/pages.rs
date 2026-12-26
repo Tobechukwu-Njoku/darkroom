@@ -292,10 +292,13 @@ async fn shell_and_gallery_contents_are_in_the_document() {
             .text()
             .contains("loading=\"lazy\"")
     );
-    let form = get(&app, "/contact").await;
-    assert!(form.text().contains("method=\"post\""));
-    assert!(form.text().contains("aria-hidden=\"true\""));
-    assert!(!form.text().contains("disabled"));
+    let contact = get(&app, "/contact").await;
+    // The shared stylesheet also contains :disabled selectors.
+    let (_, form) = contact.text().split_once("<form ").expect("contact form");
+    let (form, _) = form.split_once("</form>").expect("closing form tag");
+    assert!(form.contains("method=\"post\""));
+    assert!(form.contains("aria-hidden=\"true\""));
+    assert!(!form.contains("disabled"));
     assert!(get(&app, "/thanks").await.text().contains("Thank you"));
 }
 
