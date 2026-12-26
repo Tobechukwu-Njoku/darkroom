@@ -278,6 +278,43 @@ mod tests {
         data.into_inner()
     }
 
+    // Keep the responsive ladder deterministic without running background
+    // jobs while the browsers are selecting sources.
+    #[tokio::test]
+    #[ignore = "requires Node, Playwright and its browsers"]
+    async fn viewer_zoom_browsers() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (cfg, content) = crate::startup_at(&Env::empty(), dir.path()).expect("config");
+        let film = cfg.photos_dir.join("film");
+        fs::create_dir_all(&film)?;
+        let solid = |w, h| RgbaImage::from_pixel(w, h, Rgba([100, 80, 40, 255]));
+        let original = png(&solid(3000, 2000));
+        fs::write(film.join("1 blue.png"), &original)?;
+        fs::write(film.join("2.png"), &original)?;
+        fs::write(film.join("3.png"), png(&solid(4500, 3000)))?;
+        fs::write(film.join("4.png"), &original)?;
+        let library = Library::scan(&cfg, None, None)?;
+        for w in [400, 800] {
+            let bytes = encode(&solid(w, (w * 2 + 1) / 3), "webp")?;
+            for file in ["film/1 blue.png", "film/2.png", "film/3.png"] {
+                manifest::publish(&library, file, w, "webp", &bytes)?;
+            }
+        }
+        let app = crate::router_with(crate::AppState::new(&cfg, content, 2026)?);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let status = tokio::task::spawn_blocking(move || {
+            std::process::Command::new("node")
+                .args(["tests/zoom.cjs", &url])
+                .status()
+        })
+        .await?;
+        server.abort();
+        assert!(status?.success());
+        Ok(())
+    }
+
     fn fixture(width: u32, height: u32, orientation: u8) -> Photo {
         Photo {
             source: Stamp::read(&tempfile::tempfile().expect("file")).expect("stamp"),

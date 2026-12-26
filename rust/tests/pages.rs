@@ -56,7 +56,7 @@ async fn request(app: &Router, method: &str, path: &str, fields: &[(&str, &str)]
     let body = body.collect().await.expect("body").to_bytes();
     assert_eq!(
         parts.headers[header::CONTENT_SECURITY_POLICY],
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules' 'sha256-L0Z/nFwduOPTPCubysL0PUH46EsXdAmyHHzz5SYrSDY='; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     );
     assert_eq!(parts.headers[header::X_FRAME_OPTIONS], "DENY");
     assert_eq!(parts.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
@@ -292,10 +292,13 @@ async fn shell_and_gallery_contents_are_in_the_document() {
             .text()
             .contains("loading=\"lazy\"")
     );
-    let form = get(&app, "/contact").await;
-    assert!(form.text().contains("method=\"post\""));
-    assert!(form.text().contains("aria-hidden=\"true\""));
-    assert!(!form.text().contains("disabled"));
+    let contact = get(&app, "/contact").await;
+    // The shared stylesheet also contains :disabled selectors.
+    let (_, form) = contact.text().split_once("<form ").expect("contact form");
+    let (form, _) = form.split_once("</form>").expect("closing form tag");
+    assert!(form.contains("method=\"post\""));
+    assert!(form.contains("aria-hidden=\"true\""));
+    assert!(!form.contains("disabled"));
     assert!(get(&app, "/thanks").await.text().contains("Thank you"));
 }
 
@@ -594,7 +597,7 @@ async fn about_escapes_unknown_social_labels_and_omits_empty_lists() {
 }
 
 /// Stable HTML covering the shell, escaping, complete configured photo list and form semantics.
-/// Exclude only the bundled stylesheet. Regenerate with `UPDATE_GOLDEN=1 cargo test --test pages`.
+/// Exclude bundled assets. Regenerate with `UPDATE_GOLDEN=1 cargo test --test pages`.
 #[tokio::test]
 async fn static_page_goldens() {
     let root = tempfile::tempdir().expect("root");
@@ -618,7 +621,9 @@ async fn static_page_goldens() {
         let page = get(&app, &format!("/{id}")).await;
         let (start, rest) = page.text().split_once("<style>").expect("inline CSS");
         let (_, end) = rest.split_once("</style>").expect("style end");
-        let html = format!("{start}<style>/* bundled CSS */</style>{end}\n").replace("><", ">\n<");
+        let html = format!("{start}<style>/* bundled CSS */</style>{end}\n")
+            .replace(include_str!("../assets/zoom.js"), "/* bundled zoom */")
+            .replace("><", ">\n<");
         let path = format!("tests/golden/{id}.html");
         if std::env::var_os("UPDATE_GOLDEN").is_some() {
             std::fs::write(&path, &html).expect("write golden");
