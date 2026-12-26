@@ -363,7 +363,7 @@ body:has(:popover-open) { overflow: hidden; }
 
 .ph { position: relative; min-width: 0; margin: 0; }
 .frame { display: block; position: relative; }
-.frame:focus-visible { outline-offset: -4px; box-shadow: 0 0 0 3px #060608; z-index: 1; }
+.frame:focus-visible { border-radius: 0; outline-offset: -4px; box-shadow: 0 0 0 3px #060608; z-index: 1; }
 .frame img { width: 100%; height: auto; aspect-ratio: var(--r); object-fit: contain; }
 .ph__tag {
   position: absolute;

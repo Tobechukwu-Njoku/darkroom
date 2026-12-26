@@ -82,6 +82,17 @@ async function check(browser, layout, width, javaScriptEnabled) {
   });
   assert.equal(src, expected);
   assert.deepEqual(requests.filter(url => new URL(url).pathname === new URL(src).pathname), [src]);
+  if (layout === 'featured' && width === 390) {
+    // A rounded focus ring on the link can exclude its corners from hit testing.
+    await page.locator('.skip').focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    const tile = page.locator('#tile-1:focus-visible');
+    await tile.waitFor({ timeout: 5000 });
+    const { x, y } = await tile.boundingBox();
+    await page.mouse.click(x + 1, y + 1);
+    await page.locator('#shot-1:target').waitFor({ timeout: 5000 });
+  }
   if (layout === 'landscape' && width === 390) await checkViewer(page);
   await page.close();
 }
