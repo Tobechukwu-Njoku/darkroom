@@ -118,7 +118,8 @@
     const shot = visible();
     if (!shot) return;
     if (active && active.shot !== shot) leave();
-    if (scale <= 1) return fitPhoto();
+    // Balanced keyboard steps can round to just above 1 and trap the arrow keys.
+    if (scale <= 1 + 1e-12) return fitPhoto();
     if (!active) {
       const img = shot.querySelector('img');
       const fit = img.getBoundingClientRect();

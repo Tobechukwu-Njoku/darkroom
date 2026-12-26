@@ -79,6 +79,25 @@ async function checkMouse(browser) {
   await page.close();
 }
 
+async function checkKeyboard(browser) {
+  const { page } = await open(browser, { width: 1100, height: 320 });
+  const button = page.locator(zoom);
+  await page.keyboard.press('+');
+  await page.keyboard.press('+');
+  assert.equal(await button.getAttribute('aria-label'), 'Reset photo zoom');
+  await page.keyboard.press('-');
+  await page.keyboard.press('-');
+  assert.equal(await button.getAttribute('aria-label'), 'Zoom in on photo');
+  assert.equal(await page.locator('.magnified').count(), 0);
+  // Browsers with scroll-driven controls use native arrow navigation at fit.
+  if (await page.evaluate(() =>
+    CSS.supports('view-timeline: --photo x') && CSS.supports('animation-timeline: --photo'))) {
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => Math.abs(document.querySelector('#shot-2').getBoundingClientRect().x) < 1);
+  }
+  await page.close();
+}
+
 async function checkLoading(browser) {
   const { page, requests } = await open(browser, { width: 390, height: 780 });
   const original = await page.locator(image).evaluate(e => e.src);
@@ -246,7 +265,7 @@ async function checkTouch(browser) {
   for (const engine of [chromium, firefox, webkit]) {
     const browser = await engine.launch();
     try {
-      for (const check of [checkMouse, checkLoading, checkSlowFit, ...(engine === chromium ? [checkTouch] : [])]) {
+      for (const check of [checkMouse, checkKeyboard, checkLoading, checkSlowFit, ...(engine === chromium ? [checkTouch] : [])]) {
         try {
           await check(browser);
         } catch (error) {
