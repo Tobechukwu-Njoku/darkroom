@@ -110,7 +110,7 @@ fn chunks(
                     if bytes[20 + data as usize..20 + len as usize]
                         .iter()
                         .all(|b| *b == 0)
-                        || !decodes(&bytes, size)
+                        || decode(&bytes, size, false).is_none()
                     {
                         return None;
                     }
@@ -137,38 +137,93 @@ thread_local! {
     pub(super) static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub(super) fn valid(bytes: &[u8], expected: (u32, u32)) -> bool {
-    #[cfg(test)]
-    CHECKS.set(CHECKS.get() + 1);
-    matches!(expected, (1..=2400, 1..=2400)) && decodes(bytes, expected)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Decoded {
+    pub tint: Option<[u8; 3]>,
 }
 
-fn decodes(bytes: &[u8], expected: (u32, u32)) -> bool {
-    if frame(bytes) != Some(expected) {
-        return false;
+pub(super) fn validate(bytes: &[u8], expected: (u32, u32), sample: bool) -> Option<Decoded> {
+    #[cfg(test)]
+    CHECKS.set(CHECKS.get() + 1);
+    if !matches!(expected, (1..=2400, 1..=2400)) {
+        return None;
     }
-    let Ok(mut decoder) = WebPDecoder::new(Cursor::new(bytes)) else {
-        return false;
-    };
+    decode(bytes, expected, sample)
+}
+
+fn decode(bytes: &[u8], expected: (u32, u32), sample: bool) -> Option<Decoded> {
+    if frame(bytes) != Some(expected) {
+        return None;
+    }
+    let mut decoder = WebPDecoder::new(Cursor::new(bytes)).ok()?;
     if decoder.is_animated() || decoder.dimensions() != expected {
-        return false;
+        return None;
     }
     // A single lossy chunk needs the same complete VP8 decode but no
     // upsampling or RGB output buffer. Extended images may also carry alpha.
-    if &bytes[12..16] == b"VP8 " {
+    if !sample && &bytes[12..16] == b"VP8 " {
         let len = u32::from_le_bytes(bytes[16..20].try_into().expect("checked chunk")) as usize;
         if bytes.len() - 20 == len + len % 2 {
-            return Vp8Decoder::decode_frame(&bytes[20..20 + len]).is_ok_and(|frame| {
-                frame.keyframe
-                    && frame.for_display
-                    && (u32::from(frame.width), u32::from(frame.height)) == expected
-            });
+            let frame = Vp8Decoder::decode_frame(&bytes[20..20 + len]).ok()?;
+            return (frame.keyframe
+                && frame.for_display
+                && (u32::from(frame.width), u32::from(frame.height)) == expected)
+                .then_some(Decoded { tint: None });
         }
     }
-    let Some(length) = decoder.output_buffer_size() else {
-        return false;
+    let mut pixels = vec![0; decoder.output_buffer_size()?];
+    decoder.read_image(&mut pixels).ok()?;
+    let channels = if decoder.has_alpha() { 4 } else { 3 };
+    Some(Decoded {
+        tint: if sample {
+            tint(&pixels, expected, channels)
+        } else {
+            None
+        },
+    })
+}
+
+// Sample cell centres on at most a 32 × 32 grid. Ignore hidden colour in
+// transparent pixels and reject nearly neutral averages (including codec noise).
+fn tint(pixels: &[u8], (width, height): (u32, u32), channels: usize) -> Option<[u8; 3]> {
+    let centres = |n: u32| {
+        let cells = n.min(32);
+        (0..cells).map(move |i| (2 * i + 1) * n / (2 * cells))
     };
-    decoder.read_image(&mut vec![0; length]).is_ok()
+    let mut sum = [0_u32; 3];
+    let mut count = 0;
+    for y in centres(height) {
+        for x in centres(width) {
+            let offset = (y * width + x) as usize * channels;
+            let pixel = pixels.get(offset..offset + channels)?;
+            if channels == 4 && pixel[3] < 224 {
+                continue;
+            }
+            for (total, &value) in sum.iter_mut().zip(pixel) {
+                *total += u32::from(value);
+            }
+            count += 1;
+        }
+    }
+    let [r, g, b] = sum;
+    let low = r.min(g).min(b);
+    let spread = r.max(g).max(b) - low;
+    if count == 0 || spread < 12 * count {
+        return None;
+    }
+    Some(sum.map(|v| u8::try_from((v - low) * 255 / spread).expect("normalised channel")))
+}
+
+#[cfg(test)]
+#[test]
+fn tint_ignores_transparency_noise_and_balanced_colour() {
+    assert_eq!(tint(&[255, 0, 0, 0], (1, 1), 4), None);
+    assert_eq!(tint(&[98, 104, 100], (1, 1), 3), None);
+    assert_eq!(tint(&[255, 0, 0, 0, 255, 255], (2, 1), 3), None);
+    assert_eq!(
+        tint(&[255, 0, 0, 0, 40, 120, 200, 255], (1, 2), 4),
+        Some([0, 127, 255])
+    );
 }
 
 fn frame(mut data: &[u8]) -> Option<(u32, u32)> {

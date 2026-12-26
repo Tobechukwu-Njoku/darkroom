@@ -223,7 +223,7 @@ dark theme, Inter and the original spacing and corners for each gallery.
 | File setting | Environment override | Default | What you can choose |
 |---|---|---|---|
 | `typography` | `TYPOGRAPHY` | `modern` | Any [font pair below](#choosing-fonts) |
-| `theme` | `THEME` | `classic` | Classic dark, or a tinted dark theme with blue (`ocean`), green (`forest`) or warm (`ember`) accents |
+| `theme` | `THEME` | `classic` | Classic dark, automatic colour from each gallery cover (`auto`), or fixed blue (`ocean`), green (`forest`) or warm (`ember`) accents |
 | `cornerRadius` | `CORNER_RADIUS` | 10–18 by layout | 0–32 pixels, with 0 for square. Film and the viewer always stay square |
 | `gallerySpacing` | `GALLERY_SPACING` | Varies by layout | 4–32 pixels between tiles. Isolated photos keep extra breathing room |
 | `nameSize` | `NAME_SIZE` | Responsive | 16–36 pixels for your name in the header |
@@ -235,6 +235,17 @@ takes precedence over a local `.env`. Remove the sample `TYPOGRAPHY: gallery`
 from Compose or clear **Typography** in Unraid to let the file choose your fonts.
 Invalid theme or size overrides in the environment give a warning and are ignored.
 An unknown environment font preset selects Modern.
+
+To match each gallery to its photos, put `{"theme":"auto"}` in `appearance.json`
+or set `THEME=auto`, then restart. Darkroom uses the same cover you see on the
+site map to tint the background, glass panels and accents. When the cover
+changes, reload the page after Darkroom finishes preparing the preview.
+The photos stay unchanged and the full-screen viewer stays neutral.
+
+Other pages and empty galleries use neutral dark colours. You’ll also see
+these while the cover’s small WebP preview is missing or if its colours
+average to grey. A small original that needs no resized copy, a GIF or
+an AVIF may have no preview. You can always choose a fixed theme instead.
 
 Use a regular JSON file up to 16 KiB. Darkroom checks the whole file on startup,
 including overridden fields. Unknown or repeated keys, invalid values and
