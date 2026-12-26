@@ -172,6 +172,7 @@ async fn only_rendered_local_photos_reach_the_image_map() -> std::io::Result<()>
     )?;
     let mut env = Env::empty();
     env.set("PUBLIC_URL", "https://portfolio.example")
+        .set("TYPOGRAPHY", "gallery")
         .set("ABOUT_BIO", "Film & wildlife");
     let (cfg, content) = startup_at(&env, root.path()).expect("config");
     let app = router_with(AppState::new(&cfg, content, 2026)?);
@@ -247,6 +248,9 @@ async fn check_curated_cards(app: &axum::Router, html: &str, image: &str) {
     ] {
         let selected = get(app, path).await;
         let head = selected.text().split_once("</head>").expect("head").0;
+        assert!(head.contains("--heading: 'Cormorant Garamond'"));
+        assert_eq!(head.matches(r#"as="font""#).count(), 2);
+        assert!(head.contains(r#"rel="preload" href="/assets/cormorant-garamond."#));
         assert!(head.contains(&format!(r#"property="og:image" content="{image}""#)));
         assert!(head.contains(&format!(
             r#"name="twitter:description" content="{description}""#
