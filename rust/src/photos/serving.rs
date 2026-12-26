@@ -140,11 +140,18 @@ impl Library {
         let stamp = Stamp::read(&file).ok()?;
         // A direct link can arrive before the debounce timer fires. Never
         // serve stale derivatives or return 304 for the previous occupant.
-        let variants = self
-            .photos
-            .get(path)
-            .filter(|photo| photo.source == stamp)
-            .map_or(&[][..], |photo| photo.variants.as_slice());
+        let published = self.photos.get(path).filter(|photo| photo.source == stamp);
+        // A stale page can request the previous occupant before or after
+        // discovery catches up. Check the appended ID before any fallback,
+        // including when a curated URL already contained a query.
+        if let Some((_, expected)) = url::form_urlencoded::parse(query.as_bytes())
+            .filter(|(key, _)| key == "photo")
+            .last()
+            && published.is_none_or(|photo| photo.id != expected)
+        {
+            return None;
+        }
+        let variants = published.map_or(&[][..], |photo| photo.variants.as_slice());
         let w = snapped(query);
         let param = |name: &str| {
             url::form_urlencoded::parse(query.as_bytes())

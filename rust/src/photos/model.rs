@@ -15,6 +15,18 @@ pub(crate) fn encoded(path: &str) -> String {
         .join("/")
 }
 
+// Bundled tiles have no file stamp. Use their logical source before
+// the template adds an asset version to the URL.
+pub(crate) fn photo_id(tile: &Value) -> String {
+    tile["photoId"].as_str().map_or_else(
+        || {
+            let src = tile["src"].as_str().expect("validated photo");
+            super::manifest::digest(src.as_bytes())[..32].to_owned()
+        },
+        str::to_owned,
+    )
+}
+
 fn local_path(src: &str) -> ImageRoute {
     // Resolve dot segments exactly as the browser does for the root-relative
     // path emitted by the template. Never accept a new scheme or authority.
@@ -120,11 +132,10 @@ impl Library {
             // even when scanning for additional photos is disabled.
             let mut configured = HashSet::new();
             for photo in &mut *photos {
-                // This field belongs only to the rendering snapshot.
-                photo
-                    .as_object_mut()
-                    .expect("validated photo")
-                    .remove("sources");
+                // Only discovery supplies these rendering fields.
+                let fields = photo.as_object_mut().expect("validated photo");
+                fields.remove("sources");
+                fields.remove("photoId");
             }
             photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
                 ImageRoute::Other => true,
@@ -133,6 +144,7 @@ impl Library {
                     let source = &self.photos[&path];
                     photo["w"] = json!(source.width);
                     photo["h"] = json!(source.height);
+                    photo["photoId"] = json!(source.id);
                     photo["sources"] = source.sources(&path);
                     configured.insert(path);
                     true
@@ -149,7 +161,8 @@ impl Library {
                     continue;
                 }
                 let mut tile = json!({
-                    "src": format!("images/{}?v={}", encoded(&path), &photo.revision(&path)[..32]),
+                    "src": format!("images/{}?{}", encoded(&path), photo.version_query(&path)),
+                    "photoId": photo.id,
                     "sources": photo.sources(&path),
                     "w": photo.width,
                     "h": photo.height,
@@ -194,15 +207,19 @@ impl Library {
         let query = &url[url.find('?').unwrap_or(url.len())..];
         let sep = if query.is_empty() { '?' } else { '&' };
         *src = json!(format!(
-            "images/{}{query}{sep}v={}{fragment}",
+            "images/{}{query}{sep}{}{fragment}",
             encoded(path),
-            &photo.revision(path)[..32]
+            photo.version_query(path)
         ));
         route
     }
 }
 
 impl super::manifest::Photo {
+    fn version_query(&self, path: &str) -> String {
+        format!("v={}&photo={}", &self.revision(path)[..32], self.id)
+    }
+
     fn sources(&self, path: &str) -> Value {
         let mut sources = Vec::new();
         let widest = self
@@ -221,7 +238,10 @@ impl super::manifest::Photo {
                 // descriptors name real pixels and must be unique.
                 let width = self.fit(v.w).0;
                 if width > last {
-                    detail = format!("{url}?w={}&format={format}&hash={}", v.w, v.hash);
+                    detail = format!(
+                        "{url}?w={}&format={format}&hash={}&photo={}",
+                        v.w, v.hash, self.id
+                    );
                     candidates.push(format!("{detail} {width}w"));
                     last = width;
                 }
@@ -234,7 +254,7 @@ impl super::manifest::Photo {
             // For a source inside the largest box, the last step is the
             // original itself. A larger source still observes the height cap.
             if last < self.width && self.fit(2400) == (self.width, self.height) {
-                detail = format!("{url}?original&v={}", &self.revision(path)[..32]);
+                detail = format!("{url}?original&{}", self.version_query(path));
                 candidates.push(format!("{detail} {}w", self.width));
             }
             // Only encoded paths and verified hashes reach the viewer's CSS.
@@ -436,6 +456,7 @@ mod responsive_tests {
     fn ladder(width: u32, webp: u32, avif: u32) -> io::Result<Photo> {
         let mut photo = Photo {
             source: Stamp::read(&tempfile::tempfile()?)?,
+            id: "ab".repeat(16),
             width,
             height: 124,
             orientation: 1,

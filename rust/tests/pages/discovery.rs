@@ -69,6 +69,136 @@ fn hash(data: &[u8]) -> String {
     )
 }
 
+fn photo_link(html: &str, n: usize) -> &str {
+    html.split("class=\"permalink\" href=\"")
+        .nth(n)
+        .expect("photo link")
+        .split_once('"')
+        .expect("href")
+        .0
+}
+
+fn first_photo_id(html: &str) -> &str {
+    photo_link(html, 1).split_once("#photo-").expect("id").1
+}
+
+fn webp_url(url: &str, width: u32, bytes: &[u8], id: &str) -> String {
+    format!(
+        "{url}?w={width}&format=webp&hash={}&photo={id}",
+        hash(bytes)
+    )
+}
+
+fn viewer_src(html: &str) -> String {
+    html.split_once("class=\"viewer\"")
+        .expect("viewer")
+        .1
+        .split_once(" src=\"")
+        .expect("image")
+        .1
+        .split_once('"')
+        .expect("URL")
+        .0
+        .replace("&amp;", "&")
+}
+
+#[tokio::test]
+async fn renumbering_keeps_links_but_replacing_the_original_retires_them() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let heron = dir.join("01-heron.jpg");
+    let coast = dir.join("02-coast.avif");
+    fs::write(&heron, oriented(1))?;
+    fs::write(&coast, CROP)?;
+    let (_, state) = site(root.path());
+    let app = router_with(state.clone());
+    let first = get(&app, "/featured").await;
+    let renamed = dir.join("03-heron.jpg");
+    fs::rename(heron, &renamed)?;
+    refresh(root.path(), &state);
+    let next = get(&app, "/featured").await;
+    assert_eq!(photo_link(first.text(), 1), photo_link(next.text(), 2));
+    assert_eq!(photo_link(first.text(), 2), photo_link(next.text(), 1));
+    let src = viewer_src(next.text());
+    assert_eq!(get(&app, &src).await.body, CROP);
+
+    let replacement = root.path().join("new.avif");
+    fs::write(&replacement, TURN)?;
+    fs::rename(replacement, coast)?;
+    for reload in [false, true] {
+        if reload {
+            refresh(root.path(), &state);
+        }
+        assert_eq!(get(&app, &src).await.code, 404);
+        assert_eq!(get(&app, "/images/featured/02-coast.avif").await.body, TURN);
+    }
+    let replaced = get(&app, "/featured").await;
+    assert!(!replaced.text().contains(first_photo_id(next.text())));
+    assert_eq!(get(&app, &viewer_src(replaced.text())).await.body, TURN);
+
+    // A same-size edit can keep both the inode and the original mtime.
+    let modified = fs::metadata(&renamed)?.modified()?;
+    fs::write(&renamed, oriented(6))?;
+    fs::File::open(&renamed)?.set_modified(modified)?;
+    refresh(root.path(), &state);
+    let edited = get(&app, "/featured").await;
+    assert!(!edited.text().contains(first_photo_id(first.text())));
+    Ok(())
+}
+
+#[tokio::test]
+async fn links_follow_the_original_across_scanned_and_curated_orders() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let path = dir.join("2 #pier.jpg");
+    fs::write(&path, JPEG)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let first = get(&app, "/index.html").await;
+    let link = photo_link(first.text(), 1);
+    let id = link.strip_prefix("/featured#photo-").expect("gallery URL");
+    assert_eq!(id.len(), 32);
+    assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+
+    fs::write(dir.join("1.jpg"), JPEG)?;
+    refresh(root.path(), &state);
+    let reordered = get(&app, "/featured").await;
+    assert_ne!(photo_link(reordered.text(), 1), link);
+    assert_eq!(photo_link(reordered.text(), 2), link);
+
+    fs::create_dir_all(&cfg.config_dir)?;
+    fs::write(
+        cfg.content_json(),
+        r#"{"categories":[{
+        "id":"featured","layout":"film","title":"Coast","photos":[
+            {"src":"./images/featured/2%20%23pier.jpg?original","w":1,"h":1,"photoId":"fake"},
+            {"src":"images/featured/1.jpg","w":1,"h":1}
+        ]
+    }]}"#,
+    )?;
+    refresh(root.path(), &state);
+    let curated = get(&app, "/featured").await;
+    assert_eq!(photo_link(curated.text(), 1), link);
+    assert!(!curated.text().contains("fake"));
+
+    fs::remove_file(&path)?;
+    refresh(root.path(), &state);
+    let missing = get(&app, "/featured").await;
+    assert!(!missing.text().contains(id));
+    assert_eq!(
+        photo_link(missing.text(), 1),
+        photo_link(reordered.text(), 1)
+    );
+    fs::write(path, oriented(6))?;
+    refresh(root.path(), &state);
+    let replacement = get(&app, "/featured").await;
+    assert!(!replacement.text().contains(id));
+    assert_ne!(photo_link(replacement.text(), 1), link);
+    Ok(())
+}
+
 #[tokio::test]
 async fn listing_dimensions_and_orientations() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
@@ -520,6 +650,10 @@ async fn partial_ladder_survives_restart_and_never_requires_encoding() -> std::i
     assert_ne!(original.tag(), get(&app, "/").await.tag());
     let (_, warm) = site(root.path());
     let app = router_with(warm.clone());
+    let page = get(&app, "/").await;
+    let id = first_photo_id(page.text());
+    assert_eq!(id, first_photo_id(original.text()));
+    assert_eq!(get(&app, &viewer_src(page.text())).await.body, TALL);
     for (query, bytes) in [
         ("w=50", SMALL),
         ("w=400", SMALL),
@@ -566,16 +700,22 @@ async fn partial_ladder_survives_restart_and_never_requires_encoding() -> std::i
     fs::remove_file(&first)?;
     symlink(root.path().join("photos").join(path), &first)?;
     assert_eq!(get(&app, "/images/featured/tall.png?w=1").await.body, LARGE);
-    let expired_url = format!(
-        "/images/featured/tall.png?w=400&format=webp&hash={}",
-        hash(SMALL)
-    );
+    let expired_url = webp_url("/images/featured/tall.png", 400, SMALL, id);
+    assert!(page.text().contains(&expired_url.replace('&', "&amp;")));
     let fallback = get(&app, &expired_url).await;
     assert_eq!(fallback.body, LARGE);
     assert_eq!(fallback.headers["cache-control"], "no-store");
     let last = cfg.cache_dir.join(format!("v3-{key}-2000.webp"));
     fs::write(&last, vec![0; LARGE.len()])?;
     assert_eq!(get(&app, "/images/featured/tall.png?w=1").await.body, TALL);
+    assert_eq!(get(&app, &expired_url).await.body, TALL);
+    fs::write(
+        dir.join("tall.png"),
+        include_bytes!("../fixtures/rotated.png"),
+    )?;
+    assert_eq!(get(&app, &expired_url).await.code, 404);
+    refresh(root.path(), &warm);
+    assert_eq!(get(&app, &expired_url).await.code, 404);
     fs::remove_file(dir.join("tall.png"))?;
     refresh(root.path(), &warm);
     assert!(!last.exists());
@@ -829,19 +969,21 @@ async fn encoded_image_route_matches_curated_tile_preload_and_download() -> std:
         assert!(html.contains("<figcaption>Keep this</figcaption>"));
         assert!(html.contains(r#"alt="Hero" width="32" height="16""#));
         let prefix = "/images/featured/hero%20image.gif?w=400&amp;v=";
-        let (revision, _) = html
+        let (query, _) = html
             .split_once(prefix)
             .expect("normalized image URL")
             .1
             .split_once("#crop\"")
             .expect("fragment after revision");
+        let (revision, id) = query.split_once("&amp;photo=").expect("original ID");
+        assert_eq!(id, first_photo_id(html));
         assert_eq!(revision.len(), 32);
         assert!(revision.bytes().all(|b| b.is_ascii_hexdigit()));
-        let url = format!("{prefix}{revision}#crop");
+        let url = format!("{prefix}{query}#crop");
         assert!(html.contains(&format!(r#"rel="preload" as="image" href="{url}""#)));
         assert!(html.contains(&format!(r#"src="{url}""#)));
         assert_eq!(html.matches("hero%20image.gif").count(), 3);
-        let canonical = format!("/images/featured/hero%20image.gif?w=400&v={revision}");
+        let canonical = format!("/images/featured/hero%20image.gif?w=400&v={revision}&photo={id}");
         for path in ["/%69mages/featured/hero%20image.gif?w=400", &canonical] {
             let response = get(&app, path).await;
             assert_eq!(response.code, 200);
@@ -1158,8 +1300,9 @@ async fn check_curated_overwrite(
         wait_for(&app, "/images/featured/", "ready.txt").await;
         let initial = get(&app, "/").await;
         // The warm preload and both pictures share a typed candidate.
-        let candidate = format!("{url}?w=1600&amp;format=webp&amp;hash={} 32w", hash(data));
         let initial_html = initial.text();
+        let webp = webp_url(&url, 1600, data, first_photo_id(initial_html));
+        let candidate = format!("{} 32w", webp.replace('&', "&amp;"));
         let preload = format!("imagesrcset=\"{candidate}\"");
         let source = format!(" srcset=\"{candidate}\"");
         assert!(initial_html.contains(&preload));
@@ -1432,6 +1575,7 @@ async fn watcher_publishes_only_finished_variants_and_repairs_a_missing_rung() -
     wait_for(&app, "/", "format=avif").await;
     let page = get(&app, "/").await;
     assert_ne!(cold.tag(), page.tag());
+    assert_eq!(photo_link(cold.text(), 1), photo_link(page.text(), 1));
     assert_eq!(get(&app, "/healthz").await.code, 200);
     let html = page.text();
     assert!(html.contains(r#"as="image" type="image/avif""#));
@@ -1447,7 +1591,8 @@ async fn watcher_publishes_only_finished_variants_and_repairs_a_missing_rung() -
     for v in variants {
         let format = v["format"].as_str().expect("format");
         let hash = v["hash"].as_str().expect("hash");
-        let url = format!("/images/{path}?w=400&format={format}&hash={hash}");
+        let id = first_photo_id(html);
+        let url = format!("/images/{path}?w=400&format={format}&hash={hash}&photo={id}");
         assert!(html.contains(&format!("{} 400w", url.replace('&', "&amp;"))));
         let response = get(&app, &url).await;
         assert_eq!(response.headers["content-type"], format!("image/{format}"));
@@ -1483,6 +1628,8 @@ async fn watcher_publishes_only_finished_variants_and_repairs_a_missing_rung() -
     })
     .await
     .expect("background repair");
+    let repaired = get(&app, "/").await;
+    assert_eq!(photo_link(cold.text(), 1), photo_link(repaired.text(), 1));
     watch.abort();
     Ok(())
 }

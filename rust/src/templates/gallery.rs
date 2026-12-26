@@ -4,8 +4,8 @@ use maud::{Html, html};
 use serde_json::Value;
 
 use super::{items, original, picture, text};
-use crate::placeholders;
-use std::cell::OnceCell;
+use crate::{photos, placeholders};
+use std::{cell::OnceCell, collections::HashMap};
 
 // (minimum viewport width, CSS slot width), in ascending breakpoint order.
 // Both the preload scanner and picture use the same computed geometry.
@@ -59,6 +59,7 @@ mod book;
 struct Photo<'a> {
     data: &'a Value,
     n: usize,
+    id: String,
     ratio: f64,
     src: String,
     marked: bool,
@@ -66,11 +67,22 @@ struct Photo<'a> {
 }
 
 impl<'a> Photo<'a> {
-    fn new(data: &'a Value, index: usize, mark: bool) -> Self {
+    fn new(data: &'a Value, index: usize, mark: bool, seen: &mut HashMap<String, usize>) -> Self {
         let ratio = data["w"].as_f64().unwrap_or(1.) / data["h"].as_f64().unwrap_or(1.);
+        // Count repeats of the same source only, so inserting another
+        // photograph cannot shift its ID.
+        let key = photos::photo_id(data);
+        let occurrence = seen.entry(key.clone()).or_default();
+        *occurrence += 1;
+        let id = if *occurrence == 1 {
+            format!("photo-{key}")
+        } else {
+            format!("photo-{key}-{occurrence}")
+        };
         Self {
             data,
             n: index + 1,
+            id,
             ratio,
             src: original(data, "src"),
             sizes: OnceCell::new(),
@@ -88,7 +100,7 @@ impl<'a> Photo<'a> {
         let caption = text(self.data, "caption");
         html! {
             figure.ph style={"--r:" (self.ratio) ";" (style)} {
-                a.frame id={"tile-" (self.n)} href={"#shot-" (self.n)}
+                a.frame id={"tile-" (self.n)} href={"#" (&self.id)}
                     aria-label={"View photo " (self.n) @if !alt.is_empty() { ", " (alt) }} {
                     (picture(self.data, &attr, &html! {
                         img loading=(loading) src=(&self.src) alt=(alt) width=(self.data["w"]) height=(self.data["h"]);
@@ -101,10 +113,11 @@ impl<'a> Photo<'a> {
         }
     }
 
-    fn shot(&self, count: usize) -> Html {
+    fn shot(&self, gallery: &str, photos: &[Self]) -> Html {
+        let count = photos.len();
         let n = self.n;
-        let prev = if n == 1 { count } else { n - 1 };
-        let next = if n == count { 1 } else { n + 1 };
+        let prev = &photos[if n == 1 { count - 1 } else { n - 2 }];
+        let next = &photos[n % count];
         let caption = text(self.data, "caption");
         // Several gallery slots can share one SVG. Only its painted area
         // should intercept taps in the viewer.
@@ -127,7 +140,8 @@ impl<'a> Photo<'a> {
             }
         });
         html! {
-            div.shot id={"shot-" (n)} tabindex="-1" role="group" aria-label={"Photo " (n) " of " (count)} style={"--r:" (ratio)} {
+            div.shot id=(&self.id) tabindex="-1" role="group" aria-label={"Photo " (n) " of " (count)} style={"--r:" (ratio)} {
+                span.shot-alias id={"shot-" (n)} tabindex="-1" {}
                 a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" {
                     span.backdrop {}
                 }
@@ -136,15 +150,16 @@ impl<'a> Photo<'a> {
                 }))
                 div.controls {
                     @if count > 1 {
-                        a.prev href={"#shot-" (prev)} aria-label="Previous photograph" { "‹" }
+                        a.prev href={"#" (&prev.id)} aria-label="Previous photograph" { "‹" }
                     }
                     div.legend {
                         span { (n) " / " (count) }
                         @if !caption.is_empty() { p { (caption) } }
                     }
                     @if count > 1 {
-                        a.next href={"#shot-" (next)} aria-label="Next photograph" { "›" }
+                        a.next href={"#" (&next.id)} aria-label="Next photograph" { "›" }
                     }
+                    a.permalink href={"/" (gallery) "#" (&self.id)} { "Photo link" }
                 }
             }
         }
@@ -152,10 +167,11 @@ impl<'a> Photo<'a> {
 }
 
 pub(super) fn render(category: &Value, mark: bool) -> (Html, Html) {
+    let mut seen = HashMap::new();
     let photos: Vec<_> = items(category, "photos")
         .iter()
         .enumerate()
-        .map(|(i, p)| Photo::new(p, i, mark))
+        .map(|(i, p)| Photo::new(p, i, mark, &mut seen))
         .collect();
     let layout = text(category, "layout");
     let tiles = if layout == "film" {
@@ -170,7 +186,7 @@ pub(super) fn render(category: &Value, mark: bool) -> (Html, Html) {
             section.gallery aria-label={(text(category,"title")) " gallery"} { (tiles) }
             @if !photos.is_empty() {
                 div.viewer role="region" aria-label="Photo viewer" {
-                    @for photo in &photos { (photo.shot(photos.len())) }
+                    @for photo in &photos { (photo.shot(text(category, "id"), &photos)) }
                 }
             }
         },
@@ -243,7 +259,7 @@ mod tests {
     }
 
     fn markup(layout: &str, photos: &[Value]) -> String {
-        render(&json!({"layout":layout,"photos":photos}), true)
+        render(&json!({"id":"coast","layout":layout,"photos":photos}), true)
             .1
             .into_string()
     }
@@ -277,31 +293,34 @@ mod tests {
                     body.matches("class=\"next\"").count(),
                     if count > 1 { count } else { 0 }
                 );
+                let ids: Vec<_> = body
+                    .split("class=\"shot\" id=\"")
+                    .skip(1)
+                    .map(|shot| shot.split_once('"').expect("id").0)
+                    .collect();
+                assert_eq!(
+                    ids.iter().collect::<std::collections::HashSet<_>>().len(),
+                    count
+                );
                 let mut links = body.split("class=\"frame\" ").skip(1);
-                for n in 1..=count {
-                    assert!(
-                        links
-                            .next()
-                            .expect("tile")
-                            .starts_with(&format!("id=\"tile-{n}\" href=\"#shot-{n}\""))
-                    );
-                    let shot = body
-                        .split_once(&format!("id=\"shot-{n}\""))
-                        .expect("shot")
-                        .1;
-                    assert!(
-                        shot.split_once('>')
-                            .expect("group")
-                            .1
-                            .starts_with(&format!("<a class=\"close\" href=\"#tile-{n}\""))
-                    );
+                for (i, id) in ids.iter().enumerate() {
+                    let n = i + 1;
+                    let tile = links.next().expect("tile");
+                    assert!(tile.starts_with(&format!("id=\"tile-{n}\" href=\"#{id}\"")));
+                    let shot = body.split_once(&format!("id=\"{id}\"")).expect("shot").1;
+                    let shot = shot.split("class=\"shot\"").next().expect("group");
+                    assert!(shot.contains(&format!("id=\"shot-{n}\" tabindex=\"-1\"")));
+                    assert!(shot.contains(&format!("class=\"close\" href=\"#tile-{n}\"")));
+                    assert!(shot.contains(&format!("class=\"permalink\" href=\"/coast#{id}\"")));
                     assert!(shot.contains(&format!("<span>{n} / {count}</span>")));
+                    if count > 1 {
+                        let prev = ids[(i + count - 1) % count];
+                        let next = ids[n % count];
+                        assert!(shot.contains(&format!("class=\"prev\" href=\"#{prev}\"")));
+                        assert!(shot.contains(&format!("class=\"next\" href=\"#{next}\"")));
+                    }
                 }
                 assert!(links.next().is_none());
-                if count > 1 {
-                    assert!(body.contains(&format!("class=\"prev\" href=\"#shot-{count}\"")));
-                    assert!(body.contains("class=\"next\" href=\"#shot-1\""));
-                }
             }
         }
     }

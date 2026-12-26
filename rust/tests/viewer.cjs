@@ -3,6 +3,7 @@
 // Browser automation only. No script runs in the served document.
 const assert = require('node:assert/strict');
 const { chromium, firefox, webkit } = require('playwright');
+const shot = n => '.shot:has(> #shot-' + n + ')';
 
 // Measure the painted X inside the rim. A centred line box can still
 // leave a font's multiplication sign visibly below the centre.
@@ -45,15 +46,62 @@ async function checkLetterbox(browser) {
   try {
     await page.goto(new URL('/landscape', process.argv[2]).href);
     // The same suite also runs against sites with real photos.
-    if (!await page.locator('#shot-3 img[src^="/assets/tile-"]').count()) return;
+    if (!await page.locator(shot(3) + ' img[src^="/assets/tile-"]').count()) return;
     await page.locator('#tile-2').tap();
-    await page.locator('#shot-2 .next').tap();
-    await page.locator('#shot-3 .close').waitFor();
-    await page.locator('#shot-3 img').tap();
-    assert(await page.locator('#shot-3:target').isVisible());
+    await page.locator(shot(2) + ' .next').tap();
+    await page.locator(shot(3) + ' .close').waitFor();
+    await page.locator(shot(3) + ' img').tap();
+    assert(await page.locator(shot(3) + ':target').isVisible());
     await page.touchscreen.tap(206, 194);
     await page.locator('#tile-3:focus').waitFor({ timeout: 5000 });
     assert.equal(await page.locator('.viewer:visible').count(), 0);
+  } finally {
+    await page.close();
+  }
+}
+
+// A swipe changes the visible controls without changing :target. Activate
+// the link on that slide and then follow the copied URL in a fresh document.
+async function checkSwipe(browser) {
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, javaScriptEnabled: false,
+  });
+  page.setDefaultTimeout(5000);
+  try {
+    await page.goto(new URL('/urban', process.argv[2]).href);
+    await page.locator('#tile-1').tap();
+    await page.locator(shot(1) + ' .close').waitFor();
+    const start = page.url();
+    const session = await page.context().newCDPSession(page);
+    const touch = (type, x) => session.send('Input.dispatchTouchEvent', {
+      type, touchPoints: x ? [{ x, y: 230 }] : [],
+    });
+    await touch('touchStart', 280);
+    for (let x = 260; x >= 40; x -= 20) {
+      await touch('touchMove', x);
+      await page.waitForTimeout(25);
+    }
+    await page.waitForTimeout(150);
+    await touch('touchMove', 39);
+    await touch('touchEnd');
+    // Wait for the snap to finish before hitting the link. A locator tap
+    // could scroll the viewer to the expected slide on its own.
+    const snapped = () => page.evaluate(() => {
+      const slide = document.getElementById('shot-2').parentElement;
+      return Math.abs(slide.getBoundingClientRect().x) < 1 &&
+        document.elementFromPoint(40, 32) === slide.querySelector('.permalink');
+    });
+    for (let i = 0; i < 100 && !await snapped(); i++) await page.waitForTimeout(30);
+    assert(await snapped(), 'Swipe did not reveal the second photo link');
+    assert.equal(page.url(), start);
+    const expected = new URL(await page.locator('#tile-2').getAttribute('href'), start).href;
+    await page.touchscreen.tap(40, 32);
+    await page.waitForURL(expected);
+    assert.equal(page.url(), expected);
+    await page.goto('about:blank');
+    await page.goto(expected);
+    await page.locator(shot(2) + ':target .close').tap();
+    await page.locator('#tile-2:focus').waitFor();
   } finally {
     await page.close();
   }
@@ -71,12 +119,12 @@ async function check(page, width) {
   const open = async n => {
     await page.locator('#tile-' + n).focus();
     await key('Enter');
-    await focused('#shot-' + n);
+    await focused(shot(n));
     await visible(n);
   };
   const visible = async n => {
     // Wait for native scroll snap, then check the actual hit target.
-    const close = page.locator('#shot-' + n + ' .close');
+    const close = page.locator(shot(n) + ' .close');
     await close.waitFor();
     for (let i = 0; i < 100; i++) {
       const snapped = await close.evaluate(e => {
@@ -86,6 +134,12 @@ async function check(page, width) {
       });
       if (snapped) {
         assert.equal(await page.locator('.shot .close:visible').count(), 1);
+        const fragment = await page.locator('#tile-' + n).getAttribute('href');
+        assert.match(fragment, /^#photo-[a-f0-9]{32}(-\d+)?$/);
+        const link = page.locator('.permalink:visible');
+        assert.equal(await link.getAttribute('href'), '/urban' + fragment);
+        const { x, y, width, height } = await link.boundingBox();
+        assert(x >= 0 && y >= 0 && height === 44 && x + width < (await close.boundingBox()).x);
         return;
       }
       await page.waitForTimeout(30);
@@ -94,16 +148,16 @@ async function check(page, width) {
   };
   const close = async n => {
     await key('Tab');
-    await focused('#shot-' + n + ' .close');
+    await focused(shot(n) + ' .close');
     await key('Enter');
     await focused('#tile-' + n);
     assert.equal(await page.locator(':popover-open, .viewer:visible').count(), 0);
   };
   const navigate = async (from, direction, to) => {
     for (let i = 0; i < (direction === 'prev' ? 2 : 3); i++) await key('Tab');
-    await focused('#shot-' + from + ' .' + direction);
+    await focused(shot(from) + ' .' + direction);
     await key('Enter');
-    await focused('#shot-' + to);
+    await focused(shot(to));
     await visible(to);
   };
 
@@ -136,7 +190,7 @@ async function check(page, width) {
   }
   await open(count);
   await navigate(count, 'next', 1);
-  await checkClose(page, '#shot-1 .close');
+  await checkClose(page, shot(1) + ' .close');
   await navigate(1, 'prev', count);
   await close(count);
 
@@ -155,12 +209,24 @@ async function check(page, width) {
     }
     await close(5 + delta);
   }
+
+  const fragment = await page.locator('#tile-5').getAttribute('href');
+  for (const hash of [fragment, '#shot-5']) {
+    await page.goto('about:blank');
+    await page.goto(new URL('/urban' + hash, process.argv[2]).href);
+    await visible(5);
+    await close(5);
+  }
+  await page.goto(new URL('/urban#photo-' + '0'.repeat(32), process.argv[2]).href);
+  assert.equal(await page.locator('.viewer:visible').count(), 0);
+  assert(await page.locator('#tile-1').isVisible());
 }
 
 (async () => {
   for (const engine of [chromium, firefox, webkit]) {
     const browser = await engine.launch();
     try {
+      if (engine === chromium) await checkSwipe(browser);
       if (engine !== firefox) await checkLetterbox(browser);
       for (const width of [390, 1440]) {
         const page = await browser.newPage({

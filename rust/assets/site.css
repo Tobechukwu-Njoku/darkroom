@@ -429,11 +429,11 @@ figcaption { font-size: 13px; text-align: center; margin: 14px auto 0; color: va
 
 /* A fragment focuses its shot. Keep the close link first in the tab order. */
 .viewer { display: none; }
-body:has(.shot:target) { overflow: hidden; }
-body:has(.shot:target) :is(.site-header,.skip,.gallery,.site-footer) { visibility: hidden; }
+body:has(.viewer :target) { overflow: hidden; }
+body:has(.viewer :target) :is(.site-header,.skip,.gallery,.site-footer) { visibility: hidden; }
 /* History navigation can also target a shot while a panel is open. */
-body:has(.shot:target) [popover], body:has(.shot:target) [popover]::backdrop { display: none; }
-.viewer:has(.shot:target) {
+body:has(.viewer :target) [popover], body:has(.viewer :target) [popover]::backdrop { display: none; }
+.viewer:has(:target) {
   position: fixed;
   inset: 0;
   z-index: 100;
@@ -455,6 +455,8 @@ body:has(.shot:target) [popover], body:has(.shot:target) [popover]::backdrop { d
   padding: 0 12px 12px;
   outline-offset: -3px;
 }
+/* Old #shot-N links land at the same snap point and tab to Close. */
+.shot-alias { position: absolute; inset: 0; pointer-events: none; outline-offset: -3px; }
 /* Extend the current close link behind its shot without another tab stop. */
 .shot .close { position: static; place-self: center end; }
 .shot .backdrop { position: absolute; inset: 0; z-index: -1; }
@@ -478,11 +480,11 @@ body:has(.shot:target) [popover], body:has(.shot:target) [popover]::backdrop { d
    Keep the shot itself focusable so repeated arrow presses still scroll. */
 @media (scripting: none) {
   .shot picture { content-visibility: auto; }
-  .viewer:has(.shot:target) .shot img { content: var(--detail, normal); }
+  .viewer:has(:target) .shot img { content: var(--detail, normal); }
 }
-.shot:not(:target) :is(.close,.controls) { visibility: hidden; }
+.shot:not(:target, :has(> :target)) :is(.close,.controls) { visibility: hidden; }
 @supports (view-timeline: --photo x) and (animation-timeline: --photo) {
-  .viewer:has(.shot:target) { overflow-x: auto; }
+  .viewer:has(:target) { overflow-x: auto; }
   .shot { view-timeline: --photo x; }
   .shot :is(.close,.controls) {
     visibility: hidden;
@@ -498,6 +500,15 @@ body:has(.shot:target) [popover], body:has(.shot:target) [popover]::backdrop { d
 }
 .controls { display: flex; gap: 8px; align-items: center; justify-content: center; padding-top: 10px; }
 .controls a { flex: none; font-size: 34px; }
+.controls .permalink {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  width: auto;
+  padding-inline: 16px;
+  border-radius: 22px;
+  font-size: 14px;
+}
 .legend { flex: 1; max-width: 48rem; text-align: center; font-size: 14px; }
 .legend span { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .legend p { margin: 4px 0 0; max-height: 20dvh; overflow: auto; }

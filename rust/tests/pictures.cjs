@@ -16,7 +16,7 @@ const cases = {
 // pushing the image against the controls. Placeholders have no sources.
 async function checkViewer(page) {
   await page.locator('#tile-1').click();
-  const shot = page.locator('#shot-1');
+  const shot = page.locator('.shot:target');
   await shot.locator('picture source').first().waitFor({ state: 'attached' });
   await shot.locator('img').waitFor();
   const { dx, dy, fits, x, y } = await shot.evaluate(el => {
