@@ -350,6 +350,63 @@ async fn assets_and_unknown_paths() {
 }
 
 #[tokio::test]
+async fn typography_limits_assets_and_preloads_to_the_selected_pair() {
+    let root = tempfile::tempdir().expect("root");
+    for (preset, heading, body) in [
+        ("modern", "Inter", "Inter"),
+        ("editorial", "Playfair Display", "Source Sans 3"),
+        (" GaLLeRy ", "Cormorant Garamond", "Inter"),
+        ("scandinavian", "Manrope", "Manrope"),
+        ("cinematic", "Bodoni Moda", "DM Sans"),
+        ("documentary", "Libre Baskerville", "Source Sans 3"),
+        ("analog", "Space Grotesk", "IBM Plex Mono"),
+        ("natural", "Lora", "Nunito Sans"),
+        ("</style><script>untrusted()</script>", "Inter", "Inter"),
+    ] {
+        let mut env = Env::empty();
+        env.set("TYPOGRAPHY", preset).set("GALLERIES", "featured");
+        let (cfg, model) = startup_at(&env, root.path()).expect("startup");
+        let state = AppState::new(&cfg, model, 2026).expect("site");
+        let app = router_with(state);
+        let page = get(&app, "/").await;
+        let html = page.text();
+        assert!(!html.contains("untrusted"));
+        assert!(html.contains(&format!("--heading: '{heading}',")));
+        assert!(html.contains(&format!("--font: '{body}',")));
+        let mut families = vec![heading, body];
+        families.dedup();
+        assert_eq!(html.matches("@font-face").count(), families.len());
+        assert_eq!(html.matches("as=\"font\"").count(), families.len());
+        assert_eq!(html.contains("InterVariable"), families.contains(&"Inter"));
+        for family in families {
+            let slug = family.to_ascii_lowercase().replace(' ', "-");
+            let (stem, notice) = if family == "Inter" {
+                ("InterVariable", "Inter")
+            } else {
+                (slug.as_str(), slug.as_str())
+            };
+            let prefix = format!("/assets/{stem}.");
+            let start = html.find(&prefix).expect("selected font");
+            let url = html[start..].split('"').next().expect("path");
+            assert!(html.contains(&format!(
+                "href=\"{url}\" as=\"font\" type=\"font/woff2\" crossorigin"
+            )));
+            assert!(html.contains(&format!("src: url(\"{url}\")")));
+            let font = get(&app, url).await;
+            assert!(font.body.starts_with(b"wOF2"));
+            assert_eq!(font.headers["content-type"], "font/woff2");
+            assert_eq!(
+                font.headers["cache-control"],
+                "public, max-age=31536000, immutable"
+            );
+            assert_eq!(url, format!("{prefix}{}.woff2", &font.tag()[1..33]));
+            let licence = get(&app, &format!("/assets/{notice}-OFL.txt")).await;
+            assert!(licence.text().contains("SIL OPEN FONT LICENSE Version 1.1"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn swaps_replace_routes_and_all_three_wire_validators() {
     let root = tempfile::tempdir().expect("root");
     let mut env = Env::empty();

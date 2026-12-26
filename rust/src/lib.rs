@@ -12,6 +12,7 @@ pub mod photos;
 pub mod placeholders;
 mod representation;
 mod templates;
+mod typography;
 pub mod vars;
 
 use std::io;

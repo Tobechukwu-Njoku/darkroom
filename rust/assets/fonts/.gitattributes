@@ -1,0 +1,3 @@
+# Keep Fontsource's notices byte-for-byte, including their trailing space.
+*-OFL.txt -text whitespace=-blank-at-eol
+*.woff2 binary

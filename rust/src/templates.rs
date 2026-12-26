@@ -10,8 +10,9 @@ use serde_json::Value;
 use crate::{
     config::{PublicUrl, social_url},
     contact::Fields,
-    pages::{FONT_PATH, tile_path},
+    pages::tile_path,
     placeholders,
+    typography::Typography,
 };
 
 const RULES: &str = r#"{"prerender":[{"where":{"selector_matches":"nav a:not([aria-current])"},"eagerness":"moderate"}]}"#;
@@ -76,11 +77,17 @@ pub(crate) struct Site<'a> {
     public_url: &'a PublicUrl,
     pub galleries: Vec<&'a Value>,
     year: i32,
+    typography: Typography,
     css: Html,
 }
 
 impl<'a> Site<'a> {
-    pub fn new(model: &'a Value, year: i32, public_url: &'a PublicUrl) -> Self {
+    pub fn new(
+        model: &'a Value,
+        year: i32,
+        public_url: &'a PublicUrl,
+        typography: Typography,
+    ) -> Self {
         // Node preserves repeated GALLERIES entries in the model. A URL has just one destination.
         let mut seen = std::collections::HashSet::new();
         let galleries = items(model, "categories")
@@ -92,9 +99,8 @@ impl<'a> Site<'a> {
             public_url,
             galleries,
             year,
-            css: Html::from_already_escaped(
-                include_str!("../assets/site.css").replace("@FONT@", &FONT_PATH),
-            ),
+            typography,
+            css: Html::from_already_escaped(typography.stylesheet()),
         }
     }
 
@@ -142,7 +148,9 @@ impl<'a> Site<'a> {
                     title { (title) " · " (name) }
                     link rel="icon" type="image/png" href="/favicon.png";
                     link rel="apple-touch-icon" href="/favicon.png";
-                    link rel="preload" href=(FONT_PATH.as_str()) as="font" type="font/woff2" crossorigin;
+                    @for font in self.typography.fonts() {
+                        link rel="preload" href=(font.path()) as="font" type="font/woff2" crossorigin;
+                    }
                     @if let Some((_, hints)) = gallery { (hints) }
                     style { (&self.css) }
                     script type="speculationrules" { (Html::from_already_escaped_const(RULES)) }
@@ -438,7 +446,9 @@ mod tests {
             {"id":"winter","title":"Repeat","photos":[]}
         ]});
         let public_url = PublicUrl::default();
-        let html = Site::new(&model, 2026, &public_url).sitemap().into_string();
+        let html = Site::new(&model, 2026, &public_url, Typography::default())
+            .sitemap()
+            .into_string();
         let (_, body) = html.split_once("<main").expect("main");
         let (main, _) = body.split_once("</main>").expect("end main");
         let (winter, rest) = main.split_once("href=\"/autumn\"").expect("second gallery");

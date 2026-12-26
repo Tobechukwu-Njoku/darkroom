@@ -71,6 +71,11 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
+        name: "TYPOGRAPHY",
+        default: "modern",
+        exempt: &[],
+    },
+    Var {
         name: "ABOUT_BIO",
         default: "placeholder text",
         exempt: &[],

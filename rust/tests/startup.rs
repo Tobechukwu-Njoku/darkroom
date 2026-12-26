@@ -629,12 +629,12 @@ fn galleries_naming_nothing_known_still_renders() {
 /// The same two items over a real listener, which is what items 13 and 16 ask for.
 #[test]
 fn the_served_page_shows_the_same_model() {
-    for early in [false, true] {
-        check_served_page(early);
-    }
+    check_served_page(false, "modern", &[]);
+    check_served_page(true, "modern", &["InterVariable"]);
+    check_served_page(true, "editorial", &["playfair-display", "source-sans-3"]);
 }
 
-fn check_served_page(early: bool) {
+fn check_served_page(early: bool, preset: &str, fonts: &[&str]) {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("content.json"), r#"{"slogan":"served"}"#).expect("write");
 
@@ -644,6 +644,7 @@ fn check_served_page(early: bool) {
         .env("PHOTOS_DIR", dir.path().join("no-photos"))
         .env("GALLERIES", "nope")
         .env("EARLY_HINTS", early.to_string())
+        .env("TYPOGRAPHY", preset)
         // Port 0 lets the kernel pick, and the startup line reports which.
         .env("PORT", "0")
         .env("NO_COLOR", "1")
@@ -703,15 +704,20 @@ fn check_served_page(early: bool) {
     assert!(retired.starts_with("HTTP/1.1 404 "));
     let response = if early {
         let (hint, response) = body.split_once("\r\n\r\n").expect("hint");
-        assert!(hint.starts_with("HTTP/1.1 103 Early Hints\r\nLink: </assets/InterVariable."));
-        let url = hint
-            .split_once('<')
-            .expect("link")
-            .1
-            .split_once('>')
-            .expect("url")
-            .0;
-        assert!(response.contains(&format!("href=\"{url}\"")));
+        let mut lines = hint.lines();
+        assert_eq!(lines.next(), Some("HTTP/1.1 103 Early Hints"));
+        for stem in fonts {
+            let line = lines.next().expect("font hint");
+            assert!(line.starts_with(&format!("Link: </assets/{stem}.")));
+            let (url, params) = line[7..].split_once('>').expect("link");
+            assert_eq!(
+                params,
+                "; rel=preload; as=font; type=\"font/woff2\"; crossorigin"
+            );
+            assert!(response.contains(&format!("href=\"{url}\" as=\"font\"")));
+        }
+        assert_eq!(lines.next(), None);
+        assert_eq!(response.matches("as=\"font\"").count(), fonts.len());
         response
     } else {
         &body
