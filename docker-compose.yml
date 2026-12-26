@@ -23,6 +23,7 @@ services:
     environment:
       <<: *common
       SITE_NAME: Ada Lovelace
+      TYPOGRAPHY: gallery
       SITE_SLOGAN: Light, patience and a little luck
       ABOUT_CITY: London
       ABOUT_COUNTRY: England
