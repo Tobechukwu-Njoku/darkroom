@@ -10,12 +10,17 @@ use lettre::{
 };
 
 use super::{Failure, Fields};
-use crate::{config::Config, jsenv::js_trim, templates::PublishedPhoto};
+use crate::{
+    config::{Config, PublicUrl},
+    jsenv::js_trim,
+    templates::PublishedPhoto,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 pub(super) struct Mailer {
     site: String,
+    public_url: PublicUrl,
     from: Address,
     to: Address,
     transport: AsyncSmtpTransport<Tokio1Executor>,
@@ -48,10 +53,16 @@ impl Mailer {
             .build();
         Ok(Self {
             site: cfg.site_name.clone(),
+            public_url: cfg.public_url.clone(),
             from: mail.user.parse().map_err(|_| Failure::Delivery)?,
             to: cfg.contact_to.parse().map_err(|_| Failure::Delivery)?,
             transport,
         })
+    }
+
+    fn photo_reference(&self, photo: &PublishedPhoto) -> String {
+        let link = self.public_url.path(&photo.link);
+        format!("Photo enquiry: {link}\nFile: {}\n\n", photo.file)
     }
 
     fn message(
@@ -72,9 +83,7 @@ impl Mailer {
         } else {
             "New message"
         };
-        let reference = photo.map_or_else(String::new, |photo| {
-            format!("Photo enquiry: {}\nFile: {}\n\n", photo.link, photo.file)
-        });
+        let reference = photo.map_or_else(String::new, |photo| self.photo_reference(photo));
         Message::builder()
             .from(Mailbox::new(Some(one_line(&format!("{site} · Portfolio"))), self.from.clone()))
             .to(Mailbox::new(None, self.to.clone()))

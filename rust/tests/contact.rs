@@ -59,6 +59,8 @@ async fn post(router: &Router, path: &str, data: &str) -> Reply {
         router,
         Request::post(path)
             .header(header::CONTENT_TYPE, mime)
+            .header(header::HOST, "untrusted.invalid")
+            .header("x-forwarded-host", "proxy.invalid")
             .extension(ConnectInfo(PEER.parse::<SocketAddr>().expect("peer")))
             .body(Body::from(data.to_owned()))
             .expect("request"),
@@ -446,6 +448,45 @@ async fn enquiry_page(site: &Router, key: &str) -> String {
     let reply = request(site, req).await;
     assert_eq!(reply.0, 200);
     reply.2
+}
+
+#[tokio::test]
+async fn enquiry_mail_uses_only_a_valid_public_origin() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("view.jpg"), include_bytes!("fixtures/wide.jpeg"))?;
+    for (setting, origin) in [
+        (
+            Some("https://photos.example:8443"),
+            "https://photos.example:8443",
+        ),
+        (Some("https://photos.example/"), "https://photos.example"),
+        (Some("https://photos.example/path"), ""),
+        (None, ""),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let mut env = smtp_env(&listener);
+        env.set("SMTP_SECURE", "false").set("GALLERIES", "featured");
+        if let Some(url) = setting {
+            env.set("PUBLIC_URL", url);
+        }
+        let (cfg, content) = startup_at(&env, root.path()).expect("config");
+        let site = router_with(AppState::new(&cfg, content, 2026)?);
+        let key = enquiry_key(&site).await;
+        let id = key.strip_prefix("featured.").expect("gallery");
+        let form = format!("{ENCODED}&photo={key}&url=https://untrusted.invalid");
+        let (_, mail) = exchange(&site, &listener, FORM, &form, false).await;
+        assert_body(
+            &mail,
+            &format!(
+                "Photo enquiry: {origin}/featured#{id}\nFile: images/featured/view.jpg\n\nPrint?"
+            ),
+        );
+        let (_, ordinary) = exchange(&site, &listener, FORM, ENCODED, false).await;
+        assert_body(&ordinary, "Print?");
+    }
+    Ok(())
 }
 
 #[tokio::test]
