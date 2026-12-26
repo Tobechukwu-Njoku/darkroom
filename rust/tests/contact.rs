@@ -417,6 +417,160 @@ async fn local_mail() -> (Router, TcpListener) {
     (app(&env), listener)
 }
 
+async fn enquiry_key(site: &Router) -> String {
+    let response = site
+        .clone()
+        .oneshot(Request::get("/").body(Body::empty()).expect("request"))
+        .await
+        .expect("router");
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    std::str::from_utf8(&bytes)
+        .expect("gallery")
+        .split_once("href=\"/contact?photo=")
+        .expect("enquire")
+        .1
+        .split_once('"')
+        .expect("key")
+        .0
+        .to_owned()
+}
+
+async fn enquiry_page(site: &Router, key: &str) -> String {
+    let path = format!("/contact?photo={key}");
+    let req = Request::get(path).body(Body::empty()).expect("request");
+    let reply = request(site, req).await;
+    assert_eq!(reply.0, 200);
+    reply.2
+}
+
+#[tokio::test]
+async fn enquiry_follows_the_file_and_rejects_a_replacement() -> std::io::Result<()> {
+    use std::fs;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let mut env = smtp_env(&listener);
+    env.set("SMTP_SECURE", "false").set("GALLERIES", "featured");
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let original = dir.join("01-view.jpg");
+    let renamed = dir.join("03-hill & sky.jpg");
+    fs::write(&original, include_bytes!("fixtures/wide.jpeg"))?;
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    let state = AppState::new(&cfg, content, 2026)?;
+    let site = router_with(state.clone());
+    let refresh = || {
+        let (_, content) = startup_at(&env, root.path()).expect("reload");
+        state.refresh(&cfg, content, 2026)
+    };
+    let key = enquiry_key(&site).await;
+    let id = key.strip_prefix("featured.").expect("gallery");
+    let hidden = format!("name=\"photo\" value=\"{key}\"");
+    let page = enquiry_page(&site, &key).await;
+    assert!(page.contains(&hidden));
+    assert!(page.contains(&format!("class=\"enquiry\" href=\"/featured#{id}\"")));
+    assert!(page.contains("src=\"/images/featured/01-view.jpg?"));
+    let form = format!("{ENCODED}&photo={key}&url=https://untrusted.invalid&file=fake");
+    fs::rename(&original, &renamed)?;
+    fs::write(&original, include_bytes!("fixtures/wide.jpeg"))?;
+    refresh()?;
+    let invalid = post(&site, FORM, &form.replace("name=Sam", "name=")).await;
+    assert!(invalid.2.contains(&hidden) && invalid.2.contains("Enter your name."));
+    assert!(invalid.2.contains("Photo 2") && invalid.2.contains("Print?</textarea>"));
+    let rejected = exchange(&site, &listener, FORM, &form, true).await.0;
+    assert!(rejected.2.contains(&hidden) && rejected.2.contains("could not be sent"));
+    let (reply, mail) = exchange(&site, &listener, FORM, &form, false).await;
+    assert_eq!(reply.0, 303);
+    let parsed = parse_mail(mail.as_bytes()).expect("mail");
+    assert_eq!(
+        parsed.headers.get_first_value("Subject").as_deref(),
+        Some("New message from Sam via your portfolio")
+    );
+    let body = parsed.get_body().expect("plain text");
+    assert!(body.starts_with(&format!(
+        "Photo enquiry: /featured#{id}\r\nFile: images/featured/03-hill%20%26%20sky.jpg\r\n\r\nPrint?"
+    )));
+    assert!(!body.contains("untrusted") && !body.contains("fake"));
+
+    // Discovery can still see this file, but the gallery no longer lists it.
+    fs::create_dir_all(&cfg.config_dir)?;
+    fs::write(cfg.content_json(), r#"{"autoScanFolders":false}"#)?;
+    refresh()?;
+    assert!(post(&site, FORM, &form).await.2.contains("was not sent"));
+    fs::remove_file(cfg.content_json())?;
+    fs::write(&renamed, include_bytes!("fixtures/square.jpeg"))?;
+    refresh()?;
+    let blocked = post(&site, FORM, &form).await;
+    assert!(blocked.2.contains("was not sent") && blocked.2.contains("Print?</textarea>"));
+    assert!(blocked.2.contains("Send without photo") && !blocked.2.contains(&key));
+    assert!(
+        enquiry_page(&site, &key)
+            .await
+            .contains("photo is unavailable")
+    );
+    fs::remove_file(&renamed)?;
+    refresh()?;
+    assert!(
+        post(&site, FORM, &form)
+            .await
+            .2
+            .contains("photo is unavailable")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_references_never_send_or_consume_quota_and_json_ignores_photo() {
+    let (site, listener) = local_mail().await;
+    let key = enquiry_key(&site).await;
+    for bad in [
+        "",
+        "https://untrusted.invalid",
+        "..%2Fimages%2Fprivate.jpg",
+        "featured.shot-1",
+        &format!("absent.{key}"),
+        &format!("{key}%0D%0ABcc:other@example.org"),
+        &format!("{key}&%70hoto={key}"),
+    ] {
+        let reply = post(&site, FORM, &format!("{ENCODED}&photo={bad}")).await;
+        for html in [reply.2, enquiry_page(&site, bad).await] {
+            assert!(html.contains("photo is unavailable"));
+            assert!(!html.contains("name=\"photo\"") && !html.contains("untrusted.invalid"));
+        }
+    }
+    let data = json!({"name":"Sam","email":"visitor@example.org","message":"Print?","photo":key});
+    let (_, mail) = exchange(&site, &listener, API, &data.to_string(), false).await;
+    assert_body(&mail, "Print?");
+}
+
+#[tokio::test]
+async fn photo_forms_share_the_limit_and_preserve_context_when_mail_is_off() {
+    let site = app(&Env::empty());
+    let key = enquiry_key(&site).await;
+    let form = format!("{ENCODED}&photo={key}");
+    let hidden = format!("name=\"photo\" value=\"{key}\"");
+    let head = Request::head(format!("/contact?photo={key}"))
+        .body(Body::empty())
+        .expect("request");
+    let reply = request(&site, head).await;
+    assert_eq!(reply.0, 200);
+    assert_eq!(reply.2, "");
+    let page = enquiry_page(&site, &key).await;
+    assert_eq!(reply.1[header::CONTENT_LENGTH], page.len().to_string());
+    assert_eq!(post(&site, FORM, "photo=bad&company=bot").await.0, 303);
+    let reply = post(&site, FORM, &form).await;
+    assert!(reply.2.contains(&hidden) && reply.2.contains("can't be sent"));
+    for _ in 0..4 {
+        assert_eq!(post(&site, API, VALID).await.0, 503);
+    }
+    let reply = post(&site, FORM, &form).await;
+    assert!(reply.2.contains(&hidden) && reply.2.contains(LIMIT));
+}
+
 fn form_body(message: &str) -> String {
     url::form_urlencoded::Serializer::new(String::new())
         .append_pair("name", "Sam")

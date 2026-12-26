@@ -112,7 +112,7 @@ async function checkLetterbox(browser) {
 
 // A swipe changes the visible controls without changing :target. Activate
 // the link on that slide and then follow the copied URL in a fresh document.
-async function checkSwipe(browser) {
+async function checkSwipe(browser, enquire) {
   const page = await browser.newPage({
     viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, javaScriptEnabled: false,
   });
@@ -145,6 +145,14 @@ async function checkSwipe(browser) {
     assert(await snapped(), 'Swipe did not reveal the second photo link');
     assert.equal(page.url(), start);
     const expected = new URL(await page.locator('#tile-2').getAttribute('href'), start).href;
+    if (enquire) {
+      const box = await page.locator(shot(2) + ' .enquire').boundingBox();
+      const close = await page.locator(shot(2) + ' .close').boundingBox();
+      assert(box.x > 0 && box.width >= 44 && box.height === 44 && box.x + box.width < close.x);
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await checkEnquiry(page, expected);
+      return;
+    }
     await page.touchscreen.tap(40, 32);
     await page.waitForURL(expected);
     assert.equal(page.url(), expected);
@@ -155,6 +163,28 @@ async function checkSwipe(browser) {
   } finally {
     await page.close();
   }
+}
+
+async function checkEnquiry(page, expected) {
+  const url = new URL(expected);
+  const key = url.pathname.slice(1) + '.' + url.hash.slice(1);
+  await page.waitForURL(new URL('/contact?photo=' + key, url).href);
+  const photo = page.locator('form .enquiry');
+  assert.equal(await photo.getAttribute('href'), url.pathname + url.hash);
+  assert.equal(await page.locator('input[name="photo"]').inputValue(), key);
+  assert(await photo.locator('img').evaluate(img => img.naturalWidth > 0));
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  // Spaces pass native required validation and fail server-side trimming.
+  await page.locator('input[name="name"]').fill('   ');
+  await page.locator('input[name="email"]').fill('visitor@example.org');
+  await page.locator('textarea').fill('Is this available as a print?');
+  await page.locator('button[type="submit"]').click();
+  await page.locator('#name-error').waitFor();
+  assert.equal(await page.locator('textarea').inputValue(), 'Is this available as a print?');
+  assert.equal(await page.locator('input[name="photo"]').inputValue(), key);
+  await photo.click();
+  await page.waitForURL(expected);
+  await page.locator('.shot:target .close').waitFor();
 }
 
 async function check(page, width) {
@@ -189,7 +219,11 @@ async function check(page, width) {
         const link = page.locator('.permalink:visible');
         assert.equal(await link.getAttribute('href'), '/urban' + fragment);
         const { x, y, width, height } = await link.boundingBox();
-        assert(x >= 0 && y >= 0 && height === 44 && x + width < (await close.boundingBox()).x);
+        const enquiry = page.locator('.enquire:visible');
+        const box = await enquiry.boundingBox();
+        assert(x >= 0 && y >= 0 && height === 44 && x + width < box.x);
+        assert(box.y === y && box.height === 44 && box.x + box.width < (await close.boundingBox()).x);
+        assert.equal(await enquiry.getAttribute('href'), '/contact?photo=urban.' + fragment.slice(1));
         return;
       }
       await page.waitForTimeout(30);
@@ -270,13 +304,25 @@ async function check(page, width) {
   await page.goto(new URL('/urban#photo-' + '0'.repeat(32), process.argv[2]).href);
   assert.equal(await page.locator('.viewer:visible').count(), 0);
   assert(await page.locator('#tile-1').isVisible());
+
+  await open(5);
+  for (const control of ['close', 'prev', 'next', 'permalink', 'enquire']) {
+    await key('Tab');
+    await focused(shot(5) + ' .' + control);
+  }
+  const expected = page.url();
+  await key('Enter');
+  await checkEnquiry(page, expected);
 }
 
 (async () => {
   for (const engine of [chromium, firefox, webkit]) {
     const browser = await engine.launch();
     try {
-      if (engine === chromium) await checkSwipe(browser);
+      if (engine === chromium) {
+        await checkSwipe(browser, false);
+        await checkSwipe(browser, true);
+      }
       if (engine !== firefox) await checkLetterbox(browser);
       for (const width of [390, 1440]) {
         const page = await browser.newPage({

@@ -359,8 +359,26 @@ async fn discovered_names_are_data_in_the_gallery_and_directory_inventory() -> s
     let (cfg, content) =
         darkroom::startup_at(&darkroom::jsenv::Env::empty(), root.path()).expect("config");
     let state = darkroom::AppState::new(&cfg, content, 2026)?;
-    let paths = state.text_paths();
+    let mut paths = state.text_paths();
     assert!(paths.contains(&"/images/featured/".to_owned()));
+    let page = darkroom::router_with(state.clone())
+        .oneshot(
+            Request::get("/featured")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("router");
+    let html = page.into_body().collect().await.expect("body").to_bytes();
+    let link = std::str::from_utf8(&html)
+        .expect("gallery")
+        .split_once("class=\"enquire\" href=\"")
+        .expect("enquire")
+        .1
+        .split_once('"')
+        .expect("photo reference")
+        .0;
+    paths.push(link.to_owned());
     check_inventory(state, paths).await;
     Ok(())
 }
