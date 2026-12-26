@@ -383,8 +383,9 @@ apart. Editing a file changes its link. Replacing it, restoring a backup or
 moving to different storage can also change the link. Keep the gallery URL
 the same. Repeated uses of one file are numbered in order of appearance.
 
-If a photo is removed, its link opens the gallery with the viewer closed
-as long as the gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
+If you remove a photo, its `/photo/…` share link returns 404. A link like
+`/urban#photo-…` opens the gallery with the viewer closed as long as the
+gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
 a gallery while another still has photos can make its URL return 404.
 Older links like `/urban#shot-2` still open the photo currently in that position.
 
