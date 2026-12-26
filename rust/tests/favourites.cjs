@@ -24,7 +24,8 @@ module.exports = async function favourites(browser, base, exif) {
     await page.locator('#tile-1').focus();
     await key('Enter');
     await page.locator('.shot:target:focus .close').waitFor();
-    for (const control of ['close', 'prev', 'next', 'permalink', 'enquire', 'favourite']) {
+    await page.locator('.shot:target .zoom:enabled').waitFor();
+    for (const control of ['close', 'prev', 'zoom', 'next', 'permalink', 'enquire', 'favourite']) {
       await key('Tab');
       await page.locator('.shot:target .' + control + ':focus').waitFor();
     }
@@ -32,7 +33,13 @@ module.exports = async function favourites(browser, base, exif) {
     assert.equal(await heart.getAttribute('aria-pressed'), 'true');
     await key('Enter');
     assert.equal(await heart.getAttribute('aria-pressed'), 'false');
+    await key('+');
+    await page.locator('.shot:target.magnified').waitFor();
     const first = await choice();
+    assert.equal(first, 'urban.' + new URL(page.url()).hash.slice(1));
+    assert.equal(await page.locator('.shot:target.magnified').count(), 1);
+    await key('0');
+    await page.locator('.magnified').waitFor({ state: 'detached' });
     await page.reload();
     await page.locator('.favourite:visible[aria-pressed=true]').waitFor();
     await page.locator('.close:visible').click();
@@ -58,6 +65,19 @@ module.exports = async function favourites(browser, base, exif) {
     await page.setViewportSize({ width: 320, height: 568 });
     await open.tap();
     await panel.locator('summary').tap();
+    // A history change can leave a viewer behind the modal. Zoom shortcuts
+    // must not consume text, pan the background or request an original.
+    const previousHash = await page.evaluate(() => {
+      const previous = location.hash;
+      location.hash = document.querySelector('#tile-1').hash;
+      return previous;
+    });
+    await page.locator('.shot:target .zoom:enabled').waitFor();
+    await field('message').focus();
+    await page.keyboard.type('+=-0');
+    assert.equal(await field('message').inputValue(), '+=-0');
+    assert.equal(await page.locator('.magnified').count(), 0);
+    await page.evaluate(hash => { location.hash = hash; }, previousHash);
     await field('name').fill('  ');
     await field('email').fill('visitor@example.org');
     await field('message').fill('A pair of prints?');
@@ -104,6 +124,8 @@ module.exports = async function favourites(browser, base, exif) {
     assert(await open.isHidden());
     await page.locator('#tile-1').tap();
     assert.equal(await heart.count(), 0);
+    await page.locator('.shot:target .zoom').tap();
+    await page.locator('.shot:target.magnified .zoom').tap();
     await page.locator('.shot:target .next').tap();
     await page.locator('.enquire:visible').tap();
     await page.locator('input[name=photo]').waitFor({ state: 'attached' });

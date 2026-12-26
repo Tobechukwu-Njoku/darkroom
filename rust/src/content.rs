@@ -308,7 +308,7 @@ fn validate_model(model: &Value) -> Result<(), InvalidField> {
                 "a string",
             )?;
         }
-        optional_strings(category, &path, &["tagline"])?;
+        optional_strings(category, &path, &["tagline", "description"])?;
         let photos = category["photos"]
             .as_array()
             .ok_or_else(|| (format!("{path}.photos"), "an array"))?;
@@ -338,7 +338,7 @@ fn validate_photo(photo: &Value, path: &str) -> Result<(), InvalidField> {
             "a positive number",
         )?;
     }
-    optional_strings(photo, path, &["alt", "caption"])?;
+    optional_strings(photo, path, &["alt", "caption", "description"])?;
     for key in ["placeholder", "full", "isolate", "feature"] {
         if let Some(flag) = photo.get(key) {
             require(flag.is_boolean(), format!("{path}.{key}"), "a boolean")?;

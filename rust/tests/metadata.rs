@@ -174,7 +174,12 @@ async fn viewer_only_publishes_selected_settings_for_the_current_original() -> s
     state.refresh(&cfg, content.clone(), 2026)?;
     let on = page(&state, "/film").await;
     assert!(!on.contains("PRIVATE"));
-    assert_eq!(on.matches("Evening light").count(), 2);
+    assert!(on.contains("<figcaption>Evening light</figcaption>"));
+    assert!(on.contains(r#"<p>Evening light<span class="exif">"#));
+    assert_eq!(on.matches(r#"alt="Evening light""#).count(), 2);
+    let tiles = on.split_once(r#"<div class="viewer""#).expect("viewer").0;
+    assert!(tiles.contains(r#"itemprop="caption" content="Evening light""#));
+    assert!(!tiles.contains("ISO 400"));
     let settings: Vec<_> = on
         .split("<span class=\"exif\">")
         .skip(1)

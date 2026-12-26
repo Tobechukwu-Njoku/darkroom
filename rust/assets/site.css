@@ -227,6 +227,21 @@ body { isolation: isolate; overflow-wrap: anywhere; }
 .skip { position: absolute; left: 1rem; top: -10rem; z-index: 60; }
 .skip:focus { top: 1rem; background: var(--bg); padding: 1rem; }
 .page { padding: clamp(30px, 4.8vh, 62px) var(--gutter) 32px; }
+.site-map { max-width: 1200px; margin: auto; text-align: center; }
+.covers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px 24px; margin: 36px 0; }
+@media (min-width: 600px) { .covers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 960px) { .covers { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.cover { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; letter-spacing: .06em; }
+.cover img, .cover__empty {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  background: var(--glass-bg);
+}
+.cover__empty { display: grid; place-items: center; color: var(--text-2); }
+.cover:hover { text-decoration: underline; text-underline-offset: 4px; }
 .panel {
   max-width: 34rem;
   margin: 0 auto;
@@ -472,7 +487,9 @@ body:has(.viewer :target) [popover], body:has(.viewer :target) [popover]::backdr
 .shot .backdrop { position: absolute; inset: 0; z-index: -1; }
 /* Keep responsive sources in the same row as the photo. Fit the image
    box to its pixels so the empty margins reach the link behind it. */
-.shot picture {
+.shot picture, .shot .detail {
+  grid-area: 2 / 1;
+  overflow: clip;
   container-type: size;
   display: flex;
   align-items: center;
@@ -485,6 +502,32 @@ body:has(.viewer :target) [popover], body:has(.viewer :target) [popover]::backdr
   object-fit: contain;
   pointer-events: auto;
 }
+/* Both images share the same viewport. The fitted picture keeps handling
+   gestures while a decoded original is painted over it. */
+.shot.magnified img {
+  transform: var(--zoom);
+  cursor: grab;
+  touch-action: pinch-zoom;
+  user-select: none;
+}
+.shot.magnified img:active { cursor: grabbing; }
+.shot .detail img { pointer-events: none; }
+.shot:has(.detail) picture img { opacity: 0; }
+.legend .zoom {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  margin-left: 6px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--text-2);
+  border: none;
+  border-radius: 50%;
+}
+.zoom:disabled { opacity: .5; cursor: default; }
+.zoom:enabled:hover, .zoom:focus-visible, .magnified .zoom { background: #30303a; color: var(--text); }
+.magnified .zoom .plus { display: none; }
 /* Fragment links work everywhere. Only allow manual scrolling when the
    visible shot can also select the controls in the keyboard focus order.
    Keep the shot itself focusable so repeated arrow presses still scroll. */

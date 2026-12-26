@@ -136,6 +136,7 @@ impl Library {
                 let fields = photo.as_object_mut().expect("validated photo");
                 fields.remove("sources");
                 fields.remove("photoId");
+                fields.remove("originalBytes");
                 fields.remove("viewerExif");
             }
             photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
@@ -146,8 +147,21 @@ impl Library {
                     photo["w"] = json!(source.width);
                     photo["h"] = json!(source.height);
                     photo["photoId"] = json!(source.id);
+                    photo["originalBytes"] = json!(source.source.size);
                     photo["sources"] = source.sources(&path);
                     source.add_settings(photo);
+                    if photo["alt"]
+                        .as_str()
+                        .is_none_or(|alt| alt.trim().is_empty())
+                    {
+                        let name = path.rsplit('/').next().expect("photo filename");
+                        let alt = ["description", "caption"]
+                            .into_iter()
+                            .filter_map(|key| photo[key].as_str())
+                            .find(|s| !s.trim().is_empty())
+                            .map_or_else(|| filename_alt(name, None), str::to_owned);
+                        photo["alt"] = json!(alt);
+                    }
                     configured.insert(path);
                     true
                 }
@@ -165,12 +179,13 @@ impl Library {
                 let mut tile = json!({
                     "src": format!("images/{}?{}", encoded(&path), photo.version_query(&path)),
                     "photoId": photo.id,
+                    "originalBytes": photo.source.size,
                     "sources": photo.sources(&path),
                     "w": photo.width,
                     "h": photo.height,
                 });
                 photo.add_settings(&mut tile);
-                annotate(&mut tile, &name);
+                tile["alt"] = json!(filename_alt(&name, Some(&mut tile)));
                 found.push(tile);
             }
             if !found.is_empty() {
@@ -277,9 +292,9 @@ impl super::manifest::Photo {
     }
 }
 
-// File-name flags are ASCII words after "--". Unknown flags are also
-// removed from alt text, as in the existing scanFolders implementation.
-fn annotate(tile: &mut Value, name: &str) {
+// Strip flags for both kinds of photo. Only auto-discovered tiles inherit
+// layout flags from the filename, curated layouts remain editor-controlled.
+fn filename_alt(name: &str, mut tile: Option<&mut Value>) -> String {
     let mut rest = name.rsplit_once('.').map_or(name, |(base, _)| base);
     let mut alt = String::new();
     while let Some((prefix, suffix)) = rest.split_once("--") {
@@ -290,7 +305,9 @@ fn annotate(tile: &mut Value, name: &str) {
             rest = &rest[prefix.len() + 1..];
         } else {
             let flag = suffix[..end].to_ascii_lowercase();
-            if matches!(flag.as_str(), "full" | "isolate" | "feature") {
+            if let Some(tile) = &mut tile
+                && matches!(flag.as_str(), "full" | "isolate" | "feature")
+            {
                 tile[flag] = json!(true);
             }
             rest = &suffix[end..];
@@ -298,11 +315,24 @@ fn annotate(tile: &mut Value, name: &str) {
     }
     alt.push_str(rest);
     let words = alt
-        .split(['-', '_'])
+        .split(|c: char| matches!(c, '-' | '_') || c.is_whitespace() || c.is_control())
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    tile["alt"] = json!(crate::jsenv::js_trim(&words));
+    let subject = words
+        .split_once(' ')
+        .map_or(words.as_str(), |(first, rest)| {
+            if first.bytes().all(|b| b.is_ascii_digit()) {
+                rest
+            } else {
+                &words
+            }
+        });
+    let mut chars = subject.chars();
+    let Some(first) = chars.next() else {
+        return "Photograph".to_owned();
+    };
+    first.to_uppercase().chain(chars).collect()
 }
 
 #[cfg(test)]
@@ -425,13 +455,17 @@ mod tests {
             "autoScanFolders":false, "about":{"photo":""},
             "categories":[{"id":"film","photos":[{
                 "src":"images/film/1.webp","w":32,"h":16,"caption":"Custom",
-                "full":true,"feature":true,"isolate":true
+                "full":true,"feature":true,"isolate":true,"originalBytes":1
             }]}]
         });
         library.populate(&mut model);
         let photo = &model["categories"][0]["photos"][0];
         assert_eq!(photo["w"], 16);
         assert_eq!(photo["h"], 32);
+        assert_eq!(
+            photo["originalBytes"],
+            include_bytes!("../../tests/fixtures/rotated.webp").len()
+        );
         assert_eq!(photo["caption"], "Custom");
         for flag in ["full", "feature", "isolate"] {
             assert_eq!(photo[flag], true);
@@ -440,19 +474,27 @@ mod tests {
     }
 
     #[test]
-    fn flags_and_alt_follow_scan_folders() {
+    fn filename_alt_omits_order_and_flags_but_keeps_subject_and_case() {
         let mut tile = json!({});
-        annotate(
-            &mut tile,
+        let alt = filename_alt(
             "03_blue-sky--FULL--feature--isolate--unknown.jpg",
+            Some(&mut tile),
         );
-        assert_eq!(
-            tile,
-            json!({"alt":"03 blue sky","full":true,"feature":true,"isolate":true})
-        );
+        assert_eq!(alt, "Blue sky");
+        assert_eq!(tile, json!({"full":true,"feature":true,"isolate":true}));
         let mut tile = json!({});
-        annotate(&mut tile, "hill--fuller--featured--isolate2.JPG");
-        assert_eq!(tile, json!({"alt":"hill2","isolate":true}));
+        let alt = filename_alt("hill--fuller--featured--isolate2.JPG", Some(&mut tile));
+        assert_eq!(alt, "Hill2");
+        assert_eq!(tile, json!({"isolate":true}));
+        for (file, expected) in [
+            ("01-red-fox-in-winter.jpg", "Red fox in winter"),
+            ("2_été  à_Paris--full.JPG", "Été à Paris"),
+            ("5th-avenue.jpg", "5th avenue"),
+            ("42.png", "42"),
+            ("---.jpg", "Photograph"),
+        ] {
+            assert_eq!(filename_alt(file, None), expected);
+        }
     }
 }
 

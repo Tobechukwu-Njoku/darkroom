@@ -1,6 +1,6 @@
 //! All successful static routes, including aliases, live in one immutable snapshot.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     io,
     sync::{Arc, LazyLock},
 };
@@ -15,7 +15,9 @@ use axum::{
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Config, Content, HEALTHZ_BODY, content, favicon,
+    Config, Content, HEALTHZ_BODY,
+    config::PublicUrl,
+    content, favicon,
     photos::{self, Library},
     placeholders,
     representation::Resource,
@@ -49,10 +51,10 @@ struct Pages {
     photos: Arc<Library>,
     published: PhotoIndex,
     model: serde_json::Value,
+    public_url: PublicUrl,
     year: i32,
     icon: Bytes,
     routes: HashMap<String, Resource>,
-    gallery_paths: HashSet<String>,
     missing: Resource,
     wrong_method: Resource,
 }
@@ -79,6 +81,7 @@ impl Pages {
         year: i32,
         icon: Bytes,
         photos: Library,
+        public_url: PublicUrl,
         previous: Option<&Self>,
     ) -> io::Result<Self> {
         let mut routes = HashMap::new();
@@ -87,17 +90,19 @@ impl Pages {
             &mut routes,
             previous.map(|old| (old.photos.as_ref(), &old.routes)),
         )?;
-        let site = Site::new(&content.model, year);
+        let site = Site::new(&content.model, year, &public_url);
         let page = |path: &str, html: maud::Html| {
             Resource::refresh_text(cached(path), HTML, "no-cache", html.into_string().into())
         };
         let mut published = PhotoIndex::new();
-        let mut gallery_paths = HashSet::from(["/".to_owned(), "/index.html".to_owned()]);
         for (index, category) in site.galleries.iter().enumerate() {
             let id = category["id"].as_str().expect("validated gallery");
             let path = format!("/{id}");
-            let resource = page(&path, site.gallery(index, category, &mut published))?;
-            gallery_paths.insert(path.clone());
+            // Keep the policy with the rendered body, including aliases and revalidation.
+            let mut resource = page(&path, site.gallery(index, category, &mut published))?;
+            if crate::templates::has_viewer(category) {
+                resource.csp = Some(&GALLERY_CSP);
+            }
             if index == 0 {
                 routes.insert("/".into(), resource.clone());
                 routes.insert("/index.html".into(), resource.clone());
@@ -111,6 +116,22 @@ impl Pages {
             ("/sitemap", site.sitemap()),
         ] {
             routes.insert(path.into(), page(path, html)?);
+        }
+        if public_url.configured() {
+            let robots = format!("Sitemap: {}\n", public_url.path("sitemap.xml"));
+            for (path, mime, body) in [
+                (
+                    "/sitemap.xml",
+                    "application/xml; charset=utf-8",
+                    site.sitemap_xml(),
+                ),
+                ("/robots.txt", PLAIN, robots),
+            ] {
+                routes.insert(
+                    path.into(),
+                    Resource::refresh_text(cached(path), mime, "no-cache", body.into())?,
+                );
+            }
         }
         routes.insert(
             "/healthz".into(),
@@ -151,10 +172,10 @@ impl Pages {
             photos: Arc::new(photos),
             published,
             model: content.model,
+            public_url,
             year,
             icon,
             routes,
-            gallery_paths,
             missing: Resource::text(PLAIN, "no-store", "Not Found".into())?,
             wrong_method: Resource::text(PLAIN, "no-store", "Method Not Allowed".into())?,
         })
@@ -193,7 +214,12 @@ impl AppState {
         Ok(Self {
             icons,
             pages: Arc::new(ArcSwap::from_pointee(Pages::render(
-                content, year, icon, photos, None,
+                content,
+                year,
+                icon,
+                photos,
+                cfg.map_or_default(|cfg| cfg.public_url.clone()),
+                None,
             )?)),
             contact: Arc::new(crate::contact::Contact::new(cfg)),
             hsts: cfg.is_some_and(|cfg| cfg.http.hsts_enabled),
@@ -223,7 +249,7 @@ impl AppState {
                 photos.push(entry);
             }
         }
-        Site::new(&pages.model, pages.year)
+        Site::new(&pages.model, pages.year, &pages.public_url)
             .contact_form(fields, invalid, message, &photos)
             .into_string()
     }
@@ -257,6 +283,7 @@ impl AppState {
             && current.icon == icon
             && *current.photos == photos
             && current.model == content.model
+            && current.public_url == cfg.public_url
         {
             return Ok(());
         }
@@ -265,6 +292,7 @@ impl AppState {
             year,
             icon,
             photos,
+            cfg.public_url.clone(),
             Some(&current),
         )?));
         Ok(())
@@ -391,11 +419,11 @@ impl AppState {
 
 const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
-// openssl dgst -sha256 -binary assets/favourites.js | openssl base64
+// For each of zoom.js and favourites.js: openssl dgst -sha256 -binary assets/FILE | openssl base64
 static GALLERY_CSP: LazyLock<HeaderValue> = LazyLock::new(|| {
     CSP.replace(
         "script-src",
-        "script-src 'sha256-vvMqE+ADPlVxCSj6QJ0bvGQThSk48zpzz31CFWGc7Js='",
+        "script-src 'sha256-EWnecxPwFtYHrksMN6fYNGlmgo7Q8eHmQP30LS8k2kA=' 'sha256-vvMqE+ADPlVxCSj6QJ0bvGQThSk48zpzz31CFWGc7Js='",
     )
     .parse()
     .expect("gallery policy")
@@ -452,15 +480,7 @@ async fn serve_static(state: &AppState, request: Request) -> Response {
     {
         respond(&pages.wrong_method, StatusCode::METHOD_NOT_ALLOWED)
     } else if let Some(resource) = resource {
-        let mut response = respond(resource, StatusCode::OK);
-        if pages.gallery_paths.contains(path)
-            && matches!(response.status(), StatusCode::OK | StatusCode::NOT_MODIFIED)
-        {
-            response
-                .headers_mut()
-                .insert(header::CONTENT_SECURITY_POLICY, GALLERY_CSP.clone());
-        }
-        response
+        respond(resource, StatusCode::OK)
     } else if let Some(path) = image.filter(|path| read && photos::is_image(path)) {
         pages
             .photos

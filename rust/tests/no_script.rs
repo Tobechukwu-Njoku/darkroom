@@ -1,4 +1,4 @@
-//! The only executable script allowed is the exact bundled favourites enhancement.
+//! Permit only the two bundled viewer enhancements and declarative speculation rules.
 //!
 //! The markup is parsed by `html5ever` (a dev-dependency only), the same tree builder Servo uses, so the
 //! check sees the document a browser builds: insertion modes, raw-text elements (`<style>`, `<textarea>`,
@@ -9,12 +9,8 @@
 //!
 //! The rules, all from the parsed tree:
 //!
-//! - At most one attribute-free HTML script with the exact favourites source.
-//! - At most one other script. If present it is a violation unless *all* of:
-//!   it is in the HTML namespace, its only attribute is `type`, that value is `speculationrules` compared
-//!   ASCII-case-insensitively (which is how HTML compares attribute values), and its text content parses as
-//!   a JSON object. That is the Speculation Rules block §7 asks for, and nothing else. The namespace condition is not
-//!   needed for safety — an SVG `script` with that type would not run — but we emit none, so it is checked.
+//! - One copy at most of each bundled viewer script, byte for byte and without attributes.
+//! - At most one HTML script with only `type="speculationrules"` and a JSON object body.
 //! - `<iframe>`, `<frame>`, `<object>`, `<embed>`, `<applet>` — each can load a document that runs script.
 //! - Any `on…` attribute.
 //! - Any attribute whose decoded value is a `javascript:` or `vbscript:` URL, after stripping the characters
@@ -59,8 +55,7 @@ const FRAME_TAGS: &[&str] = &["iframe", "frame", "object", "embed", "applet"];
 /// closing tag; `<frame>` loads a document of its own; and `<noscript>` parses *differently depending on
 /// whether scripting is enabled*, in both directions — with scripting on, `<!--` inside it is raw text, so
 /// `</noscript>` closes the element and what follows is live markup, and with scripting off the same bytes
-/// are a comment. Neither reading is uniformly stricter. The core site works without a
-/// `<noscript>` fallback, so it is simply refused.
+/// are a comment. Neither reading is uniformly stricter, so it is simply refused.
 const NEVER_SERVED_TAGS: &[&str] = &["frameset", "frame", "noscript"];
 const FREE_TEXT_ATTRS: &[&str] = &[
     "alt",
@@ -73,7 +68,17 @@ const FREE_TEXT_ATTRS: &[&str] = &[
     "value",
 ];
 
-/// Every violation of the script policy, empty when the document is clean.
+#[derive(Default)]
+struct Scripts {
+    rules: usize,
+    zoom: usize,
+    favourites: usize,
+}
+
+const FAVOURITES: &str = include_str!("../assets/favourites.js");
+const ZOOM: &str = include_str!("../assets/zoom.js");
+
+/// Every violation in `src`, empty when it is clean.
 fn violations(src: &str) -> Vec<String> {
     // `scripting_enabled` governs nothing else in the tree builder: it only decides whether `<noscript>`
     // content is raw text or markup, and a `<noscript>` is a violation either way now. Left at `false`, the
@@ -91,21 +96,15 @@ fn violations(src: &str) -> Vec<String> {
     let mut scripts = Scripts::default();
     walk(&dom.document, &mut found, &mut scripts);
 
-    if scripts.rules > 1 || scripts.favourites > 1 {
-        found.push("duplicate script".into());
+    if scripts.rules > 1 || scripts.zoom > 1 || scripts.favourites > 1 {
+        found.push("duplicate script block".into());
     }
     found
 }
 
-#[derive(Default)]
-struct Scripts {
-    rules: usize,
-    favourites: usize,
-}
-
 #[test]
 fn favourites_exception_is_exact_and_unique() {
-    let source = include_str!("../assets/favourites.js");
+    let source = FAVOURITES;
     let script = format!("<script>{source}</script>");
     assert_eq!(violations(&script), Vec::<String>::new());
     for invalid in [
@@ -172,16 +171,16 @@ fn walk(node: &Handle, found: &mut Vec<String>, scripts: &mut Scripts) {
         let attrs = attrs.borrow();
 
         if local == "script" {
-            if name.ns == html5ever::ns!(html)
-                && attrs.is_empty()
-                && text_of(node) == include_str!("../assets/favourites.js")
-            {
-                scripts.favourites += 1;
+            if name.ns == html5ever::ns!(html) && attrs.is_empty() {
+                match text_of(node).as_str() {
+                    ZOOM => scripts.zoom += 1,
+                    FAVOURITES => scripts.favourites += 1,
+                    _ => found.push("unexpected inline script".into()),
+                }
+            } else if let Some(why) = script_violation(node, name, &attrs) {
+                found.push(why);
             } else {
                 scripts.rules += 1;
-                if let Some(why) = script_violation(node, name, &attrs) {
-                    found.push(why);
-                }
             }
         }
         if FRAME_TAGS.contains(&local) {
@@ -225,6 +224,23 @@ fn walk(node: &Handle, found: &mut Vec<String>, scripts: &mut Scripts) {
 
     for child in node.children.borrow().iter() {
         walk(child, found, scripts);
+    }
+}
+
+#[test]
+fn only_one_exact_inline_zoom_script_is_allowed_alongside_the_rules() {
+    let zoom = format!("<script>{ZOOM}</script>");
+    let rules = r#"<script type="speculationrules">{}</script>"#;
+    let found = violations(&format!("{rules}{zoom}"));
+    assert!(found.is_empty(), "{found:?}");
+    for invalid in [
+        format!("{rules}{rules}"),
+        format!("{zoom}{zoom}"),
+        format!("<script>{ZOOM} </script>"),
+        format!("<script src='/other'>{ZOOM}</script>"),
+        format!("<svg>{zoom}</svg>"),
+    ] {
+        assert!(!violations(&invalid).is_empty(), "accepted altered script");
     }
 }
 
@@ -382,14 +398,19 @@ async fn discovered_names_are_data_in_the_gallery_and_directory_inventory() -> s
     let dir = root.path().join("photos/featured");
     std::fs::create_dir_all(&dir)?;
     std::fs::write(
-        dir.join("<script>\"><img onerror=x>.jpg"),
+        dir.join("javascript:alert(1)<script>\"><img onerror=x>.jpg"),
         include_bytes!("fixtures/wide.jpeg"),
     )?;
-    let (cfg, content) =
-        darkroom::startup_at(&darkroom::jsenv::Env::empty(), root.path()).expect("config");
+    let mut env = darkroom::jsenv::Env::empty();
+    env.set("PUBLIC_URL", "https://photos.example")
+        .set("GALLERY_FEATURED_TAGLINE", "java\tscript:alert(1)")
+        .set("SITE_NAME", "</title><script>alert(1)</script>");
+    let (cfg, content) = darkroom::startup_at(&env, root.path()).expect("config");
     let state = darkroom::AppState::new(&cfg, content, 2026)?;
     let mut paths = state.text_paths();
     assert!(paths.contains(&"/images/featured/".to_owned()));
+    assert!(paths.contains(&"/sitemap.xml".to_owned()));
+    assert!(paths.contains(&"/robots.txt".to_owned()));
     let page = darkroom::router_with(state.clone())
         .oneshot(
             Request::get("/featured")

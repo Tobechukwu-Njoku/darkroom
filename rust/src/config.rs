@@ -89,6 +89,57 @@ pub struct HttpOptions {
     pub early_hints: bool,
 }
 
+/// Empty for a folder-only site. Only configuration can supply an authority.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PublicUrl(String);
+
+impl PublicUrl {
+    fn parse(raw: &str) -> Option<Self> {
+        // A URL parser alone would repair backslashes, missing slashes,
+        // dot segments and some malformed authorities. Require a bare origin.
+        let (scheme, host) = raw.split_once("://")?;
+        if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+            return None;
+        }
+        let host = host.strip_suffix('/').unwrap_or(host);
+        if host.contains(['/', '\\', '@', '?', '#', '%'])
+            || host.ends_with(':')
+            || raw.contains(|c: char| c.is_whitespace() || c.is_control())
+        {
+            return None;
+        }
+        let url = url::Url::parse(raw).ok()?;
+        if url.port() == Some(0) {
+            return None;
+        }
+        if let url::Host::Domain(domain) = url.host()?
+            && (domain.len() > 253
+                || domain.split('.').any(|label| {
+                    label.is_empty()
+                        || label.len() > 63
+                        || label.starts_with('-')
+                        || label.ends_with('-')
+                        || !label
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                }))
+        {
+            return None;
+        }
+        Some(Self(url.origin().ascii_serialization()))
+    }
+
+    pub(crate) fn configured(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    /// Supply an encoded site path. Never resolve it as a URL reference,
+    /// which could replace the configured origin.
+    pub(crate) fn path(&self, path: &str) -> String {
+        format!("{}/{}", self.0, path.trim_start_matches('/'))
+    }
+}
+
 /// The whole configuration of one site.
 #[derive(Clone)]
 #[expect(
@@ -109,6 +160,7 @@ pub struct Config {
     pub encode_concurrency: usize,
     /// `SITE_NAME`.
     pub site_name: String,
+    pub(crate) public_url: PublicUrl,
     /// `SITE_SLOGAN`.
     pub site_slogan: String,
     /// `ABOUT_BIO`.
@@ -221,6 +273,13 @@ impl Config {
                 .clamp(1, 8)
                 .unsigned_abs(),
             site_name: env.get("SITE_NAME", "[Your Name]").to_owned(),
+            public_url: match env.get_or_empty("PUBLIC_URL") {
+                "" => PublicUrl::default(),
+                raw => PublicUrl::parse(raw).unwrap_or_else(|| {
+                    tracing::warn!("Ignoring PUBLIC_URL. Use an HTTP or HTTPS origin without a path, credentials, query or fragment.");
+                    PublicUrl::default()
+                }),
+            },
             site_slogan: env.get_or_empty("SITE_SLOGAN").to_owned(),
             about_bio: env.get("ABOUT_BIO", DEFAULT_BIO).to_owned(),
             about_location,
@@ -435,6 +494,45 @@ mod tests {
     use super::*;
 
     const KNOWN: [&str; 6] = ["featured", "fauna", "people", "landscape", "urban", "film"];
+
+    #[test]
+    fn public_url_accepts_only_http_origins() {
+        for (raw, expected) in [
+            (" HTTPS://EXAMPLE.ORG:443/ ", "https://example.org"),
+            ("http://[::1]:8080", "http://[::1]:8080"),
+            ("https://café.example", "https://xn--caf-dma.example"),
+        ] {
+            let url = config(&[("PUBLIC_URL", raw)]).public_url;
+            assert!(url.configured());
+            assert_eq!(url.path("//gallery"), format!("{expected}/gallery"));
+        }
+        for raw in [
+            "",
+            "//example.org",
+            "https:example.org",
+            "https:other.example://example.org",
+            "ftp://example.org",
+            "https://@",
+            "http://user:pass@example.org",
+            "https://@example.org",
+            "https://example.org/.",
+            "https://example.org/../",
+            "https://example.org/path",
+            "https://example.org?",
+            "https://example.org/#",
+            "https://example.org\\",
+            "https://exa\nmple.org",
+            "https://e%78ample.org",
+            "http://example.org:0",
+            "https://example.org:99999",
+            "https://foo..bar",
+            "https://<bad>",
+        ] {
+            let url = config(&[("PUBLIC_URL", raw)]).public_url;
+            assert!(!url.configured(), "{raw:?}");
+            assert_eq!(url.path("gallery"), "/gallery");
+        }
+    }
 
     #[test]
     fn exif_requires_an_explicit_opt_in() {

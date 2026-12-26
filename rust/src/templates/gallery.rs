@@ -3,7 +3,7 @@
 use maud::{Html, html};
 use serde_json::Value;
 
-use super::{items, original, picture, text};
+use super::{Site, items, original, picture, text};
 use crate::{photos, placeholders};
 use std::{cell::OnceCell, collections::HashMap};
 
@@ -75,11 +75,17 @@ struct Photo<'a> {
     ratio: f64,
     src: String,
     marked: bool,
+    metadata: Option<Html>,
     sizes: OnceCell<Sizes>,
 }
 
 impl<'a> Photo<'a> {
-    fn new(data: &'a Value, index: usize, mark: bool, seen: &mut HashMap<String, usize>) -> Self {
+    fn new(
+        data: &'a Value,
+        index: usize,
+        site: &Site<'_>,
+        seen: &mut HashMap<String, usize>,
+    ) -> Self {
         let ratio = data["w"].as_f64().unwrap_or(1.) / data["h"].as_f64().unwrap_or(1.);
         // Count repeats of the same source only, so inserting another
         // photograph cannot shift its ID.
@@ -98,7 +104,8 @@ impl<'a> Photo<'a> {
             ratio,
             src: original(data, "src"),
             sizes: OnceCell::new(),
-            marked: mark && data["placeholder"] == true,
+            marked: site.model["markPlaceholders"] == true && data["placeholder"] == true,
+            metadata: site.image_metadata(data),
         }
     }
 
@@ -110,8 +117,12 @@ impl<'a> Photo<'a> {
         self.sizes.set(sizes).expect("one tile per photo");
         let alt = text(self.data, "alt");
         let caption = text(self.data, "caption");
+        let image = self.metadata.is_some();
         html! {
-            figure.ph style={"--r:" (self.ratio) ";" (style)} {
+            figure.ph style={"--r:" (self.ratio) ";" (style)}
+                itemprop=[image.then_some("image")] itemscope[image]
+                itemtype=[image.then_some("https://schema.org/ImageObject")] {
+                @if let Some(metadata) = &self.metadata { (metadata) }
                 a.frame id={"tile-" (self.n)} href={"#" (&self.id)}
                     aria-label={"View photo " (self.n) @if !alt.is_empty() { ", " (alt) }} {
                     (picture(self.data, &attr, &html! {
@@ -161,6 +172,12 @@ impl<'a> Photo<'a> {
         let sizes = sizes_attr(self.sizes.get().expect("rendered tile"));
         let viewer = format!("(scripting: enabled) 100vw, {sizes}");
         let sources = items(self.data, "sources");
+        // The fallback src already identifies the versioned original. Only
+        // discovered photos with responsive alternatives can upgrade.
+        let zoom = self.data["originalBytes"]
+            .as_u64()
+            .filter(|_| !sources.is_empty())
+            .map(|bytes| format!("{} {} {bytes}", self.data["w"], self.data["h"]));
         let detail = sources.first().map(|first| {
             let url = text(first, "detail");
             if sources.len() == 1 || url == text(&sources[1], "detail") {
@@ -177,7 +194,7 @@ impl<'a> Photo<'a> {
                     span.backdrop {}
                 }
                 (picture(self.data, &viewer, &html! {
-                    img loading="lazy" fetchpriority="low" style=[detail] src=(&self.src) alt=(text(self.data,"alt"));
+                    img loading="lazy" fetchpriority="low" style=[detail] data-zoom=[zoom] src=(&self.src) alt=(text(self.data,"alt"));
                 }))
                 div.controls {
                     @if count > 1 {
@@ -216,7 +233,7 @@ impl<'a> Photo<'a> {
 
 pub(super) fn render(
     category: &Value,
-    mark: bool,
+    site: &Site<'_>,
     gallery: usize,
     published: &mut PhotoIndex,
 ) -> (Html, Html) {
@@ -224,7 +241,7 @@ pub(super) fn render(
     let photos: Vec<_> = items(category, "photos")
         .iter()
         .enumerate()
-        .map(|(i, p)| Photo::new(p, i, mark, &mut seen))
+        .map(|(i, p)| Photo::new(p, i, site, &mut seen))
         .collect();
     let layout = text(category, "layout");
     let tiles = if layout == "film" {
@@ -244,6 +261,7 @@ pub(super) fn render(
                         (photo.shot(id, &photos, photo.publish(id, gallery, published).as_deref()))
                     }
                 }
+                script { (Html::from_already_escaped_const(include_str!("../../assets/zoom.js"))) }
             }
         },
     )
@@ -303,7 +321,10 @@ mod tests {
     use serde_json::json;
 
     fn render(category: &Value, mark: bool) -> (Html, Html) {
-        super::render(category, mark, 0, &mut PhotoIndex::new())
+        let model = json!({"markPlaceholders":mark});
+        let public_url = crate::config::PublicUrl::default();
+        let site = Site::new(&model, 2026, &public_url);
+        super::render(category, &site, 0, &mut PhotoIndex::new())
     }
 
     fn frames(widths: &[u32]) -> Vec<Value> {

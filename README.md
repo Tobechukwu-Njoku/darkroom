@@ -1,8 +1,9 @@
 # Darkroom
 
 Darkroom serves a photography portfolio from a folder of photos. One Rust binary renders
-six gallery layouts, a photo viewer, About and Contact pages. All of these work with
-JavaScript disabled. Only the optional favourites list needs JavaScript and browser storage.
+six gallery layouts, a photo viewer, About and Contact pages. Browsing, sharing and
+contact work with JavaScript disabled. Zoom and favourites use bundled scripts.
+Favourites also need browser storage.
 Fonts, styles and placeholder images ship with the site.
 
 Run one container per portfolio. If you're coming from the Node image, read
@@ -84,6 +85,9 @@ photos/
 - Number photos to set their file-name order (`01-`, `02-`, …).
 - By default, real photos replace placeholders in each gallery. Set `SHOW_PLACEHOLDERS=false`
   to hide empty galleries. If all are empty, placeholders keep the site visible.
+- The site map (`/sitemap`) shows your galleries in order. Darkroom picks the landscape
+  photo that best fits a 3:2 cover, using file order to break ties. With no landscape
+  photos, it uses the first photo. Only the preview is cropped.
 - Add a layout flag to the file name, before the extension:
   - `--full` (Featured): give a photo its own row, sized to fit the screen
   - `--isolate` (Urban): set apart on its own with breathing room
@@ -104,6 +108,28 @@ Keep `CACHE_DIR` writable, persistent and separate from `PHOTOS_DIR`. Darkroom
 resumes from `manifest.json`. On first use it removes old Node cache entries directly
 in that directory (regular files named with 32 lowercase hex digits and `.webp`).
 Use a dedicated cache for each site.
+
+### Help people find your photos
+
+Give photos descriptive filenames. Darkroom turns `01-red-fox-in-winter.jpg` into
+“Red fox in winter” for screen readers, leaving out the ordering number and
+layout flags. Gallery pages include a description and structured data about
+the photographs and their creator. The About page uses your biography.
+
+Once you have a domain, set `PUBLIC_URL=https://photos.example` with your own
+public address and recreate the container. Use HTTP or HTTPS and an optional port.
+Leave out paths, login details, queries and fragments. Darkroom uses this address
+even behind a proxy and ignores incoming host and forwarding headers for these links.
+
+With this setting, `/robots.txt` points to `/sitemap.xml`, which lists each gallery
+once, up to 1,000 distinct published photos per gallery, About and the HTML site
+map. The first gallery uses `/` as its canonical address. Contact forms, confirmation
+pages, placeholders and profile pictures aren't listed as photos. Keep private
+files outside the photos folder. A sitemap doesn't control access.
+
+Without a valid address, canonical and photo links stay relative to the site root.
+Descriptions and structured data still work. Darkroom omits both crawler files
+and logs a warning for an invalid address. Visitors can always use `/sitemap`.
 
 ### Check metadata before publishing
 
@@ -166,6 +192,7 @@ fields. The viewer does not display location, time or serial number tags.
 | Variable | Default | What it does |
 |---|---|---|
 | `SITE_NAME` | `[Your Name]` | Header, About panel, page title, email sender name |
+| `PUBLIC_URL` | *(empty)* | Public site address for absolute links and the XML sitemap |
 | `SITE_SLOGAN` | *(empty)* | Line under the name; hidden when empty |
 | `ABOUT_BIO` | placeholder text | Biography in the About panel |
 | `ABOUT_CITY`, `ABOUT_COUNTRY` | *(empty)* | Shown as "City, Country" |
@@ -252,6 +279,10 @@ gallery in the given order, put a photo at `/photos/urban/tower.jpg` and use
 }
 ```
 
+Set an optional `description` on a gallery or photo for search engines. Your
+photo's `alt` takes priority for screen readers. When blank, Darkroom uses the
+photo description, then the caption, then the filename.
+
 Use local paths under `images/` and positive dimensions. With `autoScanFolders` enabled,
 additional photos in each gallery folder are appended. Malformed JSON or an invalid
 model stops startup. Keep mail credentials in the environment. A square `favicon.png`
@@ -271,6 +302,23 @@ scroll the address bar can still show the previous photo. **Photo link** always
 points to the visible photo in its named gallery, even from the home page.
 Use Previous, Next and Close, or tap the empty space around the photo to close.
 Swipe and arrow scrolling depend on browser support. Escape does not close the viewer.
+
+With JavaScript enabled, use the magnifier by the photo number or double-click
+or double-tap a point on the photo to zoom to 2×. Pinch or use the mouse wheel
+over the photo for finer control, up to 6×. Drag to pan. Use `+` and `-` to
+zoom, the arrow keys to pan and `0` to fit. The magnifier and double-tap or
+double-click also reset the view. Changing photos, closing or resizing resets
+zoom. Browser zoom shortcuts and pinch outside the photo remain available.
+
+Zoom needs no setup. It enlarges the current picture immediately. Once you
+pause, it can request the same photo’s original if the selected image has too
+few pixels for the enlarged view. It keeps the current picture until the
+original decodes. On touch devices or screens up to 768 CSS pixels wide,
+that extra request is limited to 12 megapixels and 8 MiB. Elsewhere the limits
+are 24 megapixels and 16 MiB. Either way, neither side can exceed 8192 pixels.
+Above these limits or if loading fails, you can still zoom the current picture.
+These limits apply only to extra zoom requests. Normal responsive image
+selection can already use the original, including before encoding completes.
 
 Choose **Enquire** beside **Photo link** to ask about the photo on screen.
 Contact shows a thumbnail and a link back to that photo. If you need to
@@ -319,8 +367,8 @@ be made, the link still works. Previews can outlive a removed or replaced
 original. Clear the list on shared devices. Clearing site data also removes
 the list, and private browsing may discard it when the session ends.
 
-Gallery pages allow one bundled script by its content hash alongside the
-browser's speculation rules. If scripts or storage are blocked, you can still
+Pages with a viewer allow the two bundled scripts by their exact content
+hashes alongside the browser's speculation rules. If scripts or storage are blocked, you can still
 browse, share photo links and send ordinary or single-photo enquiries.
 
 ### Rollback

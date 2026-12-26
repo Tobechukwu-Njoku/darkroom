@@ -57,7 +57,7 @@ async fn request(app: &Router, method: &str, path: &str, fields: &[(&str, &str)]
     let policy = parts.headers[header::CONTENT_SECURITY_POLICY]
         .to_str()
         .expect("policy");
-    let hash = "'sha256-vvMqE+ADPlVxCSj6QJ0bvGQThSk48zpzz31CFWGc7Js=' ";
+    let hash = "'sha256-EWnecxPwFtYHrksMN6fYNGlmgo7Q8eHmQP30LS8k2kA=' 'sha256-vvMqE+ADPlVxCSj6QJ0bvGQThSk48zpzz31CFWGc7Js=' ";
     assert_eq!(
         policy.replacen(hash, "", 1),
         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -106,16 +106,19 @@ async fn all_text_routes_support_head_conditional_get_and_three_variants() {
     let app = router_with(state);
     for path in paths {
         let original = get(&app, &path).await;
+        let policy = &original.headers[header::CONTENT_SECURITY_POLICY];
+        let viewer = original.text().contains("class=\"viewer\"");
         assert_eq!(
-            original.headers[header::CONTENT_SECURITY_POLICY]
-                .to_str()
-                .expect("policy")
-                .contains("sha256-"),
-            original
-                .text()
-                .contains(include_str!("../assets/favourites.js")),
+            policy.to_str().expect("policy").contains("sha256-"),
+            viewer,
             "{path}"
         );
+        for source in [
+            include_str!("../assets/zoom.js"),
+            include_str!("../assets/favourites.js"),
+        ] {
+            assert_eq!(original.text().contains(source), viewer, "{path}");
+        }
         let mut tags = std::collections::HashSet::new();
         for encoding in ["identity", "gzip", "br"] {
             let accept = ("accept-encoding", encoding);
@@ -148,6 +151,7 @@ async fn all_text_routes_support_head_conditional_get_and_three_variants() {
             assert!(head.body.is_empty());
             let matched = request(&app, "GET", &path, &[accept, ("if-none-match", tag)]).await;
             assert_eq!(matched.code, 304);
+            assert_eq!(&matched.headers[header::CONTENT_SECURITY_POLICY], policy);
             assert!(matched.body.is_empty());
             for key in [header::VARY, header::ETAG, header::CACHE_CONTROL] {
                 assert_eq!(matched.headers[&key], response.headers[key]);
@@ -322,10 +326,13 @@ async fn shell_and_gallery_contents_are_in_the_document() {
             .text()
             .contains("loading=\"lazy\"")
     );
-    let form = get(&app, "/contact").await;
-    assert!(form.text().contains("method=\"post\""));
-    assert!(form.text().contains("aria-hidden=\"true\""));
-    assert!(!form.text().contains("disabled"));
+    let contact = get(&app, "/contact").await;
+    // The shared stylesheet also contains :disabled selectors.
+    let (_, form) = contact.text().split_once("<form ").expect("contact form");
+    let (form, _) = form.split_once("</form>").expect("closing form tag");
+    assert!(form.contains("method=\"post\""));
+    assert!(form.contains("aria-hidden=\"true\""));
+    assert!(!form.contains("disabled"));
     assert!(get(&app, "/thanks").await.text().contains("Thank you"));
 }
 
@@ -442,6 +449,13 @@ async fn swaps_replace_routes_and_all_three_wire_validators() {
     state.refresh(&cfg, content, 2027).expect("reload");
     assert_eq!(get(&app, "/film").await.code, 404);
     let lake = get(&app, "/lake").await;
+    assert!(
+        !lake.headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .expect("policy")
+            .contains("sha256-")
+    );
+    assert!(!lake.text().contains("<script>"));
     assert!(lake.text().contains("&lt;script&gt;"));
     assert!(!get(&app, "/about").await.text().contains("javascript:"));
     assert!(state.text_paths().contains(&"/lake".to_owned()));
@@ -567,7 +581,7 @@ async fn about_escapes_unknown_social_labels_and_omits_empty_lists() {
 }
 
 /// Stable HTML covering the shell, escaping, complete configured photo list and form semantics.
-/// Exclude the bundled stylesheet and script. Regenerate with `UPDATE_GOLDEN=1 cargo test --test pages`.
+/// Exclude bundled assets. Regenerate with `UPDATE_GOLDEN=1 cargo test --test pages`.
 #[tokio::test]
 async fn static_page_goldens() {
     let root = tempfile::tempdir().expect("root");
@@ -596,6 +610,7 @@ async fn static_page_goldens() {
                 include_str!("../assets/favourites.js"),
                 "/* bundled favourites */",
             )
+            .replace(include_str!("../assets/zoom.js"), "/* bundled zoom */")
             .replace("><", ">\n<");
         let path = format!("tests/golden/{id}.html");
         if std::env::var_os("UPDATE_GOLDEN").is_some() {
@@ -805,3 +820,5 @@ async fn broken_optional_icon_at_startup_uses_bundled_bytes_for_both_aliases() {
 
 #[path = "pages/discovery.rs"]
 mod discovery;
+#[path = "pages/seo.rs"]
+mod seo;

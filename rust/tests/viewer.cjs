@@ -2,7 +2,7 @@
 // node rust/tests/viewer.cjs http://127.0.0.1:8080
 // With the synthetic EXIF gallery, run from rust/ instead:
 // cargo test --locked --test metadata viewer_exif_browsers -- --ignored
-// Keep the core viewer suite script-free. Enable scripting for favourites.
+// Exercise the fallback with scripting disabled as well as normal pages.
 const assert = require('node:assert/strict');
 const favourites = require('./favourites.cjs');
 const { chromium, firefox, webkit } = require('playwright');
@@ -40,10 +40,10 @@ async function checkClose(page, selector) {
   assert(Math.abs(dx) <= 1 && Math.abs(dy) <= 1, selector + ' X offset ' + [dx, dy]);
 }
 
-async function checkExif(browser) {
+async function checkExif(browser, javaScriptEnabled) {
   for (const [width, height] of [[320, 568], [568, 280]]) {
     const page = await browser.newPage({
-      viewport: { width, height }, javaScriptEnabled: false, hasTouch: true,
+      viewport: { width, height }, javaScriptEnabled, hasTouch: true,
     });
     page.setDefaultTimeout(5000);
     try {
@@ -70,6 +70,12 @@ async function checkExif(browser) {
       assert(geometry.fits && Math.abs(geometry.dx) <= 1 && Math.abs(geometry.dy) <= 1,
         JSON.stringify(geometry));
       await shot.locator('img').tap();
+      assert.equal(await shot.locator('.zoom').count(), Number(javaScriptEnabled));
+      if (javaScriptEnabled) {
+        await shot.locator('.zoom').tap();
+        await shot.locator('.zoom[aria-label="Reset photo zoom"]').waitFor();
+        await shot.locator('.zoom').tap();
+      }
       await shot.locator('.next').tap();
       await second.locator('.close').waitFor();
       assert.equal(await second.locator('.exif').count(), 0);
@@ -152,8 +158,13 @@ async function checkSwipe(browser, action) {
       const enquire = await page.locator(shot(2) + ' .enquire').boundingBox();
       const close = await page.locator(shot(2) + ' .close').boundingBox();
       assert(box.width === 44 && box.height === 44 && box.x > enquire.x + enquire.width && box.x + 44 < close.x);
+      const zoom = page.locator(shot(2) + ' .zoom');
+      await zoom.tap();
+      await page.locator(shot(2) + '.magnified').waitFor();
       await page.touchscreen.tap(box.x + 22, box.y + 22);
       assert.equal(await heart.getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator(shot(1) + ' .favourite').getAttribute('aria-pressed'), 'false');
+      await zoom.tap();
       await page.locator(shot(2) + ' .close').tap();
       await page.locator('#tile-2:focus').waitFor();
       await page.locator('#show-favourites').tap();
@@ -262,6 +273,7 @@ async function check(page, width) {
 
   await page.goto(new URL('/urban', process.argv[2]).href);
   assert.equal(await page.locator('#show-favourites:visible, .favourite:visible').count(), 0);
+  assert.equal(await page.locator('.zoom').count(), 0);
   if (width === 1440) {
     for (const panel of ['about', 'contact']) {
       const trigger = 'nav [popovertarget="panel-' + panel + '"]';
@@ -355,7 +367,9 @@ async function check(page, width) {
         }
         await page.close();
       }
-      if (process.argv.includes('--exif')) await checkExif(browser);
+      if (process.argv.includes('--exif')) {
+        for (const enabled of [false, true]) await checkExif(browser, enabled);
+      }
     } finally {
       await browser.close();
     }
