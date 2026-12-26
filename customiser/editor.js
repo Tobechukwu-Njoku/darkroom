@@ -260,7 +260,7 @@ byId('settings').onchange = async event => {
     save();
     notice('Imported appearance settings. Preview images stay in this tab.');
   } catch {
-    if (attempt === importing) notice('Could not import. Use a valid appearance.json up to 16 KiB with supported settings and whole pixel sizes. Your settings are unchanged.', true);
+    if (attempt === importing) notice('Could not import. Use a valid appearance.json up to 16 KiB with supported settings and whole pixel sizes. This editor cannot import protection or watermark settings. Your settings are unchanged.', true);
   }
 };
 
@@ -271,7 +271,7 @@ byId('download').onclick = () => {
   link.download = 'appearance.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-  notice('Copy appearance.json to your site’s config folder, add logo.png separately if needed and restart Darkroom.');
+  notice('This download omits protection and watermark settings. If you protect originals, keep PROTECT_ORIGINALS=true in the environment and restore your watermark settings before replacing appearance.json. Copy logo.png separately if needed and restart Darkroom.');
 };
 
 byId('reset').onclick = () => {

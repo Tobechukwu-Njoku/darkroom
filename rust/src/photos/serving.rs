@@ -15,7 +15,7 @@ use percent_encoding::percent_decode_str;
 use super::{
     Library,
     files::{self, Stamp},
-    manifest::{LADDER, Photo, digest, source_key},
+    manifest::{DETAIL, LADDER, Photo, digest, source_key},
 };
 use crate::{jsenv::js_trim, representation::Resource};
 
@@ -170,16 +170,24 @@ impl Library {
         };
         let format = param("format");
         let hash = param("hash");
-        let fallback = if hash.is_some() {
+        let fallback = if hash.is_some() || self.watermark.is_some() {
             "no-store"
         } else {
             "public, max-age=86400"
         };
         let original = param("original").is_some();
-        for variant in variants
+        // In protected mode even an explicit original (including zoom),
+        // unknown format or out-of-range width can only select a current
+        // derivative. Prefer WebP for detail and for undecorated URLs.
+        let preferred = variants.iter().filter(|v| {
+            !original && v.w != DETAIL && v.w >= w && format.as_ref().is_none_or(|f| f == &v.format)
+        });
+        let marked = self.protected() || (!original && self.watermark.is_some());
+        let backup = variants
             .iter()
-            .filter(|v| !original && v.w >= w && format.as_ref().is_none_or(|f| f == &v.format))
-        {
+            .rev()
+            .filter(|v| marked && v.format == "webp" && (original || v.w != DETAIL));
+        for variant in preferred.chain(backup) {
             if let Ok(file) = files::source(&self.cache, &variant.file)
                 && let Ok(stamp) = Stamp::read(&file)
                 && Some(stamp) == variant.stamp
@@ -196,6 +204,9 @@ impl Library {
                     },
                 });
             }
+        }
+        if self.protected() {
+            return None;
         }
         Some(Selected {
             file,

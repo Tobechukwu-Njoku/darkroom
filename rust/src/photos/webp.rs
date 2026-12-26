@@ -145,7 +145,10 @@ pub(super) struct Decoded {
 pub(super) fn validate(bytes: &[u8], expected: (u32, u32), sample: bool) -> Option<Decoded> {
     #[cfg(test)]
     CHECKS.set(CHECKS.get() + 1);
-    if !matches!(expected, (1..=2400, 1..=2400)) {
+    if !matches!(
+        expected,
+        (1..=super::manifest::DETAIL, 1..=super::manifest::DETAIL)
+    ) {
         return None;
     }
     decode(bytes, expected, sample)

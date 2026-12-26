@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use super::{
     Library,
     files::{self, Stamp},
-    manifest::{self, LADDER, Photo},
+    manifest::{self, DETAIL, LADDER, Photo},
 };
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -47,8 +47,14 @@ impl Job {
         if Stamp::read(&file)? != self.source {
             return Ok(());
         }
-        let pixels = resize(&bytes, &library.photos[&self.path], self.w)?;
+        let mut pixels = resize(&bytes, &library.photos[&self.path], self.w)?;
+        if let Some(mark) = &library.watermark {
+            mark.apply(&mut pixels)?;
+        }
         let output = encode(&pixels, self.format)?;
+        if library.watermark.is_some() && output == bytes {
+            return Err(io::Error::other("marked image matches original bytes"));
+        }
         manifest::publish(library, &self.path, self.w, self.format, &output)
     }
 }
@@ -91,7 +97,8 @@ impl Pipeline {
         }
         let mut jobs = VecDeque::new();
         for format in ["webp", "avif"] {
-            for w in LADDER {
+            let zoom = (format == "webp" && library.protected()).then_some(DETAIL);
+            for w in LADDER.into_iter().chain(zoom) {
                 for (path, photo) in &library.photos {
                     if !eligible(path, photo, w) {
                         continue;
@@ -143,12 +150,20 @@ impl Pipeline {
 }
 
 // Bound the snapshot, decoded pixels and working buffers per worker.
-// Huge, corrupt and unsupported sources retain the original route.
+// Marked images need a final copy at natural size even for small originals.
 fn eligible(path: &str, photo: &Photo, w: u32) -> bool {
     photo.width > 0
         && photo.source.size <= 128 * 1024 * 1024
         && u64::from(photo.width) * u64::from(photo.height) <= 100_000_000
-        && photo.fit(w) != (photo.width, photo.height)
+        && if photo.watermark.is_some() {
+            LADDER
+                .into_iter()
+                .rev()
+                .find(|&n| n < w)
+                .is_none_or(|last| photo.fit(last) != photo.fit(w))
+        } else {
+            photo.fit(w) != (photo.width, photo.height)
+        }
         && path.rsplit_once('.').is_some_and(|(_, ext)| {
             ["jpg", "jpeg", "png", "webp"]
                 .iter()
@@ -204,13 +219,17 @@ fn resize(bytes: &[u8], photo: &Photo, w: u32) -> io::Result<RgbaImage> {
         convert_to_srgb(&mut source, &profile)?;
     }
     let (width, height) = photo.fit(w);
+    resample(&source, width, height)
+}
+
+pub(super) fn resample(source: &RgbaImage, width: u32, height: u32) -> io::Result<RgbaImage> {
     let mut output = RgbaImage::new(width, height);
     // FIR's alpha path multiplies before filtering and divides afterwards.
     let options = ResizeOptions::new()
         .resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3))
         .use_alpha(true);
     Resizer::new()
-        .resize(&source, &mut output, &options)
+        .resize(source, &mut output, &options)
         .map_err(io::Error::other)?;
     Ok(output)
 }
@@ -264,13 +283,16 @@ fn encode(image: &RgbaImage, format: &str) -> io::Result<Vec<u8>> {
 }
 
 #[cfg(test)]
+mod watermark_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::jsenv::Env;
     use image::{ImageFormat, Rgba};
     use std::fs;
 
-    fn png(image: &RgbaImage) -> Vec<u8> {
+    pub(super) fn png(image: &RgbaImage) -> Vec<u8> {
         let mut data = Cursor::new(Vec::new());
         image
             .write_to(&mut data, ImageFormat::Png)
@@ -406,6 +428,7 @@ mod tests {
 
     fn fixture(width: u32, height: u32, orientation: u8) -> Photo {
         Photo {
+            watermark: None,
             source: Stamp::read(&tempfile::tempfile().expect("file")).expect("stamp"),
             id: String::new(),
             width,
@@ -498,7 +521,7 @@ mod tests {
         Ok(())
     }
 
-    fn profiled_png(icc: Vec<u8>) -> Vec<u8> {
+    pub(super) fn profiled_png(icc: Vec<u8>) -> Vec<u8> {
         use image::ImageEncoder;
         let mut bytes = Vec::new();
         let mut encoder = image::codecs::png::PngEncoder::new(&mut bytes);

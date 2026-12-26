@@ -148,7 +148,14 @@ impl Site<'_> {
         }
         let id = photo["photoId"].as_str()?;
         let (file, _) = text(photo, "src").split_once('?')?;
-        Some(self.public_url.path(&format!("{file}?photo={id}")))
+        // A stable photo ID survives a watermark change. Give crawlers a
+        // fresh URL when the appearance or protection policy changes.
+        let mut path = format!("{file}?photo={id}");
+        if let Some(mark) = self.appearance.watermark_id() {
+            path.push_str("&mark=");
+            path.push_str(mark);
+        }
+        Some(self.public_url.path(&path))
     }
 
     // Microdata attaches to the rendered figure without a second script block.

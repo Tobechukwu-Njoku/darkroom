@@ -45,6 +45,7 @@ svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.7; fill: 
 #download:hover { background: #123e38; }
 #notice:not(:empty) { background: #d7f3e7; color: #144939; margin: 0; padding: .7rem 2rem; }
 #notice.error { background: #ffe6d9; color: #79290c; }
+#protection { margin: 0; padding: .7rem 2rem; background: #fff2d5; color: #623709; }
 main { display: grid; grid-template-columns: 25rem minmax(0, 1fr); align-items: start; }
 .controls { grid-area: 1 / 1; background: white; border-right: 1px solid var(--line); }
 .group { padding: 1.4rem 1.75rem; border-bottom: 1px solid var(--line); }

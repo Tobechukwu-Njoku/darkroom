@@ -164,6 +164,10 @@ pub(super) struct Stamp {
 }
 
 impl Stamp {
+    pub fn identity(self) -> (u64, u64) {
+        (self.dev, self.ino)
+    }
+
     pub fn read(file: &File) -> io::Result<Self> {
         Ok(Self::from_metadata(&file.metadata()?))
     }

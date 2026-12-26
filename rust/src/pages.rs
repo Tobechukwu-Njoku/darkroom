@@ -244,7 +244,7 @@ impl AppState {
         let mut photos = Library::default();
         if let Some(cfg) = cfg {
             photos = Library::scan(cfg, None, None)?;
-            photos.populate(&mut content.model);
+            content = Self::render_content(cfg, &photos, Some(content))?;
             icon = icons.load(&cfg.config_dir.join("favicon.png"), &icon);
         }
         Ok(Self {
@@ -304,6 +304,22 @@ impl AppState {
         self.rebuild(cfg, Some(content), year, None)
     }
 
+    fn render_content(
+        cfg: &Config,
+        photos: &Library,
+        supplied: Option<Content>,
+    ) -> io::Result<Content> {
+        // The startup model sees filenames before the cache is verified.
+        // Resolve hidden galleries against the same marked copies as the tiles,
+        // including on a warm start and a manual refresh.
+        let mut content = match supplied {
+            Some(content) if cfg.show_placeholders || !photos.protected() => content,
+            _ => content::load(cfg, photos).map_err(io::Error::other)?,
+        };
+        photos.populate(&mut content.model);
+        Ok(content)
+    }
+
     fn rebuild(
         &self,
         cfg: &Config,
@@ -313,14 +329,10 @@ impl AppState {
     ) -> io::Result<()> {
         let current = self.pages.load_full();
         let photos = Library::scan(cfg, Some(&current.photos), writes)?;
-        let mut content = match content {
-            Some(content) => content,
-            None => content::load(cfg, &photos).map_err(io::Error::other)?,
-        };
+        let content = Self::render_content(cfg, &photos, content)?;
         let icon = self
             .icons
             .load(&cfg.config_dir.join("favicon.png"), &current.icon);
-        photos.populate(&mut content.model);
         if current.year == year
             && current.icon == icon
             && *current.photos == photos

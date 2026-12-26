@@ -5,12 +5,14 @@ use std::{
     io::{self, Read},
     ops::RangeInclusive,
     path::Path,
+    sync::Arc,
 };
 
 use axum::body::Bytes;
 use rustix::fs::{Mode, OFlags, open};
 use serde::{Deserialize, Deserializer};
 
+use crate::photos::{Position, Watermark};
 use crate::{favicon, jsenv::Env, pages::asset_path, typography::Typography};
 
 const MAX_JSON: u64 = 16 * 1024;
@@ -18,6 +20,8 @@ const RADIUS: RangeInclusive<u8> = 0..=32;
 const SPACING: RangeInclusive<u8> = 4..=32;
 const NAME: RangeInclusive<u8> = 16..=36;
 const LOGO: RangeInclusive<u8> = 24..=80;
+const MARK_SIZE: RangeInclusive<u8> = 5..=50;
+const OPACITY: RangeInclusive<u8> = 1..=100;
 
 /// Omission inherits the default. An explicit null is a type error.
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
@@ -39,6 +43,14 @@ struct Settings {
     name_size: Option<u8>,
     #[serde(deserialize_with = "present")]
     logo_size: Option<u8>,
+    #[serde(deserialize_with = "present")]
+    watermark_position: Option<String>,
+    #[serde(deserialize_with = "present")]
+    watermark_size: Option<u8>,
+    #[serde(deserialize_with = "present")]
+    watermark_opacity: Option<u8>,
+    #[serde(deserialize_with = "present")]
+    protect_originals: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -124,6 +136,11 @@ pub(crate) struct Appearance {
     name_size: Option<u8>,
     logo_size: Option<u8>,
     pub logo: Option<Logo>,
+    watermark_position: Option<Position>,
+    watermark_size: Option<u8>,
+    watermark_opacity: Option<u8>,
+    protect_originals: Option<Result<bool, std::str::ParseBoolError>>,
+    watermark: Option<Arc<Watermark>>,
 }
 
 fn invalid(reason: &str) -> io::Error {
@@ -167,7 +184,7 @@ fn logo(dir: &Path) -> io::Result<Option<Logo>> {
 impl Appearance {
     pub fn from_env(env: &Env) -> Self {
         let setting = |key| Some(env.get_or_empty(key)).filter(|s| !s.is_empty());
-        let pixels = |key, range: RangeInclusive<u8>| {
+        let number = |key, range: RangeInclusive<u8>| {
             let raw = setting(key)?;
             let value = raw.parse().ok().filter(|v| range.contains(v));
             if value.is_none() {
@@ -185,11 +202,22 @@ impl Appearance {
                 }
                 theme
             }),
-            corner_radius: pixels("CORNER_RADIUS", RADIUS),
-            gallery_spacing: pixels("GALLERY_SPACING", SPACING),
-            name_size: pixels("NAME_SIZE", NAME),
-            logo_size: pixels("LOGO_SIZE", LOGO),
+            corner_radius: number("CORNER_RADIUS", RADIUS),
+            gallery_spacing: number("GALLERY_SPACING", SPACING),
+            name_size: number("NAME_SIZE", NAME),
+            logo_size: number("LOGO_SIZE", LOGO),
             logo: None,
+            watermark_position: setting("WATERMARK_POSITION").and_then(|s| {
+                let position = Position::select(s);
+                if position.is_none() {
+                    tracing::warn!("Ignoring WATERMARK_POSITION. Choose a corner or center.");
+                }
+                position
+            }),
+            watermark_size: number("WATERMARK_SIZE", MARK_SIZE),
+            watermark_opacity: number("WATERMARK_OPACITY", OPACITY),
+            protect_originals: setting("PROTECT_ORIGINALS").map(|s| s.to_ascii_lowercase().parse()),
+            watermark: None,
         }
     }
 
@@ -201,7 +229,43 @@ impl Appearance {
             tracing::warn!("Ignoring logo.png: {error}");
             None
         });
+        let protect = self.protection()?;
+        self.watermark = read(&dir.join("watermark.png"), favicon::MAX_FILE)
+            .and_then(|bytes| {
+                bytes
+                    .map(|png| {
+                        Watermark::new(
+                            &png,
+                            self.watermark_position.unwrap_or_default(),
+                            self.watermark_size.unwrap_or(20),
+                            self.watermark_opacity.unwrap_or(65),
+                            protect,
+                        )
+                        .map(Arc::new)
+                    })
+                    .transpose()
+            })
+            .map_err(|error| invalid(&format!("cannot use watermark.png: {error}")))?;
+        self.watermark()?;
         Ok(())
+    }
+
+    fn protection(&self) -> io::Result<bool> {
+        self.protect_originals
+            .clone()
+            .unwrap_or(Ok(false))
+            .map_err(|_| invalid("PROTECT_ORIGINALS must be true or false"))
+    }
+
+    pub fn watermark(&self) -> io::Result<Option<Arc<Watermark>>> {
+        if self.protection()? && self.watermark.is_none() {
+            return Err(invalid("protectOriginals requires watermark.png"));
+        }
+        Ok(self.watermark.clone())
+    }
+
+    pub fn watermark_id(&self) -> Option<&str> {
+        self.watermark.as_ref().map(|mark| mark.id.as_str())
     }
 
     fn merge(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -226,6 +290,15 @@ impl Appearance {
             self.theme
                 .get_or_insert(Theme::select(name.trim()).ok_or_else(|| invalid("unknown theme"))?);
         }
+        if let Some(name) = file.watermark_position {
+            self.watermark_position.get_or_insert(
+                Position::select(name.trim())
+                    .ok_or_else(|| invalid("unknown watermarkPosition"))?,
+            );
+        }
+        if let Some(protect) = file.protect_originals {
+            self.protect_originals.get_or_insert(Ok(protect));
+        }
         for (key, value, range, target) in [
             (
                 "cornerRadius",
@@ -241,6 +314,18 @@ impl Appearance {
             ),
             ("nameSize", file.name_size, NAME, &mut self.name_size),
             ("logoSize", file.logo_size, LOGO, &mut self.logo_size),
+            (
+                "watermarkSize",
+                file.watermark_size,
+                MARK_SIZE,
+                &mut self.watermark_size,
+            ),
+            (
+                "watermarkOpacity",
+                file.watermark_opacity,
+                OPACITY,
+                &mut self.watermark_opacity,
+            ),
         ] {
             if let Some(px) = value {
                 if !range.contains(&px) {
@@ -388,11 +473,77 @@ mod tests {
             r#"{"nameSize":"24"}"#,
             r#"{"logoSize":23}"#,
             r#"{"logoSize":81}"#,
+            r#"{"watermarkPosition":"left"}"#,
+            r#"{"watermarkSize":4}"#,
+            r#"{"watermarkSize":51}"#,
+            r#"{"watermarkOpacity":0}"#,
+            r#"{"watermarkOpacity":101}"#,
+            r#"{"protectOriginals":"true"}"#,
+            r#"{"protectOriginals":null}"#,
+            r#"{"watermark":"../private"}"#,
         ] {
             let mut style = Appearance::from_env(&env);
             let error = style.merge(json.as_bytes()).expect_err(json);
             assert!(!error.to_string().contains("private"));
         }
+    }
+
+    #[test]
+    fn watermark_settings_are_validated_before_publication() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("watermark.png");
+        fs::write(
+            dir.path().join("appearance.json"),
+            r#"{"protectOriginals":true,"watermarkPosition":"center","watermarkSize":5,"watermarkOpacity":1}"#,
+        )?;
+        let mut env = Env::checking_registry();
+        let load = |env: &Env| {
+            let mut style = Appearance::from_env(env);
+            style.load(dir.path())?;
+            style.watermark()
+        };
+        assert!(load(&env).is_err());
+        fs::write(&path, b"invalid")?;
+        assert!(load(&env).is_err());
+        image::RgbaImage::new(12, 12)
+            .save(&path)
+            .expect("transparent PNG");
+        assert!(load(&env).is_err());
+        fs::write(&path, favicon::BUNDLED)?;
+        let expected = |position, size, opacity, protect| {
+            Watermark::new(favicon::BUNDLED, position, size, opacity, protect).expect("mark")
+        };
+        assert_eq!(
+            *load(&env)?.expect("mark"),
+            expected(Position::Center, 5, 1, true)
+        );
+        env.set("WATERMARK_POSITION", " Top-LEFT ")
+            .set("WATERMARK_SIZE", "50")
+            .set("WATERMARK_OPACITY", "100")
+            .set("PROTECT_ORIGINALS", " false ");
+        assert_eq!(
+            *load(&env)?.expect("mark"),
+            expected(Position::TopLeft, 50, 100, false)
+        );
+        env.set("PROTECT_ORIGINALS", "maybe");
+        assert!(load(&env).is_err());
+        env.set("PROTECT_ORIGINALS", "")
+            .set("WATERMARK_SIZE", "-1")
+            .set("WATERMARK_OPACITY", "200")
+            .set("WATERMARK_POSITION", "x");
+        assert_eq!(
+            *load(&env)?.expect("mark"),
+            expected(Position::Center, 5, 1, true)
+        );
+        fs::remove_file(dir.path().join("appearance.json"))?;
+        assert_eq!(
+            *load(&env)?.expect("mark"),
+            expected(Position::BottomRight, 20, 65, false)
+        );
+        fs::rename(&path, dir.path().join("elsewhere.png"))?;
+        std::os::unix::fs::symlink("elsewhere.png", &path)?;
+        assert!(load(&env).is_err());
+        Ok(())
     }
 
     #[test]
