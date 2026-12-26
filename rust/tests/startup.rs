@@ -628,15 +628,43 @@ fn galleries_naming_nothing_known_still_renders() {
 
 /// The same two items over a real listener, which is what items 13 and 16 ask for.
 #[test]
+fn check_rejects_invalid_appearance_but_a_bad_logo_only_warns() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("appearance.json");
+    std::fs::write(&file, r#"{"theme":"private-value"}"#)?;
+    let bad = capture(&mut startup_command(dir.path(), "check"));
+    assert_eq!(bad.code, Some(1));
+    assert!(bad.stderr.contains("appearance.json"));
+    assert!(!bad.stderr.contains("private-value"));
+    std::fs::write(&file, r#"{"theme":"ember"}"#)?;
+    std::fs::write(dir.path().join("logo.png"), b"not a logo")?;
+    let usable = capture(&mut startup_command(dir.path(), "check"));
+    assert_eq!(usable.code, Some(0));
+    assert!(
+        usable
+            .warnings()
+            .iter()
+            .any(|line| line.contains("logo.png"))
+    );
+    Ok(())
+}
+
+#[test]
 fn the_served_page_shows_the_same_model() {
     check_served_page(false, "modern", &[]);
     check_served_page(true, "modern", &["InterVariable"]);
     check_served_page(true, "editorial", &["playfair-display", "source-sans-3"]);
+    check_served_page(true, "", &["cormorant-garamond", "InterVariable"]);
 }
 
 fn check_served_page(early: bool, preset: &str, fonts: &[&str]) {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("content.json"), r#"{"slogan":"served"}"#).expect("write");
+    std::fs::write(
+        dir.path().join("appearance.json"),
+        include_bytes!("../../appearance.example.json"),
+    )
+    .expect("appearance file");
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_darkroom"))
         .env_clear()

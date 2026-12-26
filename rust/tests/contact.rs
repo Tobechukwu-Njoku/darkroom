@@ -621,6 +621,7 @@ async fn favourites_send_together_or_preserve_the_draft() -> std::io::Result<()>
     let mut env = smtp_env(&listener);
     env.set("SMTP_SECURE", "false")
         .set("TYPOGRAPHY", "analog")
+        .set("THEME", "ocean")
         .set("GALLERIES", "featured,urban");
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos");
@@ -653,6 +654,7 @@ async fn favourites_send_together_or_preserve_the_draft() -> std::io::Result<()>
     let rejected = exchange(&site, &listener, FORM, &body, true).await.0;
     assert_eq!(rejected.2.matches("name=\"favourite\"").count(), 2);
     assert!(rejected.2.contains("--font: 'IBM Plex Mono',"));
+    assert!(rejected.2.contains("--accent: #a8ddff;"));
     assert!(!rejected.2.contains("<script>"));
     assert!(rejected.2.contains("Print?</textarea>") && rejected.2.contains("could not be sent"));
     let (reply, mail) = exchange(&site, &listener, FORM, &body, false).await;

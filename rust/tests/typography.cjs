@@ -1,10 +1,12 @@
 // Start the default galleries with e.g. TYPOGRAPHY=gallery and a long SITE_NAME.
 // node rust/tests/typography.cjs http://127.0.0.1:8080 gallery
+// Add "appearance" for the example appearance.json with a valid logo.png.
 const assert = require('node:assert/strict');
 const { chromium, firefox, webkit } = require('playwright');
 
 const base = new URL(process.argv[2]);
 const preset = process.argv[3] || 'modern';
+const appearance = process.argv[4] === 'appearance';
 const [heading, body] = {
   modern: ['Inter', 'Inter'],
   editorial: ['Playfair Display', 'Source Sans 3'],
@@ -50,6 +52,22 @@ async function check(page, width) {
   await family('#panel-about h2:last-of-type', heading);
   await family('body', body);
   await fits('.brand__name, h1');
+  if (appearance) {
+    const logo = page.locator('.brand__logo');
+    await fits('.brand__logo');
+    assert.equal(await logo.getAttribute('alt'), '');
+    assert.ok(await logo.evaluate(img => img.complete && img.naturalWidth > 0));
+    assert.equal((await logo.boundingBox()).height, width <= 820 ? 48 : 56);
+    assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), '#05111d');
+    assert.equal(await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor),
+      'rgb(5, 17, 29)');
+    assert.equal(await page.locator('.brand__name').evaluate(el => getComputedStyle(el).fontSize),
+      width === 320 ? '18px' : '24px');
+    assert.equal(await page.locator('.book').evaluate(el => getComputedStyle(el).gap), '16px');
+    assert.ok(await page.locator('.book img').evaluateAll(images =>
+      images.every(img => getComputedStyle(img).borderRadius === '8px')));
+    await fits('.frame');
+  }
   if (width <= 820) {
     const name = await page.locator('.brand__name').boundingBox();
     const menu = await page.locator('button.menu').boundingBox();
@@ -63,6 +81,9 @@ async function check(page, width) {
   await page.locator('#tile-1').click();
   const shot = page.locator('.shot').first();
   await shot.locator('.enquire').waitFor();
+  if (appearance) {
+    assert.equal(await shot.locator('img').evaluate(img => getComputedStyle(img).borderRadius), '0px');
+  }
   await family('.legend', body);
   await fits('.shot:first-child :is(.close, .controls a, .legend)');
   const close = await shot.locator('.close').boundingBox();
@@ -74,6 +95,13 @@ async function check(page, width) {
   await family('main textarea', body);
   await family('main h1', heading);
   await fits('main h1, main textarea, main button');
+  if (appearance) {
+    await page.goto(new URL('/film', base).href);
+    await fits('.frame');
+    assert.equal(await page.locator('.strip').first().evaluate(el => getComputedStyle(el).gap), '16px');
+    assert.ok(await page.locator('.frame img').evaluateAll(images =>
+      images.every(img => getComputedStyle(img).borderRadius === '0px')));
+  }
   assert.deepEqual(fonts, new Set(preloads));
   assert.deepEqual(external, []);
 }

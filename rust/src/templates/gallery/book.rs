@@ -203,7 +203,7 @@ fn spread(book: Book, row: &[Photo], stack: bool, gap: f64) -> Html {
     }
 }
 
-pub(super) fn render(photos: &[Photo], layout: &str) -> Html {
+pub(super) fn render(photos: &[Photo], layout: &str, spacing: Option<u8>) -> Html {
     let (book, gap) = match layout {
         "featured" => (Book::Featured, 12.),
         "people" => (Book::People, 18.),
@@ -211,6 +211,7 @@ pub(super) fn render(photos: &[Photo], layout: &str) -> Html {
         "urban" => (Book::Urban, 12.),
         _ => (Book::Fauna, 8.),
     };
+    let gap = spacing.map_or(gap, f64::from);
     let plan = plan(photos, book);
     let mut start = 0;
     let lines = std::iter::from_fn(|| {

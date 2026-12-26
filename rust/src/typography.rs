@@ -123,12 +123,11 @@ impl Default for Typography {
 }
 
 impl Typography {
-    pub fn select(value: &str) -> Self {
+    pub fn select(value: &str) -> Option<Self> {
         PRESETS
             .iter()
             .find(|preset| preset.name.eq_ignore_ascii_case(value))
             .copied()
-            .unwrap_or_default()
     }
 
     pub fn fonts(self) -> impl Iterator<Item = &'static Font> {

@@ -16,13 +16,13 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Config, Content, HEALTHZ_BODY,
+    appearance::Appearance,
     config::PublicUrl,
     content, favicon,
     photos::{self, Library},
     placeholders,
     representation::Resource,
     templates::{PhotoIndex, PublishedPhoto, Site},
-    typography::Typography,
 };
 
 const DAY: &str = "public, max-age=86400";
@@ -49,7 +49,7 @@ struct Pages {
     published: PhotoIndex,
     model: serde_json::Value,
     public_url: PublicUrl,
-    typography: Typography,
+    appearance: Appearance,
     year: i32,
     icon: Bytes,
     routes: HashMap<String, Resource>,
@@ -58,6 +58,33 @@ struct Pages {
 }
 
 impl Pages {
+    fn share_routes(
+        site: &Site<'_>,
+        gallery: &Resource,
+        photos: &PhotoIndex,
+        routes: &mut HashMap<String, Resource>,
+    ) {
+        // Maud escapes all editorial text. These literal tags can only
+        // come from the template. Locate all shot boundaries in one pass.
+        let html = gallery.html();
+        let start = html
+            .find(r#"<link rel="canonical""#)
+            .expect("canonical link");
+        let end = html.find(r#"<meta name="theme-color""#).expect("theme");
+        let shots: Vec<_> = html
+            .match_indices(r#"<div class="shot""#)
+            .map(|(at, tag)| at + tag.len())
+            .collect();
+        for (key, photo) in photos {
+            let path = format!("/photo/{key}");
+            if let Some(tags) = site.photo_preview(photo, &path) {
+                let page =
+                    gallery.with_preview(start..end, tags.into_string().into(), shots[photo.index]);
+                routes.insert(path, page);
+            }
+        }
+    }
+
     // Discovery can lag behind a rename or overwrite. Check the same open
     // descriptor and stamp as the viewer, using only this snapshot's path.
     async fn enquiry_photo(&self, key: &str) -> Option<(&String, &PublishedPhoto)> {
@@ -76,7 +103,7 @@ impl Pages {
 
     fn render(
         content: Content,
-        typography: Typography,
+        appearance: Appearance,
         year: i32,
         icon: Bytes,
         photos: Library,
@@ -85,11 +112,9 @@ impl Pages {
     ) -> io::Result<Self> {
         let mut routes = HashMap::new();
         let cached = |path: &str| previous.and_then(|old| old.routes.get(path));
-        photos.listings(
-            &mut routes,
-            previous.map(|old| (old.photos.as_ref(), &old.routes)),
-        )?;
-        let site = Site::new(&content.model, year, &public_url, typography);
+        let old_listings = previous.map(|old| (old.photos.as_ref(), &old.routes));
+        photos.listings(&mut routes, old_listings)?;
+        let site = Site::new(&content.model, year, &public_url, &appearance);
         let page = |path: &str, html: maud::Html| {
             Resource::refresh_text(cached(path), HTML, "no-cache", html.into_string().into())
         };
@@ -97,11 +122,14 @@ impl Pages {
         for (index, category) in site.galleries.iter().enumerate() {
             let id = category["id"].as_str().expect("validated gallery");
             let path = format!("/{id}");
-            // Keep the policy with the rendered body, including aliases and revalidation.
-            let mut resource = page(&path, site.gallery(index, category, &mut published))?;
-            if crate::templates::has_viewer(category) {
-                resource.csp = Some(&GALLERY_CSP);
+            let mut entries = PhotoIndex::new();
+            let mut resource = page(&path, site.gallery(index, category, &mut entries))?;
+            // Shared photos and gallery aliases clone this resource and its policy.
+            resource.csp = crate::templates::has_viewer(category).then_some(&GALLERY_CSP);
+            if public_url.configured() {
+                Self::share_routes(&site, &resource, &entries, &mut routes);
             }
+            published.extend(entries);
             if index == 0 {
                 routes.insert("/".into(), resource.clone());
                 routes.insert("/index.html".into(), resource.clone());
@@ -142,7 +170,13 @@ impl Pages {
                 Resource::binary("image/png", DAY, icon.clone()),
             );
         }
-        for font in typography.fonts() {
+        if let Some(logo) = &appearance.logo {
+            routes.insert(
+                logo.path.clone(),
+                Resource::binary("image/png", IMMUTABLE, logo.bytes.clone()),
+            );
+        }
+        for font in appearance.typography().fonts() {
             routes.insert(
                 font.path().into(),
                 Resource::binary("font/woff2", IMMUTABLE, Bytes::from_static(font.bytes)),
@@ -169,7 +203,7 @@ impl Pages {
             published,
             model: content.model,
             public_url,
-            typography,
+            appearance,
             year,
             icon,
             routes,
@@ -191,7 +225,7 @@ pub struct AppState {
 impl AppState {
     /// Early Hints use the same startup preset as every page generation.
     pub fn hint_listener(&self, listener: tokio::net::TcpListener) -> crate::hints::HintListener {
-        crate::hints::HintListener::new(listener, self.pages.load().typography)
+        crate::hints::HintListener::new(listener, self.pages.load().appearance.typography())
     }
 
     /// # Errors
@@ -217,7 +251,7 @@ impl AppState {
             icons,
             pages: Arc::new(ArcSwap::from_pointee(Pages::render(
                 content,
-                cfg.map_or_default(|cfg| cfg.typography),
+                cfg.map_or_default(|cfg| cfg.appearance.clone()),
                 year,
                 icon,
                 photos,
@@ -256,7 +290,7 @@ impl AppState {
             &pages.model,
             pages.year,
             &pages.public_url,
-            pages.typography,
+            &pages.appearance,
         )
         .contact_form(fields, invalid, message, &photos)
         .into_string()
@@ -297,7 +331,7 @@ impl AppState {
         }
         self.pages.store(Arc::new(Pages::render(
             content,
-            current.typography,
+            current.appearance.clone(),
             year,
             icon,
             photos,
@@ -489,6 +523,11 @@ async fn serve_static(state: &AppState, request: Request) -> Response {
     {
         respond(&pages.wrong_method, StatusCode::METHOD_NOT_ALLOWED)
     } else if let Some(resource) = resource {
+        if let Some(key) = path.strip_prefix("/photo/")
+            && pages.enquiry_photo(key).await.is_none()
+        {
+            return missing();
+        }
         respond(resource, StatusCode::OK)
     } else if let Some(path) = image.filter(|path| read && photos::is_image(path)) {
         pages

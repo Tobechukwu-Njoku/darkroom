@@ -63,7 +63,7 @@ pub(crate) struct PublishedPhoto {
     pub link: String,
     pub file: String,
     pub(super) gallery: usize,
-    pub(super) index: usize,
+    pub index: usize,
 }
 
 pub(crate) type PhotoIndex = HashMap<String, PublishedPhoto>;
@@ -75,6 +75,7 @@ struct Photo<'a> {
     ratio: f64,
     src: String,
     marked: bool,
+    share: bool,
     metadata: Option<Html>,
     sizes: OnceCell<Sizes>,
 }
@@ -97,6 +98,7 @@ impl<'a> Photo<'a> {
         } else {
             format!("photo-{key}-{occurrence}")
         };
+        let metadata = site.image_metadata(data);
         Self {
             data,
             n: index + 1,
@@ -105,7 +107,8 @@ impl<'a> Photo<'a> {
             src: original(data, "src"),
             sizes: OnceCell::new(),
             marked: site.model["markPlaceholders"] == true && data["placeholder"] == true,
-            metadata: site.image_metadata(data),
+            share: site.public_url.configured() && metadata.is_some(),
+            metadata,
         }
     }
 
@@ -213,7 +216,11 @@ impl<'a> Photo<'a> {
                         a.next href={"#" (&next.id)} aria-label="Next photograph" { "›" }
                     }
                     div.photo-actions {
-                        a.permalink href={"/" (gallery) "#" (&self.id)} { "Photo link" }
+                        a.permalink href={
+                            @if self.share { "/photo/" (gallery) "." (&self.id) }
+                            @else { "/" (gallery) }
+                            "#" (&self.id)
+                        } { "Photo link" }
                         @if let Some(key) = enquiry {
                             a.enquire href={"/contact?photo=" (key)} { "Enquire" }
                             @if key.len() <= crate::contact::MAX_KEY {
@@ -247,7 +254,7 @@ pub(super) fn render(
     let tiles = if layout == "film" {
         film(&photos)
     } else {
-        book::render(&photos, layout)
+        book::render(&photos, layout, site.appearance.gallery_spacing)
     };
     let preload = photos.first().map_or_else(|| html! {}, hint);
     let id = text(category, "id");
@@ -323,12 +330,8 @@ mod tests {
     fn render(category: &Value, mark: bool) -> (Html, Html) {
         let model = json!({"markPlaceholders":mark});
         let public_url = crate::config::PublicUrl::default();
-        let site = Site::new(
-            &model,
-            2026,
-            &public_url,
-            crate::typography::Typography::default(),
-        );
+        let appearance = crate::appearance::Appearance::default();
+        let site = Site::new(&model, 2026, &public_url, &appearance);
         super::render(category, &site, 0, &mut PhotoIndex::new())
     }
 

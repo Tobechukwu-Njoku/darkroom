@@ -13,7 +13,7 @@ use axum::body::Bytes;
 use crate::config::Config;
 
 pub(crate) const BUNDLED: &[u8] = include_bytes!("../../assets/icon.png");
-const MAX_FILE: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_FILE: u64 = 4 * 1024 * 1024;
 const MAX_SIDE: u32 = 4096;
 const MAX_DECODED: usize = 16 * 1024 * 1024;
 
@@ -100,7 +100,7 @@ fn read_icon(path: &Path) -> io::Result<Bytes> {
     Ok(bytes.into())
 }
 
-fn validate(bytes: &[u8]) -> Result<(), png::DecodingError> {
+pub(crate) fn validate(bytes: &[u8]) -> Result<(), png::DecodingError> {
     let mut options = png::DecodeOptions::default();
     options.set_ignore_checksums(false);
     options.set_skip_ancillary_crc_failures(false);

@@ -17,6 +17,23 @@ struct Reply {
 }
 
 impl Reply {
+    fn check_scripts(&self, path: &str, viewer: bool) {
+        let policy = self.headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .expect("policy");
+        assert_eq!(policy.contains("sha256-"), viewer, "{path}");
+        for source in [
+            include_str!("../assets/zoom.js"),
+            include_str!("../assets/favourites.js"),
+        ] {
+            assert_eq!(
+                self.text().matches(source).count(),
+                usize::from(viewer),
+                "{path}"
+            );
+        }
+    }
+
     fn text(&self) -> &str {
         std::str::from_utf8(&self.body).expect("text")
     }
@@ -107,18 +124,7 @@ async fn all_text_routes_support_head_conditional_get_and_three_variants() {
     for path in paths {
         let original = get(&app, &path).await;
         let policy = &original.headers[header::CONTENT_SECURITY_POLICY];
-        let viewer = original.text().contains("class=\"viewer\"");
-        assert_eq!(
-            policy.to_str().expect("policy").contains("sha256-"),
-            viewer,
-            "{path}"
-        );
-        for source in [
-            include_str!("../assets/zoom.js"),
-            include_str!("../assets/favourites.js"),
-        ] {
-            assert_eq!(original.text().contains(source), viewer, "{path}");
-        }
+        original.check_scripts(&path, original.text().contains("class=\"viewer\""));
         let mut tags = std::collections::HashSet::new();
         for encoding in ["identity", "gzip", "br"] {
             let accept = ("accept-encoding", encoding);
@@ -395,7 +401,11 @@ async fn typography_limits_assets_and_preloads_to_the_selected_pair() {
         ("documentary", "Libre Baskerville", "Source Sans 3"),
         ("analog", "Space Grotesk", "IBM Plex Mono"),
         ("natural", "Lora", "Nunito Sans"),
-        ("</style><script>untrustedPreset()</script>", "Inter", "Inter"),
+        (
+            "</style><script>untrustedPreset()</script>",
+            "Inter",
+            "Inter",
+        ),
     ] {
         let mut env = Env::empty();
         env.set("TYPOGRAPHY", preset).set("GALLERIES", "featured");
@@ -763,6 +773,92 @@ fn png_icon(pixel: [u8; 3]) -> Vec<u8> {
         writer.finish().expect("PNG end");
     }
     bytes
+}
+
+#[tokio::test]
+async fn appearance_snapshot_covers_static_pages_enquiries_and_logo_cache() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("config");
+    std::fs::create_dir(&dir)?;
+    let path = dir.join("logo.png");
+    let appearance = dir.join("appearance.json");
+    std::fs::write(&appearance, include_bytes!("../../appearance.example.json"))?;
+    std::fs::write(&path, png_icon([1, 2, 3]))?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "featured,film")
+        .set("CORNER_RADIUS", "0");
+    let (cfg, content) = startup_at(&env, root.path()).expect("example is valid");
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let page = get(&app, "/").await;
+    let html = page.text();
+    assert!(html.contains("--gap:16px"));
+    let enquiry = html
+        .split_once("href=\"/contact?photo=")
+        .expect("photo")
+        .1
+        .split('"')
+        .next()
+        .expect("key");
+    let form = format!("/contact?photo={enquiry}");
+    let logo = html
+        .split_once("class=\"brand__logo\" src=\"")
+        .expect("logo")
+        .1
+        .split('"')
+        .next()
+        .expect("url");
+    for route in [
+        "/", "/film", "/about", "/contact", "/thanks", "/sitemap", &form,
+    ] {
+        let response = get(&app, route).await;
+        assert_eq!(response.code, 200, "{route}");
+        for expected in [
+            "--heading: 'Cormorant Garamond'",
+            "name=\"theme-color\" content=\"#05111d\"",
+            "--bg: #05111d",
+            "--corner-radius: 0px",
+            "--gallery-spacing: 16px",
+            "--name-size: 24px",
+            "--logo-size: 56px",
+            &format!("src=\"{logo}\" alt=\"\""),
+        ] {
+            assert!(response.text().contains(expected), "{route}: {expected}");
+        }
+    }
+    for route in [
+        "/logo.png",
+        "/appearance.json",
+        "/config/appearance.json",
+        "/config/logo.png",
+    ] {
+        assert_eq!(get(&app, route).await.code, 404);
+    }
+    let image = get(&app, logo).await;
+    assert_eq!(image.body, png_icon([1, 2, 3]));
+    assert_eq!(logo, format!("/assets/logo.{}.png", &image.tag()[1..33]));
+    assert_eq!(image.headers["content-type"], "image/png");
+    assert_eq!(
+        image.headers["cache-control"],
+        "public, max-age=31536000, immutable"
+    );
+
+    std::fs::write(&path, png_icon([4, 5, 6]))?;
+    std::fs::write(&appearance, "{}")?;
+    state.refresh(&cfg, content, 2027)?;
+    let refreshed = get(&app, "/").await;
+    assert!(refreshed.text().contains(logo));
+    assert!(refreshed.text().contains("Cormorant Garamond"));
+    assert_eq!(get(&app, logo).await.body, image.body);
+    let (cfg, content) = startup_at(&env, root.path()).expect("restart");
+    let app = router_with(AppState::new(&cfg, content, 2027)?);
+    let restarted = get(&app, "/").await;
+    assert_ne!(restarted.tag(), refreshed.tag());
+    assert!(restarted.text().contains("/assets/logo."));
+    assert!(!restarted.text().contains(logo));
+    assert!(!restarted.text().contains("Cormorant Garamond"));
+    assert_eq!(get(&app, logo).await.code, 404);
+    Ok(())
 }
 
 #[tokio::test]

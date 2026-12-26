@@ -131,6 +131,22 @@ Without a valid address, canonical and photo links stay relative to the site roo
 Descriptions and structured data still work. Darkroom omits both crawler files
 and logs a warning for an invalid address. Visitors can always use `/sitemap`.
 
+### Link previews
+
+With `PUBLIC_URL` set, sharing a gallery gives messaging apps the gallery title,
+photographer, a short description and the automatic cover from the site map.
+For an individual photograph, copy **Photo link** in the viewer. Darkroom uses
+that photograph and its description, caption or alternative text. It provides
+Open Graph and large-image card tags without contacting any sharing service.
+Apps decide how to display previews and may cache them.
+
+Photo links include the stable photo ID in the path so an app can read it
+without the `#` fragment. After moving to another photo, copy **Photo link**
+again to share the new selection. A removed or replaced photo returns
+“Not Found” at its old share address. Existing gallery links with just a
+fragment still open the viewer. Without a valid public address, Darkroom
+keeps those links and omits the preview tags.
+
 ### Check metadata before publishing
 
 Export copies to a private staging folder **outside the served photos directory**.
@@ -187,12 +203,52 @@ review the model names in your exports before publishing. These are text
 fields. The viewer does not display location, time or serial number tags.
 **Visitors can still download originals with all their metadata in either mode.**
 
+## Changing the appearance
+
+You can skip this step. Add photos as usual and Darkroom keeps the classic
+dark theme, Inter and the original spacing and corners for each gallery.
+
+1. Copy [appearance.example.json](appearance.example.json) into your site's
+   config folder and rename it `appearance.json`. In Docker this is
+   `/config/appearance.json`. Keep it separate from `content.json`.
+2. Keep just the settings you want. For example, `{"theme":"forest","cornerRadius":0}`
+   gives you green accents and square corners. Use double quotes around words
+   and whole numbers without units for sizes. Omit the comma after the last setting.
+3. Optionally put a `logo.png` in the same folder. It appears above your name.
+   Use a PNG you are happy to publish, including its metadata. Darkroom serves
+   those bytes unchanged. A small transparent square works well.
+4. Restart Darkroom after changing the file or logo. To reset, remove both,
+   clear any appearance overrides and restart. Photo folders stay untouched.
+
+| File setting | Environment override | Default | What you can choose |
+|---|---|---|---|
+| `typography` | `TYPOGRAPHY` | `modern` | Any [font pair below](#choosing-fonts) |
+| `theme` | `THEME` | `classic` | Classic dark, or a tinted dark theme with blue (`ocean`), green (`forest`) or warm (`ember`) accents |
+| `cornerRadius` | `CORNER_RADIUS` | 10–18 by layout | 0–32 pixels, with 0 for square. Film and the viewer always stay square |
+| `gallerySpacing` | `GALLERY_SPACING` | Varies by layout | 4–32 pixels between tiles. Isolated photos keep extra breathing room |
+| `nameSize` | `NAME_SIZE` | Responsive | 16–36 pixels for your name in the header |
+| `logoSize` | `LOGO_SIZE` | 48 | 24–80 pixels for the logo box. The image keeps its proportions |
+
+Darkroom reduces large names and logos on narrow screens. Each nonblank
+environment setting overrides the matching file setting. The process environment
+takes precedence over a local `.env`. Remove the sample `TYPOGRAPHY: gallery`
+from Compose or clear **Typography** in Unraid to let the file choose your fonts.
+Invalid theme or size overrides in the environment give a warning and are ignored.
+An unknown environment font preset selects Modern.
+
+Use a regular JSON file up to 16 KiB. Darkroom checks the whole file on startup,
+including overridden fields. Unknown or repeated keys, invalid values and
+unreadable files stop startup. Check the logs or run `/darkroom check` with
+the same mounts and environment. An invalid logo gives a warning and the site
+opens without it. PNG limits are 4 MiB on disk, 4096 pixels per side and
+16 MiB of decoded frame data. Use regular files for both, as symlinks are rejected.
+
 ## Choosing fonts
 
-Leave the setting out to keep Modern. To try Gallery, add `-e TYPOGRAPHY=gallery`
+To try Gallery, set `"typography": "gallery"` in the appearance file or add `-e TYPOGRAPHY=gallery`
 alongside `-e SITE_NAME=...` in the Docker command and recreate the container.
 In Compose, add `TYPOGRAPHY: gallery` under your site's `environment` and run
-`docker compose up -d`. In Unraid, choose **Typography** and apply the change.
+`docker compose up -d`. In Unraid, enter `gallery` in **Typography** and apply the change.
 For a local run, put `TYPOGRAPHY=gallery` in `.env` and restart Darkroom.
 
 | Preset | Your name and headings | Navigation, text, captions and forms |
@@ -206,9 +262,9 @@ For a local run, put `TYPOGRAPHY=gallery` in `.env` and restart Darkroom.
 | `analog` | Space Grotesk | IBM Plex Mono |
 | `natural` | Lora | Nunito Sans |
 
-Capitalisation and surrounding spaces don't matter. Blank or unrecognised names
-use Modern. Darkroom serves just the selected fonts from your site. They cover
-Latin text. The browser uses local fallback fonts for missing characters.
+Capitalisation and surrounding spaces don't matter. Darkroom serves just the
+selected fonts from your site. They cover Latin text. The browser uses local
+fallback fonts for missing characters.
 
 ## Settings
 
@@ -217,7 +273,7 @@ Latin text. The browser uses local fallback fonts for missing characters.
 | `SITE_NAME` | `[Your Name]` | Header, About panel, page title, email sender name |
 | `PUBLIC_URL` | *(empty)* | Public site address for absolute links and the XML sitemap |
 | `SITE_SLOGAN` | *(empty)* | Line under the name; hidden when empty |
-| `TYPOGRAPHY` | `modern` | [Choose a font pair](#choosing-fonts) |
+| `TYPOGRAPHY`, `THEME`, `CORNER_RADIUS`, `GALLERY_SPACING`, `NAME_SIZE`, `LOGO_SIZE` | [Appearance defaults](#changing-the-appearance) | Override individual appearance settings |
 | `ABOUT_BIO` | placeholder text | Biography in the About panel |
 | `ABOUT_CITY`, `ABOUT_COUNTRY` | *(empty)* | Shown as "City, Country" |
 | `ABOUT_LOCATION` | *(empty)* | Free-text location; replaces city + country |
@@ -367,8 +423,9 @@ apart. Editing a file changes its link. Replacing it, restoring a backup or
 moving to different storage can also change the link. Keep the gallery URL
 the same. Repeated uses of one file are numbered in order of appearance.
 
-If a photo is removed, its link opens the gallery with the viewer closed
-as long as the gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
+If you remove a photo, its `/photo/…` share link returns 404. A link like
+`/urban#photo-…` opens the gallery with the viewer closed as long as the
+gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
 a gallery while another still has photos can make its URL return 404.
 Older links like `/urban#shot-2` still open the photo currently in that position.
 

@@ -7,6 +7,8 @@ const assert = require('node:assert/strict');
 const favourites = require('./favourites.cjs');
 const { chromium, firefox, webkit } = require('playwright');
 const shot = n => '.shot:has(> #shot-' + n + ')';
+const previews = process.argv.includes('--previews');
+const permalink = hash => (previews ? '/photo/urban.' + hash.slice(1) : '/urban') + hash;
 
 // Measure the painted X inside the rim. A centred line box can still
 // leave a font's multiplication sign visibly below the centre.
@@ -179,13 +181,44 @@ async function checkSwipe(browser, action) {
       await checkEnquiry(page, expected);
       return;
     }
+    const shared = new URL(permalink(new URL(expected).hash), start).href;
     await page.touchscreen.tap(40, 32);
-    await page.waitForURL(expected);
-    assert.equal(page.url(), expected);
+    await page.waitForURL(shared);
+    assert.equal(page.url(), shared);
     await page.goto('about:blank');
-    await page.goto(expected);
+    await page.goto(shared);
     await page.locator(shot(2) + ':target .close').tap();
     await page.locator('#tile-2:focus').waitFor();
+  } finally {
+    await page.close();
+  }
+}
+
+// Messaging apps may drop the fragment. The autofocus slide still owns
+// the heart and the enquiry, and the saved link uses the stable gallery URL.
+async function checkShared(browser) {
+  const page = await browser.newPage({ viewport: { width: 320, height: 568 }, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  try {
+    const gallery = new URL('/urban', process.argv[2]);
+    await page.goto(gallery.href);
+    const fragment = await page.locator('#tile-5').getAttribute('href');
+    const shared = new URL(permalink(fragment), gallery);
+    await page.goto(shared.origin + shared.pathname);
+    const slide = page.locator(shot(5) + '[autofocus]');
+    await slide.locator('.zoom:enabled').tap();
+    await page.locator(shot(5) + '.magnified').waitFor();
+    await slide.locator('.favourite').tap();
+    assert.equal(await slide.locator('.favourite').getAttribute('aria-pressed'), 'true');
+    assert.equal(await slide.locator('.permalink').getAttribute('href'), permalink(fragment));
+    await slide.locator('.close').tap();
+    await page.locator('#show-favourites').tap();
+    assert.equal(await page.locator('#favourites li a').getAttribute('href'), '/urban' + fragment);
+    await page.goto('about:blank');
+    await page.goto(shared.href);
+    await slide.locator('.favourite[aria-pressed=true]').waitFor();
+    await slide.locator('.enquire').tap();
+    await checkEnquiry(page, gallery.href + fragment);
   } finally {
     await page.close();
   }
@@ -243,7 +276,7 @@ async function check(page, width) {
         const fragment = await page.locator('#tile-' + n).getAttribute('href');
         assert.match(fragment, /^#photo-[a-f0-9]{32}(-\d+)?$/);
         const link = page.locator('.permalink:visible');
-        assert.equal(await link.getAttribute('href'), '/urban' + fragment);
+        assert.equal(await link.getAttribute('href'), permalink(fragment));
         const { x, y, width, height } = await link.boundingBox();
         const enquiry = page.locator('.enquire:visible');
         const box = await enquiry.boundingBox();
@@ -323,6 +356,25 @@ async function check(page, width) {
   }
 
   const fragment = await page.locator('#tile-5').getAttribute('href');
+  if (previews) {
+    const link = new URL(permalink(fragment), process.argv[2]);
+    for (const direct of [link.href, link.origin + link.pathname]) {
+      await page.goto('about:blank');
+      await page.goto(direct);
+      await visible(5);
+      await focused(shot(5));
+      assert.match(await page.locator('meta[property="og:image"]').getAttribute('content'),
+        /\/images\/urban\/5\.jpg\?photo=/);
+      await navigate(5, 'next', 6);
+      await page.locator('.permalink:visible').focus();
+      await key('Enter');
+      await focused(shot(6));
+      await visible(6);
+      assert.match(await page.locator('meta[property="og:image"]').getAttribute('content'),
+        /\/images\/urban\/6\.jpg\?photo=/);
+      await close(6);
+    }
+  }
   for (const hash of [fragment, '#shot-5']) {
     await page.goto('about:blank');
     await page.goto(new URL('/urban' + hash, process.argv[2]).href);
@@ -353,6 +405,7 @@ async function check(page, width) {
         await checkSwipe(browser, 'favourite');
       }
       await favourites(browser, process.argv[2], process.argv.includes('--exif'));
+      if (previews) await checkShared(browser);
       if (engine !== firefox) await checkLetterbox(browser);
       for (const width of [390, 1440]) {
         const page = await browser.newPage({
