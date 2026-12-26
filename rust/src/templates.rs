@@ -245,7 +245,12 @@ impl<'a> Site<'a> {
                     @if viewer { (Self::favourites_button()) }
                     nav aria-label="Galleries" {
                         (self.links(id,true))
-                        button.menu type="button" popovertarget="menu" aria-label="Open navigation" { "☰" }
+                        button.menu type="button" popovertarget="menu" aria-label="Open navigation" {
+                            svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"
+                                stroke="currentColor" stroke-width="2" stroke-linecap="round" {
+                                path d="M2 4H18M2 10H18M2 16H18" {}
+                            }
+                        }
                         div #menu popover tabindex="-1" {
                             label.backdrop for="close-menu" aria-hidden="true" {}
                             div.glass {

@@ -344,7 +344,6 @@ body:has(:popover-open) { overflow: hidden; }
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  font-size: 28px;
   line-height: 1;
   padding: 0;
 }
@@ -371,7 +370,7 @@ body:has(:popover-open) { overflow: hidden; }
   .brand__name { font-size: min(var(--name-size, 17px), clamp(18px, 5vw, 24px)); }
   .brand__logo { width: min(var(--logo-size, 48px), 48px); height: min(var(--logo-size, 48px), 48px); }
   .site-header nav > .nav__list { display: none; }
-  button.menu { display: block; position: absolute; right: 5px; top: calc(50% - 22px); border: 0; font-size: 20px; }
+  button.menu { display: grid; place-items: center; position: absolute; right: 5px; top: calc(50% - 22px); border: 0; }
 }
 @media (min-height: 601px) {
   html:has(.brand__logo) { scroll-padding-top: calc(var(--header-h) + var(--logo-size, 48px) + 16px); }
@@ -588,7 +587,8 @@ body:not(:has(:target)) .shot[autofocus] :is(.close,.controls) { visibility: vis
   }
 }
 .controls { display: flex; gap: 8px; align-items: center; justify-content: center; padding-top: 10px; }
-.controls a { flex: none; font-size: 34px; }
+.controls a { flex: none; }
+.prev svg { transform: scaleX(-1); }
 .photo-actions {
   position: absolute;
   top: 10px;
