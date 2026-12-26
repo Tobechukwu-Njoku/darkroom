@@ -447,11 +447,14 @@ figcaption { font-size: 13px; text-align: center; margin: 14px auto 0; color: va
 
 /* A fragment focuses its shot. Keep the close link first in the tab order. */
 .viewer { display: none; }
-body:has(.viewer :target) { overflow: hidden; }
-body:has(.viewer :target) :is(.site-header,.skip,.gallery,.site-footer) { visibility: hidden; }
-/* History navigation can also target a shot while a panel is open. */
-body:has(.viewer :target) [popover], body:has(.viewer :target) [popover]::backdrop { display: none; }
-.viewer:has(:target) {
+/* On a share URL, autofocus also opens the right slide if a messaging
+   app removed the fragment. Any explicit target (including Close) wins. */
+body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
+  overflow: hidden;
+  & :is(.site-header,.skip,.gallery,.site-footer) { visibility: hidden; }
+  & [popover], & [popover]::backdrop { display: none; }
+}
+.viewer:has(:target), body:not(:has(:target)) .viewer:has([autofocus]) {
   position: fixed;
   inset: 0;
   z-index: 100;
@@ -526,11 +529,14 @@ body:has(.viewer :target) [popover], body:has(.viewer :target) [popover]::backdr
    Keep the shot itself focusable so repeated arrow presses still scroll. */
 @media (scripting: none) {
   .shot picture { content-visibility: auto; }
-  .viewer:has(:target) .shot img { content: var(--detail, normal); }
+  .viewer:has(:target) .shot img, body:not(:has(:target)) .viewer:has([autofocus]) .shot img {
+    content: var(--detail, normal);
+  }
 }
 .shot:not(:target, :has(> :target)) :is(.close,.controls) { visibility: hidden; }
+body:not(:has(:target)) .shot[autofocus] :is(.close,.controls) { visibility: visible; }
 @supports (view-timeline: --photo x) and (animation-timeline: --photo) {
-  .viewer:has(:target) { overflow-x: auto; }
+  .viewer:has(:target), body:not(:has(:target)) .viewer:has([autofocus]) { overflow-x: auto; }
   .shot { view-timeline: --photo x; }
   .shot :is(.close,.controls) {
     visibility: hidden;
