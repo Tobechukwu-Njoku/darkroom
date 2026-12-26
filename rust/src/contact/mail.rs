@@ -78,10 +78,10 @@ impl Mailer {
             ..
         } = fields;
         let site = &self.site;
-        let subject = if photos.is_empty() {
-            "New message"
+        let (subject, boundary) = if photos.is_empty() {
+            ("New message", "")
         } else {
-            "Photo enquiry"
+            ("Photo enquiry", "--- Visitor message ---\n")
         };
         let reference: String = photos
             .iter()
@@ -95,7 +95,7 @@ impl Mailer {
             .message_id(None)
             .header(ContentType::TEXT_PLAIN)
             .header(ContentTransferEncoding::Base64)
-            .body(format!("{reference}{message}\n\n— {name}\n{email}\n\nSent from the contact form on {site}'s portfolio. Reply to this email to answer {name} directly."))
+            .body(format!("{reference}{boundary}{message}\n\n— {name}\n{email}\n\nSent from the contact form on {site}'s portfolio. Reply to this email to answer {name} directly."))
             .map_err(|_| Failure::Delivery)
     }
 

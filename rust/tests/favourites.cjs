@@ -98,8 +98,24 @@ module.exports = async function favourites(browser, base, exif) {
     assert.equal(await page.locator('textarea').inputValue(), 'A pair of prints?');
     assert.deepEqual(await page.locator('input[name=favourite]').evaluateAll(rows => rows.map(r => r.value)), [first, second]);
     await go('/urban');
+    // Two existing favourites can have the same gallery and description.
+    await page.evaluate(() => {
+      const key = 'darkroom.favourites.v1';
+      const saved = JSON.parse(localStorage.getItem(key));
+      for (const item of saved) item.label = 'Coast · Sunset';
+      localStorage.setItem(key, JSON.stringify(saved));
+    });
     await open.click();
-    await panel.locator('li button').first().click();
+    const item = (role, position) => panel.getByRole(role, {
+      name: (role === 'button' ? 'Remove ' : '') + 'Favourite ' + position + ', Coast · Sunset', exact: true,
+    });
+    for (const [index, key] of [first, second].entries()) {
+      assert.equal(await item('link', index + 1).getAttribute('href'), '/' + key.replace('.', '#'));
+      assert.equal(await item('button', index + 1).count(), 1);
+    }
+    await item('button', 1).click();
+    assert.equal(await item('link', 1).getAttribute('href'), '/' + second.replace('.', '#'));
+    assert.equal(await panel.locator('input[name=favourite]').inputValue(), second);
     assert.equal(await panel.locator('li button:focus').count(), 1);
     await panel.locator('.clear').click();
     await panel.locator('.close:focus').waitFor();

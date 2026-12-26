@@ -419,8 +419,9 @@ available when you send, Darkroom keeps the draft and lets you choose
 
 Photo enquiries use the same mail settings and limits as ordinary messages.
 There are no IDs to set up. Look for **Photo enquiry from** at the start of
-the email subject. Only a verified enquiry gets that prefix. A visitor can
-type anything in the message itself. The email includes the current file path.
+the email subject. Only a verified enquiry gets that prefix. For both single
+photos and favourites, the verified links and file paths appear above the
+first `--- Visitor message ---` line. The visitor’s text starts below it.
 Set `PUBLIC_URL` to your site’s address to get a full link that opens the exact
 photo, such as `https://photos.example/urban#photo-…`. If the address is missing
 or invalid, the email gives a relative path such as `/urban#photo-…`. Append
@@ -445,7 +446,9 @@ Older links like `/urban#shot-2` still open the photo currently in that position
 Open a photo and choose the heart to save it. Choose it again to remove it.
 The heart in the gallery header opens **Favourites**. Review up to 20 photos
 across galleries, open a photo in a new tab, remove individual photos or
-choose **Clear all**. No setup is needed when adding files to folders.
+choose **Clear all**. Screen readers announce each favourite’s position in
+the list so matching descriptions are easier to tell apart. No setup is
+needed when adding files to folders.
 
 Choose **Enquire about favourites** to send one message about the whole list.
 Only **Send** submits the selection. The email lists each photo’s current file

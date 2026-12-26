@@ -111,10 +111,12 @@
         link.append(image);
       }
       link.append(label);
+      const name = 'Favourite ' + (index + 1) + ', ' + label;
+      link.setAttribute('aria-label', name);
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = 'Remove';
-      button.setAttribute('aria-label', 'Remove ' + label);
+      button.setAttribute('aria-label', 'Remove ' + name);
       button.addEventListener('click', () => remove(index));
       row.append(link, button);
       list.append(row);

@@ -488,23 +488,30 @@ async fn enquiry_mail_uses_only_a_valid_public_origin() -> std::io::Result<()> {
         let id = key.strip_prefix("featured.").expect("gallery");
         let form = format!("{ENCODED}&photo={key}&url=https://untrusted.invalid");
         let (_, mail) = exchange(&site, &listener, FORM, &form, false).await;
-        assert_body(
-            &mail,
-            &format!(
-                "Photo enquiry: {origin}/featured#{id}\nFile: images/featured/view.jpg\n\nPrint?"
-            ),
-        );
+        let featured =
+            format!("Photo enquiry: {origin}/featured#{id}\nFile: images/featured/view.jpg\n\n");
+        assert_body(&mail, &format!("{featured}--- Visitor message ---\nPrint?"));
         let other = gallery_key(&site, "/urban").await;
         let other_id = other.strip_prefix("urban.").expect("gallery");
         let shortlist = format!(
             "{ENCODED}&favourite={other}&favourite={key}&url=https://untrusted.invalid&file=forged"
         );
         let (_, combined) = exchange(&site, &listener, FORM, &shortlist, false).await;
+        let urban =
+            format!("Photo enquiry: {origin}/urban#{other_id}\nFile: images/urban/city.jpg\n\n");
         assert_body(
             &combined,
-            &format!(
-                "Photo enquiry: {origin}/urban#{other_id}\nFile: images/urban/city.jpg\n\nPhoto enquiry: {origin}/featured#{id}\nFile: images/featured/view.jpg\n\nPrint?"
-            ),
+            &format!("{urban}{featured}--- Visitor message ---\nPrint?"),
+        );
+
+        // Pasting the exact second reference into a single-photo enquiry
+        // used to produce the same decoded mail as selecting both photos.
+        let pasted = form_body(&format!("{featured}Print?"));
+        let single = format!("{pasted}&photo={other}");
+        let (_, copy) = exchange(&site, &listener, FORM, &single, false).await;
+        assert_body(
+            &copy,
+            &format!("{urban}--- Visitor message ---\n{featured}Print?"),
         );
         let (_, ordinary) = exchange(&site, &listener, FORM, ENCODED, false).await;
         assert_body(&ordinary, "Print?");
@@ -556,7 +563,7 @@ async fn enquiry_follows_the_file_and_rejects_a_replacement() -> std::io::Result
     );
     let body = parsed.get_body().expect("plain text");
     assert!(body.starts_with(&format!(
-        "Photo enquiry: /featured#{id}\r\nFile: images/featured/03-hill%20%26%20sky.jpg\r\n\r\nPrint?"
+        "Photo enquiry: /featured#{id}\r\nFile: images/featured/03-hill%20%26%20sky.jpg\r\n\r\n--- Visitor message ---\r\nPrint?"
     )));
     assert!(!body.contains("untrusted") && !body.contains("fake"));
 
@@ -666,7 +673,7 @@ async fn favourites_send_together_or_preserve_the_draft() -> std::io::Result<()>
     );
     let text = parsed.get_body().expect("plain text");
     assert!(text.starts_with(&format!(
-        "Photo enquiry: /{}\r\nFile: images/urban/view.jpg\r\n\r\nPhoto enquiry: /{}\r\nFile: images/featured/view.jpg\r\n\r\nPrint?",
+        "Photo enquiry: /{}\r\nFile: images/urban/view.jpg\r\n\r\nPhoto enquiry: /{}\r\nFile: images/featured/view.jpg\r\n\r\n--- Visitor message ---\r\nPrint?",
         first.replace('.', "#"),
         second.replace('.', "#")
     )));
