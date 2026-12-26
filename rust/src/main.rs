@@ -196,12 +196,14 @@ async fn serve(
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("listening on http://{}", listener.local_addr()?);
 
-    let app = darkroom::router_with(state).into_make_service_with_connect_info::<SocketAddr>();
+    let app =
+        darkroom::router_with(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
     let watcher = tokio::spawn(watch);
     let result = if early_hints {
         // TapIo provides Axum’s ConnectInfo implementation for custom listeners.
         use axum::serve::ListenerExt as _;
-        axum::serve(darkroom::hints::HintListener(listener).tap_io(|_| {}), app)
+        let listener = state.hint_listener(listener);
+        axum::serve(listener.tap_io(|_| {}), app)
             .with_graceful_shutdown(shutdown())
             .await
     } else {

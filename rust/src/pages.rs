@@ -1,9 +1,5 @@
 //! All successful static routes, including aliases, live in one immutable snapshot.
-use std::{
-    collections::HashMap,
-    io,
-    sync::{Arc, LazyLock},
-};
+use std::{collections::HashMap, io, sync::Arc};
 
 use arc_swap::ArcSwap;
 use axum::{
@@ -22,18 +18,15 @@ use crate::{
     placeholders,
     representation::Resource,
     templates::{PhotoIndex, PublishedPhoto, Site},
+    typography::Typography,
 };
 
-const FONT: &[u8] = include_bytes!("../assets/InterVariable.woff2");
 const DAY: &str = "public, max-age=86400";
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 const HTML: &str = "text/html; charset=utf-8";
 const PLAIN: &str = "text/plain; charset=utf-8";
 
-pub(crate) static FONT_PATH: LazyLock<String> =
-    LazyLock::new(|| asset_path("InterVariable", "woff2", FONT));
-
-fn asset_path(name: &str, ext: &str, data: &[u8]) -> String {
+pub(crate) fn asset_path(name: &str, ext: &str, data: &[u8]) -> String {
     let hash = format!("{:x}", Bytes::copy_from_slice(&Sha256::digest(data)));
     format!("/assets/{name}.{}.{ext}", &hash[..32])
 }
@@ -52,6 +45,7 @@ struct Pages {
     published: PhotoIndex,
     model: serde_json::Value,
     public_url: PublicUrl,
+    typography: Typography,
     year: i32,
     icon: Bytes,
     routes: HashMap<String, Resource>,
@@ -78,6 +72,7 @@ impl Pages {
 
     fn render(
         content: Content,
+        typography: Typography,
         year: i32,
         icon: Bytes,
         photos: Library,
@@ -90,7 +85,7 @@ impl Pages {
             &mut routes,
             previous.map(|old| (old.photos.as_ref(), &old.routes)),
         )?;
-        let site = Site::new(&content.model, year, &public_url);
+        let site = Site::new(&content.model, year, &public_url, typography);
         let page = |path: &str, html: maud::Html| {
             Resource::refresh_text(cached(path), HTML, "no-cache", html.into_string().into())
         };
@@ -139,19 +134,16 @@ impl Pages {
                 Resource::binary("image/png", DAY, icon.clone()),
             );
         }
-        routes.insert(
-            FONT_PATH.clone(),
-            Resource::binary("font/woff2", IMMUTABLE, Bytes::from_static(FONT)),
-        );
-        routes.insert(
-            "/assets/Inter-OFL.txt".into(),
-            Resource::refresh_text(
-                cached("/assets/Inter-OFL.txt"),
-                PLAIN,
-                DAY,
-                include_str!("../assets/OFL.txt").into(),
-            )?,
-        );
+        for font in typography.fonts() {
+            routes.insert(
+                font.path().into(),
+                Resource::binary("font/woff2", IMMUTABLE, Bytes::from_static(font.bytes)),
+            );
+            routes.insert(
+                font.licence_path.into(),
+                Resource::refresh_text(cached(font.licence_path), PLAIN, DAY, font.licence.into())?,
+            );
+        }
         for tile in placeholders::TILES {
             let path = tile_path(tile);
             let mut resource = Resource::refresh_text(
@@ -169,6 +161,7 @@ impl Pages {
             published,
             model: content.model,
             public_url,
+            typography,
             year,
             icon,
             routes,
@@ -188,6 +181,11 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Early Hints use the same startup preset as every page generation.
+    pub fn hint_listener(&self, listener: tokio::net::TcpListener) -> crate::hints::HintListener {
+        crate::hints::HintListener::new(listener, self.pages.load().typography)
+    }
+
     /// # Errors
     /// Returns an error if discovery or pre-compression failed. A bad icon only emits a warning.
     pub fn new(cfg: &Config, content: Content, year: i32) -> io::Result<Self> {
@@ -211,6 +209,7 @@ impl AppState {
             icons,
             pages: Arc::new(ArcSwap::from_pointee(Pages::render(
                 content,
+                cfg.map_or_default(|cfg| cfg.typography),
                 year,
                 icon,
                 photos,
@@ -239,9 +238,14 @@ impl AppState {
             Some(key) => pages.enquiry_photo(key).await,
             None => None,
         };
-        Site::new(&pages.model, pages.year, &pages.public_url)
-            .contact_form(fields, invalid, message, photo)
-            .into_string()
+        Site::new(
+            &pages.model,
+            pages.year,
+            &pages.public_url,
+            pages.typography,
+        )
+        .contact_form(fields, invalid, message, photo)
+        .into_string()
     }
 
     /// Called serially on a blocking worker. A failed rebuild leaves the last good site intact.
@@ -279,6 +283,7 @@ impl AppState {
         }
         self.pages.store(Arc::new(Pages::render(
             content,
+            current.typography,
             year,
             icon,
             photos,

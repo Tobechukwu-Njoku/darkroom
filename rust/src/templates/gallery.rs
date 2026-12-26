@@ -309,7 +309,12 @@ mod tests {
     fn render(category: &Value, mark: bool) -> (Html, Html) {
         let model = json!({"markPlaceholders":mark});
         let public_url = crate::config::PublicUrl::default();
-        let site = Site::new(&model, 2026, &public_url);
+        let site = Site::new(
+            &model,
+            2026,
+            &public_url,
+            crate::typography::Typography::default(),
+        );
         super::render(category, &site, 0, &mut PhotoIndex::new())
     }
 
