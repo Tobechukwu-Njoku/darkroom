@@ -1,0 +1,72 @@
+@font-face {
+  font-family: "Inter";
+  font-weight: 200 500;
+  font-display: swap;
+  src: url("../rust/assets/InterVariable.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Playfair Display";
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("../rust/assets/fonts/playfair-display.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Cormorant Garamond";
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("../rust/assets/fonts/cormorant-garamond.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Manrope";
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("../rust/assets/fonts/manrope.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Bodoni Moda";
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("../rust/assets/fonts/bodoni-moda.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Libre Baskerville";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("../rust/assets/fonts/libre-baskerville.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Space Grotesk";
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("../rust/assets/fonts/space-grotesk.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Lora";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("../rust/assets/fonts/lora.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Source Sans 3";
+  font-weight: 200 900;
+  font-display: swap;
+  src: url("../rust/assets/fonts/source-sans-3.woff2") format("woff2");
+}
+@font-face {
+  font-family: "DM Sans";
+  font-weight: 100 1000;
+  font-display: swap;
+  src: url("../rust/assets/fonts/dm-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("../rust/assets/fonts/ibm-plex-mono.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Nunito Sans";
+  font-weight: 200 1000;
+  font-display: swap;
+  src: url("../rust/assets/fonts/nunito-sans.woff2") format("woff2");
+}
