@@ -329,9 +329,11 @@ available when you send, Darkroom keeps the draft and lets you choose
 Photo enquiries use the same mail settings and limits as ordinary messages.
 There are no IDs to set up. Look for **Photo enquiry from** at the start of
 the email subject. Only a verified enquiry gets that prefix. A visitor can
-type anything in the message itself. The email includes the current file path and a
-link starting with the gallery path, such as `/urban#photo-…`. To view it,
-paste that path after your site’s domain. The JSON API is unchanged.
+type anything in the message itself. The email includes the current file path.
+Set `PUBLIC_URL` to your site’s address to get a full link that opens the exact
+photo, such as `https://photos.example/urban#photo-…`. If the address is missing
+or invalid, the email gives a relative path such as `/urban#photo-…`. Append
+that path to your site’s address to open the photo. The JSON API is unchanged.
 
 You can add photos, renumber files in the same gallery (for example, rename
 `01-heron.jpg` to `03-heron.jpg`) and rebuild the image cache without changing
