@@ -215,16 +215,18 @@ points to the visible photo in its named gallery, even from the home page.
 Use Previous, Next and Close, or tap the empty space around the photo to close.
 Swipe and arrow scrolling depend on browser support. Escape does not close the viewer.
 
-The `#photo-…` link survives additions, changes in gallery order and rebuilding
-the image cache. Darkroom identifies a local original by its path and file
-metadata, including its timestamps and filesystem identity. Renaming, editing,
-replacing or restoring the file, even changing its permissions, can break a link.
-Keep the gallery URL and the original file in place. Repeated uses of one file
-are numbered in order of appearance within that gallery.
+You can add photos, renumber files in the same gallery (for example, rename
+`01-heron.jpg` to `03-heron.jpg`) and rebuild the image cache without changing
+the `#photo-…` link. No setup is needed. Darkroom reads each original at startup
+and when it changes, using its contents and filesystem identity to tell photos
+apart. Editing a file changes its link. Replacing it, restoring a backup or
+moving to different storage can also change the link. Keep the gallery URL
+the same. Repeated uses of one file are numbered in order of appearance.
 
-Once a photo is gone from the published gallery, its link opens the gallery
-with the viewer closed. Older links like `/urban#shot-2` still open the photo
-currently in that position.
+If a photo is removed, its link opens the gallery with the viewer closed
+as long as the gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
+a gallery while another still has photos can make its URL return 404.
+Older links like `/urban#shot-2` still open the photo currently in that position.
 
 ### Rollback
 

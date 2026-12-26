@@ -281,6 +281,7 @@ mod tests {
     fn fixture(width: u32, height: u32, orientation: u8) -> Photo {
         Photo {
             source: Stamp::read(&tempfile::tempfile().expect("file")).expect("stamp"),
+            id: String::new(),
             width,
             height,
             orientation,

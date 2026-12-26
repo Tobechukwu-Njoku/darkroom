@@ -38,6 +38,9 @@ pub(super) struct Variant {
 #[serde(deny_unknown_fields)]
 pub(super) struct Photo {
     pub source: Stamp,
+    // Only the open original can supply this, never the on-disk cache.
+    #[serde(skip)]
+    pub id: String,
     pub width: u32,
     pub height: u32,
     pub orientation: u8,
@@ -456,7 +459,7 @@ fn discover(
     writes: Option<&super::Writes>,
     probe: &mut impl FnMut(&File) -> io::Result<Option<metadata::Dimensions>>,
 ) -> io::Result<Photo> {
-    let file = files::open(dir, name, false)?;
+    let mut file = files::open(dir, name, false)?;
     let source = Stamp::read(&file)?;
     let old = previous.filter(|p| p.source == source);
     if writes.is_some_and(|w| !w.ready(path, source, old.is_some(), &file)) {
@@ -466,16 +469,43 @@ fn discover(
         return Ok(old.clone());
     }
     let (width, height, orientation) = probe(&file)?.unwrap_or((0, 0, 1));
+    let id = if width > 0 {
+        original_id(&mut file, source.size)?
+    } else {
+        String::new()
+    };
     if Stamp::read(&file)? != source {
         return Err(io::ErrorKind::WouldBlock.into());
     }
     Ok(Photo {
         source,
+        id,
         width,
         height,
         orientation,
         variants: vec![],
     })
+}
+
+// Renumbering changes the name and ctime. The file identity keeps separate
+// copies distinct, while the bytes distinguish even same-size edits with
+// restored mtimes. Only newly discovered or changed originals need a read.
+fn original_id(file: &mut File, size: u64) -> io::Result<String> {
+    let metadata = file.metadata()?;
+    let mut hash = Sha256::new();
+    hash.update(metadata.dev().to_le_bytes());
+    hash.update(metadata.ino().to_le_bytes());
+    file.rewind()?;
+    let mut reader = file.take(size);
+    let mut buf = [0; 8192];
+    while reader.limit() > 0 {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        hash.update(&buf[..n]);
+    }
+    Ok(hex(&hash.finalize()[..16]))
 }
 
 impl Photo {

@@ -144,7 +144,7 @@ impl Library {
                     let source = &self.photos[&path];
                     photo["w"] = json!(source.width);
                     photo["h"] = json!(source.height);
-                    photo["photoId"] = json!(source.photo_id(&path));
+                    photo["photoId"] = json!(source.id);
                     photo["sources"] = source.sources(&path);
                     configured.insert(path);
                     true
@@ -161,8 +161,8 @@ impl Library {
                     continue;
                 }
                 let mut tile = json!({
-                    "src": format!("images/{}?v={}", encoded(&path), &photo.revision(&path)[..32]),
-                    "photoId": photo.photo_id(&path),
+                    "src": format!("images/{}?{}", encoded(&path), photo.version_query(&path)),
+                    "photoId": photo.id,
                     "sources": photo.sources(&path),
                     "w": photo.width,
                     "h": photo.height,
@@ -207,20 +207,17 @@ impl Library {
         let query = &url[url.find('?').unwrap_or(url.len())..];
         let sep = if query.is_empty() { '?' } else { '&' };
         *src = json!(format!(
-            "images/{}{query}{sep}v={}{fragment}",
+            "images/{}{query}{sep}{}{fragment}",
             encoded(path),
-            &photo.revision(path)[..32]
+            photo.version_query(path)
         ));
         route
     }
 }
 
 impl super::manifest::Photo {
-    // Identify the discovered original independently of the derivative
-    // ladder, its cache version and any query supplied by a curated gallery.
-    fn photo_id(&self, path: &str) -> String {
-        let key = serde_json::to_vec(&(path, self.source)).expect("serializable source");
-        super::manifest::digest(&key)[..32].to_owned()
+    fn version_query(&self, path: &str) -> String {
+        format!("v={}&photo={}", &self.revision(path)[..32], self.id)
     }
 
     fn sources(&self, path: &str) -> Value {
@@ -241,7 +238,10 @@ impl super::manifest::Photo {
                 // descriptors name real pixels and must be unique.
                 let width = self.fit(v.w).0;
                 if width > last {
-                    detail = format!("{url}?w={}&format={format}&hash={}", v.w, v.hash);
+                    detail = format!(
+                        "{url}?w={}&format={format}&hash={}&photo={}",
+                        v.w, v.hash, self.id
+                    );
                     candidates.push(format!("{detail} {width}w"));
                     last = width;
                 }
@@ -254,7 +254,7 @@ impl super::manifest::Photo {
             // For a source inside the largest box, the last step is the
             // original itself. A larger source still observes the height cap.
             if last < self.width && self.fit(2400) == (self.width, self.height) {
-                detail = format!("{url}?original&v={}", &self.revision(path)[..32]);
+                detail = format!("{url}?original&{}", self.version_query(path));
                 candidates.push(format!("{detail} {}w", self.width));
             }
             // Only encoded paths and verified hashes reach the viewer's CSS.
@@ -456,6 +456,7 @@ mod responsive_tests {
     fn ladder(width: u32, webp: u32, avif: u32) -> io::Result<Photo> {
         let mut photo = Photo {
             source: Stamp::read(&tempfile::tempfile()?)?,
+            id: "ab".repeat(16),
             width,
             height: 124,
             orientation: 1,
