@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: blob: data:; font-src 'self' file: data:; frame-src 'self' about:; base-uri 'none'; form-action 'none'">
+  <title>Appearance · Darkroom</title>
+  <link rel="stylesheet" href="customiser/fonts.css">
+  <link rel="stylesheet" href="customiser/editor.css">
+  <script defer src="customiser/editor.js"></script>
+  <script defer src="customiser/preview.js"></script>
+</head>
+<body>
+  <header class="top">
+    <h1><img src="assets/icon.png" alt="" width="32" height="32"> Darkroom <span>Appearance</span></h1>
+    <div class="actions">
+      <button id="reset">Reset</button>
+      <button id="import">Import</button>
+      <input type="file" id="settings" accept=".json,application/json" hidden>
+      <button id="download">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+        Download appearance.json
+      </button>
+    </div>
+  </header>
+  <p id="notice" role="status">Extract the whole ZIP, keep the folders together and enable JavaScript to open this editor.</p>
+  <main>
+    <section class="preview" aria-label="Live preview">
+      <div class="toolbar">
+        <h2>Live preview</h2>
+        <div class="devices" role="group" aria-label="Preview size">
+          <button id="desktop" aria-pressed="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>
+            Desktop
+          </button>
+          <button id="mobile" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="1.5" width="14" height="21" rx="3"/><path d="M11 19h2"/></svg>
+            Mobile
+          </button>
+        </div>
+      </div>
+      <div class="stage">
+        <div class="screen"><iframe title="Featured gallery sample · scroll to see more"></iframe></div>
+      </div>
+    </section>
+
+    <section class="controls" aria-label="Appearance settings">
+      <div class="group">
+        <h2 id="font-label">Typography</h2>
+        <div class="picker">
+          <button id="type" role="combobox" aria-expanded="false" aria-controls="presets"
+                  aria-labelledby="font-label type"></button>
+          <div id="presets" role="listbox" aria-labelledby="font-label" hidden></div>
+        </div>
+        <fieldset>
+          <legend>Theme</legend>
+          <div id="swatches"></div>
+        </fieldset>
+      </div>
+      <div class="group">
+        <h2>Layout &amp; branding</h2>
+        <p>Move a slider to set pixels. Choose Default to follow the gallery and screen size.</p>
+        <div id="sizes"></div>
+        <p>Small screens cap name and logo sizes. Film and full-screen photos stay square.</p>
+        <label class="sample"><input type="checkbox" id="sampleLogo"> Try a sample logo</label>
+      </div>
+      <div class="group">
+        <h2>Preview only</h2>
+        <p>Your name and images stay in this tab. Nothing is uploaded or included in the download.</p>
+        <label for="name">Photographer name</label>
+        <input id="name" type="text" value="Alex Rowan" autocomplete="off" maxlength="120">
+        <div class="actions">
+          <button id="photos">Choose photos</button>
+          <button id="logo">Choose logo</button>
+          <input type="file" id="pictures" accept="image/jpeg,image/png,image/webp,image/avif" multiple hidden>
+          <input type="file" id="mark" accept="image/png" hidden>
+        </div>
+        <p>Up to three JPEG, PNG, WebP or AVIF photos and a PNG logo.</p>
+        <button id="samples" hidden>Restore sample images</button>
+      </div>
+      <div class="group">
+        <details open>
+          <summary>Apply to your portfolio</summary>
+          <ol>
+            <li>Download <code>appearance.json</code>. Put it beside <code>content.json</code> in your site's config folder (mounted at <code>/config</code> in Docker). Keep the exact filename.</li>
+            <li>For a logo, copy <code>logo.png</code> separately to the same folder. The entire PNG becomes public, including metadata. Use a small transparent image.</li>
+            <li>Clear matching environment overrides, including any sample <code>TYPOGRAPHY</code>. They take priority over the file. Restart Darkroom or recreate your container after environment changes.</li>
+          </ol>
+          <p>Import a file to edit it again. Reset only clears the editor. To restore site defaults remove both files, clear overrides and restart.</p>
+        </details>
+        <p id="storage"></p>
+      </div>
+    </section>
+  </main>
+
+  <!-- A separate viewport lets the real gallery CSS resolve media queries and viewport units. -->
+  <template id="portfolio">
+    <link rel="stylesheet" href="customiser/fonts.css">
+    <link rel="stylesheet" href="rust/assets/site.css">
+    <style>
+      * { animation: none !important; transition: none !important; }
+      button.menu { cursor: default; }
+    </style>
+    <div class="ambient" aria-hidden="true">
+      <span class="blob blob--1"></span><span class="blob blob--2"></span><span class="blob blob--3"></span>
+    </div>
+    <header class="site-header">
+      <div class="site-header__glass glass">
+        <div class="brand">
+          <img class="brand__logo" hidden alt="">
+          <span class="brand__name"></span>
+          <span class="brand__slogan">Landscape photography</span>
+        </div>
+        <nav inert>
+          <ul class="nav__list">
+            <li><span class="nav__link" aria-current="page">Featured</span></li>
+            <li><span class="nav__link">Landscape</span></li>
+            <li><span class="nav__link">Urban</span></li>
+            <li><span class="nav__link">Film</span></li>
+            <li><span class="nav__link">About</span></li>
+            <li><span class="nav__link">Contact</span></li>
+          </ul>
+          <button class="menu">☰</button>
+        </nav>
+      </div>
+    </header>
+    <main class="page">
+      <header class="intro">
+        <div class="intro__index">01 / 04</div>
+        <h1 class="intro__title">Featured</h1>
+        <p class="intro__tagline">“Along the Pacific coast”</p>
+      </header>
+      <div class="book featured"></div>
+    </main>
+  </template>
+</body>
+</html>

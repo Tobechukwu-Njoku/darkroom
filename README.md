@@ -192,6 +192,29 @@ fields. The viewer does not display location, time or serial number tags.
 You can skip this step. Add photos as usual and Darkroom keeps the classic
 dark theme, Inter and the original spacing and corners for each gallery.
 
+### Preview changes offline
+
+1. On the project's GitHub page, choose **Code → Download ZIP**. Open your
+   Downloads folder and extract the whole ZIP (on Windows, choose **Extract
+   All**). Open the extracted folder and double-click **appearance.html**.
+   Keep it beside the `customiser`, `assets` and `rust` folders. The editor
+   runs in a browser with JavaScript enabled, without a server or a build.
+2. Pick a font pair and a theme. Switch between Desktop and Mobile and scroll
+   the sample Featured gallery. Move a slider for a fixed size, or choose
+   **Default** to leave that setting out. Try your own name, photos or a logo
+   in **Preview only**. They stay in the tab. Your actual gallery order and
+   layout depend on your photos.
+3. Choose **Download appearance.json**. Copy that file into the folder you
+   mounted at `/config` for your site. Keep the exact filename, even if the
+   browser added a number. Copy any `logo.png` separately. Check the environment
+   overrides below and restart Darkroom.
+
+The editor remembers settings in this browser when local storage is available.
+Keep your download and use **Import** to reopen it. **Reset** clears the editor
+without changing your site. Nothing is uploaded. Visitors never load the editor.
+
+### Set up the file by hand
+
 1. Copy [appearance.example.json](appearance.example.json) into your site's
    config folder and rename it `appearance.json`. In Docker this is
    `/config/appearance.json`. Keep it separate from `content.json`.
