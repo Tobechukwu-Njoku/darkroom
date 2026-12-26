@@ -171,7 +171,7 @@
     change(scale() * Math.exp(-e.deltaY * unit * 0.002), e);
   }, { passive: false });
   document.addEventListener('keydown', e => {
-    if (modified(e) || e.defaultPrevented || !visible()) return;
+    if (modified(e) || e.defaultPrevented || !visible() || document.querySelector('dialog[open]')) return;
     const step = Math.SQRT2;
     switch (e.key) {
       case '+': case '=': change(scale() * step); break;

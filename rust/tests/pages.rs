@@ -17,6 +17,23 @@ struct Reply {
 }
 
 impl Reply {
+    fn check_scripts(&self, path: &str, viewer: bool) {
+        let policy = self.headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .expect("policy");
+        assert_eq!(policy.contains("sha256-"), viewer, "{path}");
+        for source in [
+            include_str!("../assets/zoom.js"),
+            include_str!("../assets/favourites.js"),
+        ] {
+            assert_eq!(
+                self.text().matches(source).count(),
+                usize::from(viewer),
+                "{path}"
+            );
+        }
+    }
+
     fn text(&self) -> &str {
         std::str::from_utf8(&self.body).expect("text")
     }
@@ -54,10 +71,30 @@ async fn request(app: &Router, method: &str, path: &str, fields: &[(&str, &str)]
         .expect("router");
     let (parts, body) = res.into_parts();
     let body = body.collect().await.expect("body").to_bytes();
+    let policy = parts.headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .expect("policy");
+    let hash = "'sha256-EWnecxPwFtYHrksMN6fYNGlmgo7Q8eHmQP30LS8k2kA=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8=' ";
     assert_eq!(
-        parts.headers[header::CONTENT_SECURITY_POLICY],
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules' 'sha256-L0Z/nFwduOPTPCubysL0PUH46EsXdAmyHHzz5SYrSDY='; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        policy.replacen(hash, "", 1),
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     );
+    if policy.contains(hash) {
+        assert!(matches!(
+            parts.status,
+            StatusCode::OK | StatusCode::NOT_MODIFIED
+        ));
+        assert!(!matches!(
+            path,
+            "/contact" | "/thanks" | "/about" | "/sitemap"
+        ));
+        if parts.status == StatusCode::OK {
+            assert_eq!(
+                parts.headers[header::CONTENT_TYPE],
+                "text/html; charset=utf-8"
+            );
+        }
+    }
     assert_eq!(parts.headers[header::X_FRAME_OPTIONS], "DENY");
     assert_eq!(parts.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
     assert_eq!(
@@ -86,6 +123,8 @@ async fn all_text_routes_support_head_conditional_get_and_three_variants() {
     let app = router_with(state);
     for path in paths {
         let original = get(&app, &path).await;
+        let policy = &original.headers[header::CONTENT_SECURITY_POLICY];
+        original.check_scripts(&path, original.text().contains("class=\"viewer\""));
         let mut tags = std::collections::HashSet::new();
         for encoding in ["identity", "gzip", "br"] {
             let accept = ("accept-encoding", encoding);
@@ -118,6 +157,7 @@ async fn all_text_routes_support_head_conditional_get_and_three_variants() {
             assert!(head.body.is_empty());
             let matched = request(&app, "GET", &path, &[accept, ("if-none-match", tag)]).await;
             assert_eq!(matched.code, 304);
+            assert_eq!(&matched.headers[header::CONTENT_SECURITY_POLICY], policy);
             assert!(matched.body.is_empty());
             for key in [header::VARY, header::ETAG, header::CACHE_CONTROL] {
                 assert_eq!(matched.headers[&key], response.headers[key]);
@@ -361,7 +401,11 @@ async fn typography_limits_assets_and_preloads_to_the_selected_pair() {
         ("documentary", "Libre Baskerville", "Source Sans 3"),
         ("analog", "Space Grotesk", "IBM Plex Mono"),
         ("natural", "Lora", "Nunito Sans"),
-        ("</style><script>untrusted()</script>", "Inter", "Inter"),
+        (
+            "</style><script>untrustedPreset()</script>",
+            "Inter",
+            "Inter",
+        ),
     ] {
         let mut env = Env::empty();
         env.set("TYPOGRAPHY", preset).set("GALLERIES", "featured");
@@ -370,7 +414,7 @@ async fn typography_limits_assets_and_preloads_to_the_selected_pair() {
         let app = router_with(state);
         let page = get(&app, "/").await;
         let html = page.text();
-        assert!(!html.contains("untrusted"));
+        assert!(!html.contains("untrustedPreset"));
         assert!(html.contains(&format!("--heading: '{heading}',")));
         assert!(html.contains(&format!("--font: '{body}',")));
         let mut families = vec![heading, body];
@@ -472,6 +516,13 @@ async fn swaps_replace_routes_and_all_three_wire_validators() {
     state.refresh(&cfg, content, 2027).expect("reload");
     assert_eq!(get(&app, "/film").await.code, 404);
     let lake = get(&app, "/lake").await;
+    assert!(
+        !lake.headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .expect("policy")
+            .contains("sha256-")
+    );
+    assert!(!lake.text().contains("<script>"));
     assert!(lake.text().contains("&lt;script&gt;"));
     assert!(!get(&app, "/about").await.text().contains("javascript:"));
     assert!(state.text_paths().contains(&"/lake".to_owned()));
@@ -622,6 +673,10 @@ async fn static_page_goldens() {
         let (start, rest) = page.text().split_once("<style>").expect("inline CSS");
         let (_, end) = rest.split_once("</style>").expect("style end");
         let html = format!("{start}<style>/* bundled CSS */</style>{end}\n")
+            .replace(
+                include_str!("../assets/favourites.js"),
+                "/* bundled favourites */",
+            )
             .replace(include_str!("../assets/zoom.js"), "/* bundled zoom */")
             .replace("><", ">\n<");
         let path = format!("tests/golden/{id}.html");

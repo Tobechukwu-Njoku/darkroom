@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::{
     appearance::{Appearance, Palette},
     config::{PublicUrl, social_url},
-    contact::Fields,
+    contact::{Fields, MAX_FAVOURITES, MAX_KEY, Selection},
     pages::tile_path,
     placeholders,
 };
@@ -23,6 +23,10 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value[key].as_array().map_or(&[], Vec::as_slice)
+}
+
+pub(crate) fn has_viewer(category: &Value) -> bool {
+    !items(category, "photos").is_empty()
 }
 
 /// Choose from the published snapshot. Minimise cropping in a 3:2 frame,
@@ -138,9 +142,9 @@ impl<'a> Site<'a> {
 
     fn page(&self, id: &str, title: &str, gallery: Option<(&Value, Html)>, body: &Html) -> Html {
         let name = text(self.model, "name");
-        let slogan = text(self.model, "slogan");
         let category = gallery.as_ref().map(|(data, _)| *data);
         let is_gallery = category.is_some();
+        let viewer = category.is_some_and(has_viewer);
         let palette = self.palette(category);
         let canonical = self.canonical(id);
         let description = self.description(id, title, category);
@@ -177,29 +181,7 @@ impl<'a> Site<'a> {
                     div.ambient aria-hidden="true" {
                         span.blob.blob--1 {} span.blob.blob--2 {} span.blob.blob--3 {}
                     }
-                    header.site-header {
-                        div.site-header__glass.glass {
-                            a.brand href="/" {
-                                @if let Some(logo) = &self.appearance.logo {
-                                    img.brand__logo src=(&logo.path) alt="";
-                                }
-                                span.brand__name { (name) }
-                                @if !slogan.is_empty() { span.brand__slogan { (slogan) } }
-                            }
-                            nav aria-label="Galleries" {
-                                (self.links(id,true))
-                                button.menu type="button" popovertarget="menu" aria-label="Open navigation" { "☰" }
-                                div #menu popover tabindex="-1" {
-                                    label.backdrop for="close-menu" aria-hidden="true" {}
-                                    div.glass {
-                                        (dismiss("menu","Close navigation"))
-                                        // Nested popovers can lose the invoking link on Escape.
-                                        (self.links(id,false))
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    (self.header(id, viewer))
                     @if id!="about" {
                         // Keep focus inside the popover on backdrop presses in WebKit.
                         aside #panel-about popover tabindex="-1" aria-label="About" {
@@ -222,6 +204,9 @@ impl<'a> Site<'a> {
                             }
                         }
                     }
+                    // A closed details after the viewer intercepts Chromium's
+                    // Tab wrap after ArrowLeft, even with scripting off.
+                    @if viewer { (Self::favourites()) }
                     main.page #page tabindex="-1" itemscope[is_gallery]
                         itemtype=[is_gallery.then_some("https://schema.org/ImageGallery")] {
                         @if is_gallery {
@@ -236,6 +221,69 @@ impl<'a> Site<'a> {
                         a href="/sitemap" { "Site map" }
                         span { "All photographs, all rights reserved" }
                     }
+                    @if viewer {
+                        script { (Html::from_already_escaped_const(include_str!("../assets/favourites.js"))) }
+                    }
+                }
+            }
+        }
+    }
+
+    fn header(&self, id: &str, viewer: bool) -> Html {
+        let name = text(self.model, "name");
+        let slogan = text(self.model, "slogan");
+        html! {
+            header.site-header {
+                div.site-header__glass.glass {
+                    a.brand href="/" {
+                        @if let Some(logo) = &self.appearance.logo {
+                            img.brand__logo src=(&logo.path) alt="";
+                        }
+                        span.brand__name { (name) }
+                        @if !slogan.is_empty() { span.brand__slogan { (slogan) } }
+                    }
+                    @if viewer { (Self::favourites_button()) }
+                    nav aria-label="Galleries" {
+                        (self.links(id,true))
+                        button.menu type="button" popovertarget="menu" aria-label="Open navigation" { "☰" }
+                        div #menu popover tabindex="-1" {
+                            label.backdrop for="close-menu" aria-hidden="true" {}
+                            div.glass {
+                                (dismiss("menu","Close navigation"))
+                                // Nested popovers can lose the invoking link on Escape.
+                                (self.links(id,false))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn favourites_button() -> Html {
+        html! {
+            button #show-favourites hidden type="button" aria-haspopup="dialog" {
+                (heart())
+                span { "Favourites" }
+                span.count {}
+            }
+        }
+    }
+
+    fn favourites() -> Html {
+        html! {
+            dialog.panel.glass #favourites aria-labelledby="favourites-title"
+                data-limit=(MAX_FAVOURITES) data-key-limit=(MAX_KEY) {
+                button.close type="button" aria-label="Close favourites" autofocus {}
+                h2 #favourites-title { "Favourites" }
+                p role="status" {}
+                ol {}
+                button.clear type="button" { "Clear all" }
+                details {
+                    summary { "Enquire about favourites" }
+                    (Self::form(&Fields::default(), [false; 3], None, Some(html! {
+                        p { "Send all the photos listed above with one message." }
+                    })))
                 }
             }
         }
@@ -300,7 +348,7 @@ impl<'a> Site<'a> {
     }
 
     pub fn contact(&self) -> Html {
-        self.contact_form(&Fields::default(), [false; 3], None, None)
+        self.contact_form(&Fields::default(), [false; 3], None, &[])
     }
 
     pub fn contact_form(
@@ -308,13 +356,19 @@ impl<'a> Site<'a> {
         fields: &Fields,
         invalid: [bool; 3],
         error: Option<&str>,
-        photo: Option<(&String, &PublishedPhoto)>,
+        photos: &[(&String, &PublishedPhoto)],
     ) -> Html {
-        let preview = photo.map(|(key, photo)| {
-            let gallery = self.galleries[photo.gallery];
-            let data = &gallery["photos"][photo.index];
-            html! {
-                input type="hidden" name="photo" value=(key);
+        let multiple = matches!(fields.selection, Selection::Favourites(_));
+        let preview = (!photos.is_empty()).then(|| html! {
+            @if photos.len() < fields.selection.keys().len() {
+                p.errors role="alert" {
+                    "Some favourites are unavailable. Review the remaining photos before sending again."
+                }
+            }
+            @for (key, photo) in photos {
+                @let gallery = self.galleries[photo.gallery];
+                @let data = &gallery["photos"][photo.index];
+                input type="hidden" name=(if multiple { "favourite" } else { "photo" }) value=(key);
                 a.enquiry href=(&photo.link) {
                     (picture(data, "80px", &html! {
                         img src=(original(data, "src")) alt=(text(data, "alt"));
@@ -342,13 +396,20 @@ impl<'a> Site<'a> {
         error: Option<&str>,
         preview: Option<Html>,
     ) -> Html {
-        let missing = fields.photo.is_some() && preview.is_none();
+        let missing = !matches!(fields.selection, Selection::None) && preview.is_none();
         html! {
             form action="/contact" method="post" {
                 @if let Some(preview) = preview {
                     (preview)
                 } @else if missing {
-                    p.errors role="alert" { "This photo is unavailable. You can still send a general message." }
+                    p.errors role="alert" {
+                        @if matches!(fields.selection, Selection::Favourites(_)) {
+                            "These favourites are unavailable."
+                        } @else {
+                            "This photo is unavailable."
+                        }
+                        " You can still send a general message."
+                    }
                 } @else {
                     p { "Prints, commissions, collaborations, or just a kind word." }
                 }
@@ -372,7 +433,13 @@ impl<'a> Site<'a> {
                         (fields.message)
                     } }
                     input hidden name="company" tabindex="-1" autocomplete="off" aria-hidden="true";
-                    button type="submit" { @if missing { "Send without photo" } @else { "Send" } }
+                    button type="submit" {
+                        @if missing { "Send without photo" }
+                        @else if matches!(fields.selection, Selection::Favourites(_)) {
+                            "Send with listed photos"
+                        }
+                        @else { "Send" }
+                    }
                 }
             }
         }
@@ -428,6 +495,15 @@ impl<'a> Site<'a> {
                 }
             },
         )
+    }
+}
+
+fn heart() -> Html {
+    html! {
+        svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+            stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" {
+            path d="M12 21 3.6 12.5C-1.5 7.2 5.4-.7 12 6.1 18.6-.7 25.5 7.2 20.4 12.5Z" {}
+        }
     }
 }
 

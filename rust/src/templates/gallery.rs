@@ -223,6 +223,13 @@ impl<'a> Photo<'a> {
                         } { "Photo link" }
                         @if let Some(key) = enquiry {
                             a.enquire href={"/contact?photo=" (key)} { "Enquire" }
+                            @if key.len() <= crate::contact::MAX_KEY {
+                                button.favourite hidden type="button" data-key=(key)
+                                    aria-label="Favourite this photograph" aria-pressed="false" title="Favourite" {
+                                    (super::heart())
+                                }
+                                span.saved role="status" {}
+                            }
                         }
                     }
                 }

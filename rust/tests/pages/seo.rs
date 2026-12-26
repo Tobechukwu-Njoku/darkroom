@@ -290,6 +290,28 @@ fn share(html: &str, n: usize) -> (&str, &str) {
     (path, fragment)
 }
 
+async fn check_shared_viewer(
+    app: &axum::Router,
+    path: &str,
+    selected: &super::Reply,
+    home: &super::Reply,
+) {
+    selected.check_scripts(path, true);
+    assert_eq!(
+        request(app, "HEAD", path, &[]).await.headers,
+        selected.headers
+    );
+    let validate = [("if-none-match", selected.tag())];
+    let cached = request(app, "GET", path, &validate).await;
+    assert_eq!(cached.code, 304);
+    for response in [selected, &cached] {
+        assert_eq!(
+            response.headers["content-security-policy"],
+            home.headers["content-security-policy"]
+        );
+    }
+}
+
 #[tokio::test]
 async fn social_cards_follow_published_photos_independently_of_the_cover() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
@@ -317,6 +339,7 @@ async fn social_cards_follow_published_photos_independently_of_the_cover() -> st
     let (path, fragment) = share(home.text(), 1);
     let (other, _) = share(home.text(), 2);
     let selected = request(&app, "GET", path, SPOOFED).await;
+    check_shared_viewer(&app, path, &selected, &home).await;
     let head = selected.text().split_once("</head>").expect("head").0;
     for tag in [
         format!(r#"property="og:url" content="https://photos.example{path}""#),
@@ -345,12 +368,7 @@ async fn social_cards_follow_published_photos_independently_of_the_cover() -> st
         selected.body.len().to_string()
     );
     assert_eq!(selected.headers["cache-control"], "no-cache");
-    assert_eq!(
-        request(&app, "HEAD", path, &[]).await.headers,
-        selected.headers
-    );
     let validate = [("if-none-match", selected.tag())];
-    assert_eq!(request(&app, "GET", path, &validate).await.code, 304);
     let encoded = request(&app, "GET", path, &[("accept-encoding", "br, gzip")]).await;
     assert_eq!(encoded.decoded(), selected.body);
     assert_eq!(encoded.headers["vary"], "Accept-Encoding");
