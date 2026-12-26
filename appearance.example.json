@@ -1,0 +1,8 @@
+{
+  "typography": "gallery",
+  "theme": "ocean",
+  "cornerRadius": 8,
+  "gallerySpacing": 16,
+  "nameSize": 24,
+  "logoSize": 56
+}

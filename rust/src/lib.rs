@@ -1,5 +1,6 @@
 //! Darkroom server. The router lives here so tests can call it without binding a port.
 
+mod appearance;
 pub mod config;
 mod contact;
 pub mod content;
@@ -139,6 +140,8 @@ fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
 /// A configuration or content problem that prevents startup.
 #[derive(Debug)]
 pub enum StartupError {
+    /// The optional appearance file exists but cannot be used.
+    Appearance(io::Error),
     /// The SMTP port is invalid.
     Mail(config::InvalidSmtpPort),
     /// The configured content override cannot be used.
@@ -154,6 +157,7 @@ impl std::fmt::Display for StartupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Mail(error) => error.fmt(f),
+            Self::Appearance(error) => write!(f, "cannot use appearance.json: {error}"),
             Self::Content { source, .. } => source.fmt(f),
         }
     }
@@ -163,6 +167,7 @@ impl std::error::Error for StartupError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Mail(error) => Some(error),
+            Self::Appearance(error) => Some(error),
             Self::Content { source, .. } => Some(source),
         }
     }
@@ -183,7 +188,7 @@ pub fn startup(env: &Env) -> Result<(Config, Content), StartupError> {
 ///
 /// Returns a startup error if configuration or a content override cannot be used.
 pub fn startup_at(env: &Env, app_root: &Path) -> Result<(Config, Content), StartupError> {
-    let cfg = Config::from_env_at(env, &content::default_gallery_ids(), app_root)
+    let mut cfg = Config::from_env_at(env, &content::default_gallery_ids(), app_root)
         .map_err(StartupError::Mail)?;
     let photos = DirPhotos::with_locale(cfg.photos_dir.clone(), env.process_locale());
     let legacy = cfg.legacy_content_js();
@@ -203,6 +208,9 @@ pub fn startup_at(env: &Env, app_root: &Path) -> Result<(Config, Content), Start
     if let Some(warning) = legacy_warning {
         content.diagnostics.push(warning);
     }
+    cfg.appearance
+        .load(&cfg.config_dir)
+        .map_err(StartupError::Appearance)?;
     Ok((cfg, content))
 }
 

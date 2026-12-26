@@ -247,7 +247,7 @@ pub(super) fn render(
     let tiles = if layout == "film" {
         film(&photos)
     } else {
-        book::render(&photos, layout)
+        book::render(&photos, layout, site.appearance.gallery_spacing)
     };
     let preload = photos.first().map_or_else(|| html! {}, hint);
     let id = text(category, "id");
@@ -323,12 +323,8 @@ mod tests {
     fn render(category: &Value, mark: bool) -> (Html, Html) {
         let model = json!({"markPlaceholders":mark});
         let public_url = crate::config::PublicUrl::default();
-        let site = Site::new(
-            &model,
-            2026,
-            &public_url,
-            crate::typography::Typography::default(),
-        );
+        let appearance = crate::appearance::Appearance::default();
+        let site = Site::new(&model, 2026, &public_url, &appearance);
         super::render(category, &site, 0, &mut PhotoIndex::new())
     }
 

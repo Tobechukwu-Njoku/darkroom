@@ -163,7 +163,7 @@ pub struct Config {
     pub(crate) public_url: PublicUrl,
     /// `SITE_SLOGAN`.
     pub site_slogan: String,
-    pub(crate) typography: crate::typography::Typography,
+    pub(crate) appearance: crate::appearance::Appearance,
     /// `ABOUT_BIO`.
     pub about_bio: String,
     /// `ABOUT_LOCATION`, or `ABOUT_CITY, ABOUT_COUNTRY` when it is unset.
@@ -282,7 +282,7 @@ impl Config {
                 }),
             },
             site_slogan: env.get_or_empty("SITE_SLOGAN").to_owned(),
-            typography: crate::typography::Typography::select(env.get_or_empty("TYPOGRAPHY")),
+            appearance: crate::appearance::Appearance::from_env(env),
             about_bio: env.get("ABOUT_BIO", DEFAULT_BIO).to_owned(),
             about_location,
             about_photo: env.get_or_empty("ABOUT_PHOTO").to_owned(),
