@@ -353,14 +353,19 @@ async fn discovered_names_are_data_in_the_gallery_and_directory_inventory() -> s
     let dir = root.path().join("photos/featured");
     std::fs::create_dir_all(&dir)?;
     std::fs::write(
-        dir.join("<script>\"><img onerror=x>.jpg"),
+        dir.join("javascript:alert(1)<script>\"><img onerror=x>.jpg"),
         include_bytes!("fixtures/wide.jpeg"),
     )?;
-    let (cfg, content) =
-        darkroom::startup_at(&darkroom::jsenv::Env::empty(), root.path()).expect("config");
+    let mut env = darkroom::jsenv::Env::empty();
+    env.set("PUBLIC_URL", "https://photos.example")
+        .set("GALLERY_FEATURED_TAGLINE", "java\tscript:alert(1)")
+        .set("SITE_NAME", "</title><script>alert(1)</script>");
+    let (cfg, content) = darkroom::startup_at(&env, root.path()).expect("config");
     let state = darkroom::AppState::new(&cfg, content, 2026)?;
     let mut paths = state.text_paths();
     assert!(paths.contains(&"/images/featured/".to_owned()));
+    assert!(paths.contains(&"/sitemap.xml".to_owned()));
+    assert!(paths.contains(&"/robots.txt".to_owned()));
     let page = darkroom::router_with(state.clone())
         .oneshot(
             Request::get("/featured")

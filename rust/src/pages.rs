@@ -15,7 +15,9 @@ use axum::{
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Config, Content, HEALTHZ_BODY, content, favicon,
+    Config, Content, HEALTHZ_BODY,
+    config::PublicUrl,
+    content, favicon,
     photos::{self, Library},
     placeholders,
     representation::Resource,
@@ -49,6 +51,7 @@ struct Pages {
     photos: Arc<Library>,
     published: PhotoIndex,
     model: serde_json::Value,
+    public_url: PublicUrl,
     year: i32,
     icon: Bytes,
     routes: HashMap<String, Resource>,
@@ -78,6 +81,7 @@ impl Pages {
         year: i32,
         icon: Bytes,
         photos: Library,
+        public_url: PublicUrl,
         previous: Option<&Self>,
     ) -> io::Result<Self> {
         let mut routes = HashMap::new();
@@ -86,7 +90,7 @@ impl Pages {
             &mut routes,
             previous.map(|old| (old.photos.as_ref(), &old.routes)),
         )?;
-        let site = Site::new(&content.model, year);
+        let site = Site::new(&content.model, year, &public_url);
         let page = |path: &str, html: maud::Html| {
             Resource::refresh_text(cached(path), HTML, "no-cache", html.into_string().into())
         };
@@ -108,6 +112,22 @@ impl Pages {
             ("/sitemap", site.sitemap()),
         ] {
             routes.insert(path.into(), page(path, html)?);
+        }
+        if public_url.configured() {
+            let robots = format!("Sitemap: {}\n", public_url.path("sitemap.xml"));
+            for (path, mime, body) in [
+                (
+                    "/sitemap.xml",
+                    "application/xml; charset=utf-8",
+                    site.sitemap_xml(),
+                ),
+                ("/robots.txt", PLAIN, robots),
+            ] {
+                routes.insert(
+                    path.into(),
+                    Resource::refresh_text(cached(path), mime, "no-cache", body.into())?,
+                );
+            }
         }
         routes.insert(
             "/healthz".into(),
@@ -148,6 +168,7 @@ impl Pages {
             photos: Arc::new(photos),
             published,
             model: content.model,
+            public_url,
             year,
             icon,
             routes,
@@ -189,7 +210,12 @@ impl AppState {
         Ok(Self {
             icons,
             pages: Arc::new(ArcSwap::from_pointee(Pages::render(
-                content, year, icon, photos, None,
+                content,
+                year,
+                icon,
+                photos,
+                cfg.map_or_default(|cfg| cfg.public_url.clone()),
+                None,
             )?)),
             contact: Arc::new(crate::contact::Contact::new(cfg)),
             hsts: cfg.is_some_and(|cfg| cfg.http.hsts_enabled),
@@ -213,7 +239,7 @@ impl AppState {
             Some(key) => pages.enquiry_photo(key).await,
             None => None,
         };
-        Site::new(&pages.model, pages.year)
+        Site::new(&pages.model, pages.year, &pages.public_url)
             .contact_form(fields, invalid, message, photo)
             .into_string()
     }
@@ -247,6 +273,7 @@ impl AppState {
             && current.icon == icon
             && *current.photos == photos
             && current.model == content.model
+            && current.public_url == cfg.public_url
         {
             return Ok(());
         }
@@ -255,6 +282,7 @@ impl AppState {
             year,
             icon,
             photos,
+            cfg.public_url.clone(),
             Some(&current),
         )?));
         Ok(())

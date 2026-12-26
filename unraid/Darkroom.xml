@@ -59,4 +59,5 @@
   <Config Name="Var 33: User ID" Target="PUID" Default="" Mode="" Description="Only when starting as root. Drop to this positive numeric user ID (default 99). Ignored on the standard non-root image." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="Var 34: Group ID" Target="PGID" Default="" Mode="" Description="Only when starting as root. Drop to this positive numeric group ID (default 100). Ignored on the standard non-root image." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="Var 35: Show EXIF" Target="SHOW_EXIF" Default="false|true" Mode="" Description="Publish camera and lens models and exposure settings in the viewer. Originals retain all embedded metadata either way." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="Var 36: Public URL" Target="PUBLIC_URL" Default="" Mode="" Description="Optional site address for search engines, such as https://photos.example. Include only the scheme, domain and optional port." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 </Container>

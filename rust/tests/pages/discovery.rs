@@ -291,10 +291,10 @@ async fn jpeg_fill_bytes_preserve_dimensions_and_exif_through_rendering() -> std
     );
     assert_eq!(index(&cfg)["featured/turned.jpeg"]["orientation"], 6);
     let page = get(&app, "/").await;
-    assert!(page.text().contains(r#"alt="wide" width="32" height="16""#));
+    assert!(page.text().contains(r#"alt="Wide" width="32" height="16""#));
     assert!(
         page.text()
-            .contains(r#"alt="turned" width="16" height="32""#)
+            .contains(r#"alt="Turned" width="16" height="32""#)
     );
     assert_eq!(
         get(&app, "/images/featured/turned.jpeg").await.body,
@@ -427,8 +427,8 @@ async fn drop_replace_remove_refreshes_every_encoding_and_portrait() -> std::io:
             let listing: serde_json::Value =
                 serde_json::from_slice(&get(&app, "/images/featured/").await.body)?;
             assert_eq!(listing[0]["isLandscape"], n != 6);
-            assert_eq!(page.text().matches(path).count(), 3);
-            assert!(page.text().contains("alt=\"2 pier\""));
+            assert_eq!(page.text().matches(path).count(), 4);
+            assert!(page.text().contains("alt=\"Pier\""));
             assert!(
                 get(&app, "/about")
                     .await
@@ -460,14 +460,14 @@ async fn primary_avif_geometry_drives_listing_and_markup() -> std::io::Result<()
     );
     let manifest = index(&cfg);
     let page = get(&app, "/").await;
-    for (name, height, orientation) in [("crop", 16, 1), ("turn", 32, 8)] {
+    for (name, alt, height, orientation) in [("crop", "Crop", 16, 1), ("turn", "Turn", 32, 8)] {
         let photo = &manifest[format!("featured/{name}.avif")];
         assert_eq!(photo["width"], 16);
         assert_eq!(photo["height"], height);
         assert_eq!(photo["orientation"], orientation);
         assert!(
             page.text()
-                .contains(&format!(r#"alt="{name}" width="16" height="{height}""#))
+                .contains(&format!(r#"alt="{alt}" width="16" height="{height}""#))
         );
     }
     Ok(())
@@ -982,7 +982,7 @@ async fn encoded_image_route_matches_curated_tile_preload_and_download() -> std:
         let url = format!("{prefix}{query}#crop");
         assert!(html.contains(&format!(r#"rel="preload" as="image" href="{url}""#)));
         assert!(html.contains(&format!(r#"src="{url}""#)));
-        assert_eq!(html.matches("hero%20image.gif").count(), 3);
+        assert_eq!(html.matches("hero%20image.gif").count(), 4);
         let canonical = format!("/images/featured/hero%20image.gif?w=400&v={revision}&photo={id}");
         for path in ["/%69mages/featured/hero%20image.gif?w=400", &canonical] {
             let response = get(&app, path).await;
@@ -1142,8 +1142,8 @@ async fn an_open_copy_cannot_become_the_preload_while_another_drop_publishes() -
     let page = get(&app, "/").await;
     assert_eq!(
         page.text().matches("1-incoming.jpg").count(),
-        3,
-        "preload, gallery and viewer"
+        4,
+        "preload, gallery, metadata and viewer"
     );
     assert_eq!(
         get(&app, "/images/featured/1-incoming.jpg").await.body,
