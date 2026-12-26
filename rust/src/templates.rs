@@ -8,7 +8,7 @@ use maud::{DOCTYPE, Html, html};
 use serde_json::Value;
 
 use crate::{
-    appearance::Appearance,
+    appearance::{Appearance, Palette},
     config::{PublicUrl, social_url},
     contact::Fields,
     pages::tile_path,
@@ -125,21 +125,25 @@ impl<'a> Site<'a> {
         }
     }
 
-    fn page(&self, id: &str, title: &str, gallery: Option<(&Value, Html)>, body: &Html) -> Html {
-        let name = text(self.model, "name");
-        let slogan = text(self.model, "slogan");
-        let is_gallery = gallery.is_some();
+    fn palette(&self, gallery: Option<&Value>) -> Palette {
         let tint = if self.appearance.automatic() {
             gallery
-                .as_ref()
-                .and_then(|(category, _)| gallery_cover(category))
+                .and_then(gallery_cover)
                 .and_then(|cover| serde_json::from_value(cover["tint"].clone()).ok())
         } else {
             None
         };
-        let palette = self.appearance.palette(tint);
+        self.appearance.palette(tint)
+    }
+
+    fn page(&self, id: &str, title: &str, gallery: Option<(&Value, Html)>, body: &Html) -> Html {
+        let name = text(self.model, "name");
+        let slogan = text(self.model, "slogan");
+        let category = gallery.as_ref().map(|(data, _)| *data);
+        let is_gallery = category.is_some();
+        let palette = self.palette(category);
         let canonical = self.canonical(id);
-        let description = self.description(id, title, gallery.as_ref().map(|(data, _)| *data));
+        let description = self.description(id, title, category);
         let describe = seo::meta_text(&description);
         html! {
             (DOCTYPE)
@@ -151,7 +155,7 @@ impl<'a> Site<'a> {
                         meta name="robots" content="noindex";
                     } @else {
                         @if describe { meta name="description" content=(&description); }
-                        @if let Some((category, _)) = &gallery && self.public_url.configured() {
+                        @if let Some(category) = category && self.public_url.configured() {
                             (self.preview(category, None, &canonical, &description))
                         } @else {
                             link rel="canonical" href=(&canonical);

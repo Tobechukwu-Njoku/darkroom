@@ -304,7 +304,9 @@ mod tests {
 
         let root = tempfile::tempdir()?;
         let mut env = Env::empty();
-        env.set("THEME", "auto").set("GALLERIES", "featured,film");
+        env.set("THEME", "auto")
+            .set("PUBLIC_URL", "https://photos.example")
+            .set("GALLERIES", "featured,film");
         let (cfg, content) = startup_at(&env, root.path()).expect("config");
         let dir = cfg.photos_dir.join("featured");
         fs::create_dir_all(&dir)?;
@@ -336,6 +338,10 @@ mod tests {
         refresh()?;
         let red = page(&app, "/", "#180808").await;
         assert!(red.contains(".viewer { --bg: #060608; }"));
+        let (_, link) = red.split_once(r#"class="permalink" href=""#).expect("link");
+        let (portrait, _) = link.split_once('#').expect("fragment");
+        assert!(portrait.starts_with("/photo/"));
+        page(&app, portrait, "#180808").await;
         page(&app, "/film", "#060608").await;
         page(&app, "/contact", "#060608").await;
         refresh()?;
@@ -350,6 +356,7 @@ mod tests {
         generate("featured/2.png")?;
         refresh()?;
         page(&app, "/", "#080818").await;
+        page(&app, portrait, "#080818").await;
         fs::write(&cover, solid([128, 128, 128, 255]))?;
         generate("featured/2.png")?;
         refresh()?;

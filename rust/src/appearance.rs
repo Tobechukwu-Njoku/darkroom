@@ -293,7 +293,7 @@ mod tests {
         style.load(dir.path())?;
         assert!(style.logo.is_none());
         assert_eq!(style.palette(None).background, "#060608");
-        assert!(style.palette(None).css.is_empty());
+        assert_eq!(style.palette(None).css, "");
         assert_eq!(style.stylesheet(), Typography::default().stylesheet());
         style.merge(br#"{"theme":"classic","typography":"modern"}"#)?;
         assert_eq!(style.stylesheet(), Typography::default().stylesheet());
