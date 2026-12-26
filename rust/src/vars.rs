@@ -76,6 +76,31 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
+        name: "THEME",
+        default: "classic",
+        exempt: &[],
+    },
+    Var {
+        name: "CORNER_RADIUS",
+        default: "layout",
+        exempt: &[],
+    },
+    Var {
+        name: "GALLERY_SPACING",
+        default: "layout",
+        exempt: &[],
+    },
+    Var {
+        name: "NAME_SIZE",
+        default: "responsive",
+        exempt: &[],
+    },
+    Var {
+        name: "LOGO_SIZE",
+        default: "48",
+        exempt: &[],
+    },
+    Var {
         name: "ABOUT_BIO",
         default: "placeholder text",
         exempt: &[],

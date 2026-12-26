@@ -1,4 +1,4 @@
-//! Static documents. Only bundled CSS, viewer code and the constant ruleset are unescaped.
+//! Static documents. Only trusted styles, bundled viewer code and the constant ruleset are unescaped.
 mod gallery;
 mod seo;
 mod social;
@@ -8,11 +8,11 @@ use maud::{DOCTYPE, Html, html};
 use serde_json::Value;
 
 use crate::{
+    appearance::Appearance,
     config::{PublicUrl, social_url},
     contact::Fields,
     pages::tile_path,
     placeholders,
-    typography::Typography,
 };
 
 const RULES: &str = r#"{"prerender":[{"where":{"selector_matches":"nav a:not([aria-current])"},"eagerness":"moderate"}]}"#;
@@ -77,7 +77,7 @@ pub(crate) struct Site<'a> {
     public_url: &'a PublicUrl,
     pub galleries: Vec<&'a Value>,
     year: i32,
-    typography: Typography,
+    appearance: &'a Appearance,
     css: Html,
 }
 
@@ -86,7 +86,7 @@ impl<'a> Site<'a> {
         model: &'a Value,
         year: i32,
         public_url: &'a PublicUrl,
-        typography: Typography,
+        appearance: &'a Appearance,
     ) -> Self {
         // Node preserves repeated GALLERIES entries in the model. A URL has just one destination.
         let mut seen = std::collections::HashSet::new();
@@ -99,8 +99,8 @@ impl<'a> Site<'a> {
             public_url,
             galleries,
             year,
-            typography,
-            css: Html::from_already_escaped(typography.stylesheet()),
+            appearance,
+            css: Html::from_already_escaped(appearance.stylesheet()),
         }
     }
 
@@ -144,11 +144,11 @@ impl<'a> Site<'a> {
                         @if describe { meta name="description" content=(&description); }
                         link rel="canonical" href=(&canonical);
                     }
-                    meta name="theme-color" content="#060608";
+                    meta name="theme-color" content=(self.appearance.background());
                     title { (title) " · " (name) }
                     link rel="icon" type="image/png" href="/favicon.png";
                     link rel="apple-touch-icon" href="/favicon.png";
-                    @for font in self.typography.fonts() {
+                    @for font in self.appearance.typography().fonts() {
                         link rel="preload" href=(font.path()) as="font" type="font/woff2" crossorigin;
                     }
                     @if let Some((_, hints)) = gallery { (hints) }
@@ -163,6 +163,9 @@ impl<'a> Site<'a> {
                     header.site-header {
                         div.site-header__glass.glass {
                             a.brand href="/" {
+                                @if let Some(logo) = &self.appearance.logo {
+                                    img.brand__logo src=(&logo.path) alt="";
+                                }
                                 span.brand__name { (name) }
                                 @if !slogan.is_empty() { span.brand__slogan { (slogan) } }
                             }
@@ -446,7 +449,7 @@ mod tests {
             {"id":"winter","title":"Repeat","photos":[]}
         ]});
         let public_url = PublicUrl::default();
-        let html = Site::new(&model, 2026, &public_url, Typography::default())
+        let html = Site::new(&model, 2026, &public_url, &Appearance::default())
             .sitemap()
             .into_string();
         let (_, body) = html.split_once("<main").expect("main");

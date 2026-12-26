@@ -12,13 +12,13 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Config, Content, HEALTHZ_BODY,
+    appearance::Appearance,
     config::PublicUrl,
     content, favicon,
     photos::{self, Library},
     placeholders,
     representation::Resource,
     templates::{PhotoIndex, PublishedPhoto, Site},
-    typography::Typography,
 };
 
 const DAY: &str = "public, max-age=86400";
@@ -45,7 +45,7 @@ struct Pages {
     published: PhotoIndex,
     model: serde_json::Value,
     public_url: PublicUrl,
-    typography: Typography,
+    appearance: Appearance,
     year: i32,
     icon: Bytes,
     routes: HashMap<String, Resource>,
@@ -72,7 +72,7 @@ impl Pages {
 
     fn render(
         content: Content,
-        typography: Typography,
+        appearance: Appearance,
         year: i32,
         icon: Bytes,
         photos: Library,
@@ -85,7 +85,7 @@ impl Pages {
             &mut routes,
             previous.map(|old| (old.photos.as_ref(), &old.routes)),
         )?;
-        let site = Site::new(&content.model, year, &public_url, typography);
+        let site = Site::new(&content.model, year, &public_url, &appearance);
         let page = |path: &str, html: maud::Html| {
             Resource::refresh_text(cached(path), HTML, "no-cache", html.into_string().into())
         };
@@ -134,7 +134,13 @@ impl Pages {
                 Resource::binary("image/png", DAY, icon.clone()),
             );
         }
-        for font in typography.fonts() {
+        if let Some(logo) = &appearance.logo {
+            routes.insert(
+                logo.path.clone(),
+                Resource::binary("image/png", IMMUTABLE, logo.bytes.clone()),
+            );
+        }
+        for font in appearance.typography().fonts() {
             routes.insert(
                 font.path().into(),
                 Resource::binary("font/woff2", IMMUTABLE, Bytes::from_static(font.bytes)),
@@ -161,7 +167,7 @@ impl Pages {
             published,
             model: content.model,
             public_url,
-            typography,
+            appearance,
             year,
             icon,
             routes,
@@ -183,7 +189,7 @@ pub struct AppState {
 impl AppState {
     /// Early Hints use the same startup preset as every page generation.
     pub fn hint_listener(&self, listener: tokio::net::TcpListener) -> crate::hints::HintListener {
-        crate::hints::HintListener::new(listener, self.pages.load().typography)
+        crate::hints::HintListener::new(listener, self.pages.load().appearance.typography())
     }
 
     /// # Errors
@@ -209,7 +215,7 @@ impl AppState {
             icons,
             pages: Arc::new(ArcSwap::from_pointee(Pages::render(
                 content,
-                cfg.map_or_default(|cfg| cfg.typography),
+                cfg.map_or_default(|cfg| cfg.appearance.clone()),
                 year,
                 icon,
                 photos,
@@ -242,7 +248,7 @@ impl AppState {
             &pages.model,
             pages.year,
             &pages.public_url,
-            pages.typography,
+            &pages.appearance,
         )
         .contact_form(fields, invalid, message, photo)
         .into_string()
@@ -283,7 +289,7 @@ impl AppState {
         }
         self.pages.store(Arc::new(Pages::render(
             content,
-            current.typography,
+            current.appearance.clone(),
             year,
             icon,
             photos,
