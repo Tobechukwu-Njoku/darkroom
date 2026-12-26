@@ -151,7 +151,11 @@ impl<'a> Site<'a> {
                         meta name="robots" content="noindex";
                     } @else {
                         @if describe { meta name="description" content=(&description); }
-                        link rel="canonical" href=(&canonical);
+                        @if let Some((category, _)) = &gallery && self.public_url.configured() {
+                            (self.preview(category, None, &canonical, &description))
+                        } @else {
+                            link rel="canonical" href=(&canonical);
+                        }
                     }
                     meta name="theme-color" content=(palette.background);
                     title { (title) " · " (name) }

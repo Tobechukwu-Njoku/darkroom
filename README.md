@@ -131,6 +131,22 @@ Without a valid address, canonical and photo links stay relative to the site roo
 Descriptions and structured data still work. Darkroom omits both crawler files
 and logs a warning for an invalid address. Visitors can always use `/sitemap`.
 
+### Link previews
+
+With `PUBLIC_URL` set, sharing a gallery gives messaging apps the gallery title,
+photographer, a short description and the automatic cover from the site map.
+For an individual photograph, copy **Photo link** in the viewer. Darkroom uses
+that photograph and its description, caption or alternative text. It provides
+Open Graph and large-image card tags without contacting any sharing service.
+Apps decide how to display previews and may cache them.
+
+Photo links include the stable photo ID in the path so an app can read it
+without the `#` fragment. After moving to another photo, copy **Photo link**
+again to share the new selection. A removed or replaced photo returns
+“Not Found” at its old share address. Existing gallery links with just a
+fragment still open the viewer. Without a valid public address, Darkroom
+keeps those links and omits the preview tags.
+
 ### Check metadata before publishing
 
 Export copies to a private staging folder **outside the served photos directory**.
@@ -418,8 +434,9 @@ apart. Editing a file changes its link. Replacing it, restoring a backup or
 moving to different storage can also change the link. Keep the gallery URL
 the same. Repeated uses of one file are numbered in order of appearance.
 
-If a photo is removed, its link opens the gallery with the viewer closed
-as long as the gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
+If you remove a photo, its `/photo/…` share link returns 404. A link like
+`/urban#photo-…` opens the gallery with the viewer closed as long as the
+gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
 a gallery while another still has photos can make its URL return 404.
 Older links like `/urban#shot-2` still open the photo currently in that position.
 
