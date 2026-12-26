@@ -28,6 +28,7 @@ for (const id of ['desktop', 'mobile']) {
     fit();
     screenBox.scrollTop = 0;
     frame.contentWindow.scrollTo(0, 0);
+    revealWatermark();
   };
 }
 new ResizeObserver(fit).observe(stage);
@@ -39,7 +40,63 @@ const samples = [
 ];
 let photos = samples;
 let logo;
-const revision = { pictures: 0, mark: 0 };
+let watermark;
+const revision = { pictures: 0, mark: 0, watermark: 0 };
+
+function sampleWatermark() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 480;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = 'white';
+  ctx.font = 'italic 112px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('© Studio', 240, 102, 470);
+  return { src: canvas.toDataURL(), naturalWidth: canvas.width, naturalHeight: canvas.height };
+}
+
+const sample = sampleWatermark();
+
+// Fit in source pixels as in photos/watermark.rs, then scale with the tile.
+// Each encoded size on the site can round to slightly different pixels.
+function placeWatermark(image) {
+  const layer = image.nextElementSibling;
+  const { naturalWidth: width, naturalHeight: height } = image;
+  layer.hidden = !byId('showWatermark').checked || !width || !height;
+  if (layer.hidden) return;
+  const mark = watermark ?? sample;
+  const size = byId('watermarkSize').valueAsNumber;
+  const limit = n => Math.max(1, Math.floor(n * size / 100));
+  const scale = Math.min(limit(width) / mark.naturalWidth, limit(height) / mark.naturalHeight);
+  const w = Math.max(1, Math.round(mark.naturalWidth * scale));
+  const h = Math.max(1, Math.round(mark.naturalHeight * scale));
+  const margin = Math.floor(Math.min(width, height) * .03);
+  const x = position.value === 'center' ? Math.floor((width - w) / 2) :
+    position.value.endsWith('left') ? margin : width - w - margin;
+  const y = position.value === 'center' ? Math.floor((height - h) / 2) :
+    position.value.startsWith('top') ? margin : height - h - margin;
+  Object.assign(layer.style, {
+    backgroundImage: `url("${mark.src}")`,
+    width: 100 * w / width + '%', height: 100 * h / height + '%',
+    left: 100 * x / width + '%', top: 100 * y / height + '%',
+    opacity: byId('watermarkOpacity').valueAsNumber / 100,
+  });
+}
+
+// On a phone the sticky preview can be shorter than the gallery heading.
+// Scroll only the preview so the controls stay under the user's fingers.
+function revealWatermark() {
+  const layer = preview?.querySelector('.watermark:not([hidden])');
+  if (!layer) return;
+  const rect = layer.getBoundingClientRect();
+  const scale = frame.getBoundingClientRect().width / frame.offsetWidth;
+  const view = frame.contentWindow;
+  const header = preview.querySelector('.site-header').offsetHeight;
+  const inset = Math.max(header, (view.innerHeight - rect.height) / 2);
+  view.scrollTo(0, Math.max(0, view.scrollY + rect.top - inset));
+  const centre = layer.getBoundingClientRect().top + rect.height / 2;
+  screenBox.scrollTop = centre * scale - screenBox.clientHeight / 2;
+}
 
 // Match gallery_cover, then sample the same cell centres as photos/webp.rs.
 // Browser decoding and scaling approximate the server's small WebP.
@@ -111,8 +168,12 @@ function showImages() {
     container.className = 'frame';
     const img = preview.createElement('img');
     img.alt = alt;
+    img.onload = () => placeWatermark(img);
     img.src = src;
-    container.append(img);
+    const layer = preview.createElement('span');
+    layer.className = 'watermark';
+    layer.hidden = true;
+    container.append(img, layer);
     tile.append(container);
     return tile;
   });
@@ -184,6 +245,7 @@ function render() {
   }
   preview.querySelector('.book').style.setProperty('--gap', (settings.gallerySpacing ?? 12) + 'px');
   preview.querySelector('.brand__name').textContent = byId('name').value.trim() || byId('name').defaultValue;
+  preview.querySelectorAll('.frame img').forEach(placeWatermark);
 }
 
 function release(images) {
@@ -192,9 +254,18 @@ function release(images) {
   }
 }
 
+function setWatermark(image) {
+  release([watermark]);
+  watermark = image;
+  byId('useSample').hidden = !image;
+  byId('watermarkLabel').textContent = image ? 'Preview my watermark' : 'Preview sample watermark';
+}
+
 function restoreImages() {
   ++revision.pictures;
   ++revision.mark;
+  ++revision.watermark;
+  setWatermark();
   release([...photos, logo]);
   photos = samples;
   automatic = sunset;
@@ -208,8 +279,47 @@ function restoreImages() {
 byId('name').oninput = render;
 byId('sampleLogo').onchange = showImages;
 byId('samples').onclick = restoreImages;
+byId('showWatermark').onchange = render;
+for (const id of ['showWatermark', 'watermarkPosition', 'watermarkSize', 'watermarkOpacity', 'protectOriginals']) {
+  byId(id).addEventListener('change', revealWatermark);
+}
+byId('useSample').onclick = () => {
+  ++revision.watermark;
+  setWatermark();
+  byId('showWatermark').checked = true;
+  byId('showWatermark').focus();
+  render();
+  revealWatermark();
+};
 
-for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark']]) {
+async function checkPng(file, still) {
+  if (file.size > 4 * 1024 * 1024) throw new Error();
+  const png = new DataView(await file.arrayBuffer());
+  if (png.getUint32(0) !== 0x89504e47 || png.getUint32(4) !== 0x0d0a1a0a ||
+      png.getUint32(16) > 4096 || png.getUint32(20) > 4096) throw new Error();
+  if (!still) return;
+  // A PNG animation must declare acTL before the first IDAT.
+  for (let i = 8; i < png.byteLength; i += png.getUint32(i) + 12) {
+    const type = png.getUint32(i + 4);
+    if (type === 0x6163544c) throw new Error();
+    if (type === 0x49444154) break;
+  }
+}
+
+function hasInk(image) {
+  const canvas = document.createElement('canvas');
+  const w = canvas.width = image.naturalWidth;
+  const h = canvas.height = image.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(image, 0, 0);
+  const pixels = ctx.getImageData(0, 0, w, h).data;
+  for (let i = 3; i < pixels.length; i += 4) {
+    if (pixels[i]) return true;
+  }
+  return false;
+}
+
+for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWatermark', 'watermark']]) {
   byId(button).onclick = () => byId(id).click();
   byId(id).onchange = async event => {
     const files = [...event.target.files];
@@ -217,25 +327,25 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark']]) {
     if (!files.length) return;
     const attempt = ++revision[id];
     const loaded = [];
-    const isLogo = id === 'mark';
+    const isWatermark = id === 'watermark';
+    const pngOnly = id !== 'pictures';
     try {
-      if (files.length > (isLogo ? 1 : 3)) throw new Error();
+      if (files.length > (pngOnly ? 1 : 3)) throw new Error();
       for (const file of files) {
         if (!byId(id).accept.split(',').includes(file.type)) throw new Error();
-        if (isLogo) {
-          if (file.size > 4 * 1024 * 1024) throw new Error();
-          const header = new DataView(await file.slice(0, 24).arrayBuffer());
-          if (header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a ||
-              header.getUint32(16) > 4096 || header.getUint32(20) > 4096) throw new Error();
-        }
+        if (pngOnly) await checkPng(file, isWatermark);
         const image = new Image();
         image.src = URL.createObjectURL(file);
         loaded.push(image);
         await image.decode();
         if (attempt !== revision[id]) return;
-        if (isLogo && image.naturalWidth * image.naturalHeight > 4194304) throw new Error();
+        if (pngOnly && image.naturalWidth * image.naturalHeight > 4194304) throw new Error();
       }
-      if (isLogo) {
+      if (isWatermark) {
+        if (!hasInk(loaded[0])) throw new Error();
+        setWatermark(loaded[0]);
+        byId('showWatermark').checked = true;
+      } else if (pngOnly) {
         release([logo]);
         logo = loaded[0];
         byId('sampleLogo').parentElement.hidden = true;
@@ -251,8 +361,11 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark']]) {
       byId('samples').hidden = false;
       notice('');
       showImages();
+      if (isWatermark) requestAnimationFrame(revealWatermark);
     } catch {
-      if (attempt === revision[id]) notice(isLogo
+      if (attempt === revision[id]) notice(isWatermark
+        ? 'Choose a visible, still PNG watermark up to 4 MiB and 4096 pixels per side. The previous preview is unchanged.'
+        : pngOnly
         ? 'Choose a smaller PNG logo, up to 4 MiB and 4096 pixels per side. A transparent square works well.'
         : 'Choose one to three photos this browser can open as JPEG, PNG, WebP or AVIF.', true);
     } finally {
