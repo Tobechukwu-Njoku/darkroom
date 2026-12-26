@@ -21,6 +21,22 @@ pub(super) fn root(path: &Path) -> io::Result<File> {
     Ok(fs::open(path, READ | OFlags::DIRECTORY, Mode::empty())?.into())
 }
 
+// Unlike a configured mount, even the ancestors of a staging directory
+// can be untrusted. Resolve the command line one directory fd at a time.
+pub(super) fn staging_root(path: &Path) -> io::Result<File> {
+    let mut dir = root(Path::new("."))?;
+    for part in path.components() {
+        dir = fs::openat(
+            &dir,
+            part.as_os_str(),
+            READ | OFlags::DIRECTORY,
+            Mode::empty(),
+        )?
+        .into();
+    }
+    Ok(dir)
+}
+
 pub(super) fn valid(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', '\0'])
 }

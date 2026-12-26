@@ -29,15 +29,6 @@ fn main() -> ExitCode {
         .with_writer(std::io::stderr)
         .init();
 
-    if let Err(error) = runtime::drop_privileges() {
-        tracing::error!("cannot set process credentials: {error}");
-        return ExitCode::FAILURE;
-    }
-
-    run()
-}
-
-fn run() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let mut command = args.next();
     let app_root = if command.as_deref().is_some_and(|arg| arg == "--app-root") {
@@ -51,7 +42,36 @@ fn run() -> ExitCode {
         PathBuf::from(".")
     };
 
-    let env = match darkroom::environment_at(&app_root) {
+    let preflight = command
+        .as_deref()
+        .is_some_and(|arg| arg == "check-metadata");
+    if let Err(error) = runtime::drop_privileges() {
+        tracing::error!("cannot set process credentials: {error}");
+        return ExitCode::from(if preflight { 2 } else { 1 });
+    }
+
+    // Staged originals are independent of the site, including its .env and secrets.
+    if preflight {
+        let Some(root) = args
+            .next()
+            .filter(|s| !s.is_empty() && args.next().is_none())
+        else {
+            tracing::error!("usage: darkroom check-metadata DIRECTORY");
+            return ExitCode::from(2);
+        };
+        let Ok(status) = darkroom::photos::check_metadata(root.as_ref(), std::io::stdout().lock())
+        else {
+            tracing::error!("incomplete metadata check: cannot read directory or write report");
+            return ExitCode::from(2);
+        };
+        return ExitCode::from(status);
+    }
+
+    run(&app_root, command.as_deref())
+}
+
+fn run(app_root: &std::path::Path, command: Option<&std::ffi::OsStr>) -> ExitCode {
+    let env = match darkroom::environment_at(app_root) {
         Ok(env) => env,
         Err(error) => {
             let dotenv = app_root.join(".env");
@@ -66,7 +86,7 @@ fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let command = match command.as_deref() {
+    let command = match command {
         None => Command::Serve,
         Some(arg) if arg == "content-js" => Command::ContentJs,
         Some(arg) if arg == "check" => Command::Check,
@@ -81,12 +101,12 @@ fn run() -> ExitCode {
         }
         Some(other) => {
             tracing::error!(
-                "unknown command {other:?}; expected `content-js`, `check`, `--healthcheck` or nothing"
+                "unknown command {other:?}; expected `content-js`, `check`, `check-metadata`, `--healthcheck` or nothing"
             );
             return ExitCode::FAILURE;
         }
     };
-    let (cfg, content) = match darkroom::startup_at(&env, &app_root) {
+    let (cfg, content) = match darkroom::startup_at(&env, app_root) {
         Ok(ready) => ready,
         Err(e) => {
             if let StartupError::Content {

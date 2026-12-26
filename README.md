@@ -105,6 +105,49 @@ resumes from `manifest.json`. On first use it removes old Node cache entries dir
 in that directory (regular files named with 32 lowercase hex digits and `.webp`).
 Use a dedicated cache for each site.
 
+### Check metadata before publishing
+
+Export copies to a private staging folder **outside the served photos directory**.
+Finish copying before you run the check and leave the folder unchanged until it exits.
+Give the image user read and traversal access. With the image available locally, run
+
+```bash
+docker run --rm --network none --read-only --no-healthcheck \
+  --mount "type=bind,src=$PWD/staged,dst=/photos,readonly" \
+  ghcr.io/tobechukwu-njoku/darkroom:latest check-metadata /photos
+```
+
+On Linux you can also run `rust/target/release/darkroom check-metadata ./staged`.
+The command requires an explicit directory. It reads no site settings or mail
+credentials, starts no server, writes no cache and never changes your files.
+Normal serving skips this check. **Visitors can still download the originals
+with their metadata.** Review flagged files, export fresh copies with private
+fields removed and recheck before publishing.
+
+The report includes relative filenames and categories only. Keep it private if
+filenames identify people or places.
+
+| Exit | Meaning |
+|---|---|
+| `0` | All files inspected. No listed categories found. |
+| `1` | All files inspected. One or more need review. |
+| `2` | Incomplete, even if other files were flagged. Check the errors and inspect any skipped files separately. |
+
+The check walks subfolders and inspects JPEG (`.jpg`, `.jpeg`), PNG and static
+WebP. It flags EXIF GPS, owner, artist, copyright, body and lens serial numbers,
+image IDs, timestamps, descriptions, comments and maker notes. It flags whole
+blocks such as XMP, IPTC/Photoshop, JPEG comments and PNG text without interpreting
+the contents. Presence alone can trigger a warning.
+
+An empty folder, hidden entries, links, unreadable files, unsupported formats
+(including GIF and AVIF), malformed metadata or an inspection limit give exit
+`2`. Limits include 16 subfolder levels, 100,000 entries, 64 MiB per file,
+4,096 segments or chunks and one EXIF block up to 256 KiB with bounded field
+counts. The check examines container structure and common metadata. It can
+decode a WebP frame to check completeness, but it does not validate every pixel
+or search embedded thumbnails, colour profiles, arbitrary private fields or
+visible details in the picture. Exit `0` cannot guarantee privacy.
+
 ## Settings
 
 | Variable | Default | What it does |
