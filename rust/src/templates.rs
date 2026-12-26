@@ -171,13 +171,7 @@ impl<'a> Site<'a> {
                                 span.brand__name { (name) }
                                 @if !slogan.is_empty() { span.brand__slogan { (slogan) } }
                             }
-                            @if viewer {
-                                button #show-favourites hidden type="button" aria-haspopup="dialog" {
-                                    (heart())
-                                    span { "Favourites" }
-                                    span.count {}
-                                }
-                            }
+                            @if viewer { (Self::favourites_button()) }
                             nav aria-label="Galleries" {
                                 (self.links(id,true))
                                 button.menu type="button" popovertarget="menu" aria-label="Open navigation" { "☰" }
@@ -235,6 +229,16 @@ impl<'a> Site<'a> {
                         script { (Html::from_already_escaped_const(include_str!("../assets/favourites.js"))) }
                     }
                 }
+            }
+        }
+    }
+
+    fn favourites_button() -> Html {
+        html! {
+            button #show-favourites hidden type="button" aria-haspopup="dialog" {
+                (heart())
+                span { "Favourites" }
+                span.count {}
             }
         }
     }
