@@ -183,7 +183,13 @@ fn logo(dir: &Path) -> io::Result<Option<Logo>> {
 
 impl Appearance {
     pub fn from_env(env: &Env) -> Self {
-        let setting = |key| Some(env.get_or_empty(key)).filter(|s| !s.is_empty());
+        // Unraid replaces a blank dropdown value with the entire list of options.
+        let setting = |key| {
+            env.raw(key)
+                .filter(|&value| value != "inherit")
+                .map(crate::jsenv::js_trim)
+                .filter(|value| !value.is_empty())
+        };
         let number = |key, range: RangeInclusive<u8>| {
             let raw = setting(key)?;
             let value = raw.parse().ok().filter(|v| range.contains(v));
@@ -254,7 +260,7 @@ impl Appearance {
         self.protect_originals
             .clone()
             .unwrap_or(Ok(false))
-            .map_err(|_| invalid("PROTECT_ORIGINALS must be true or false"))
+            .map_err(|_| invalid("PROTECT_ORIGINALS must be true, false, inherit or blank"))
     }
 
     pub fn watermark(&self) -> io::Result<Option<Arc<Watermark>>> {
@@ -416,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn nonblank_environment_settings_win_individually() -> io::Result<()> {
+    fn explicit_environment_settings_win_individually() -> io::Result<()> {
         let mut env = Env::checking_registry();
         env.set("TYPOGRAPHY", "  AnaLOG ")
             .set("THEME", " Forest ")
@@ -459,6 +465,8 @@ mod tests {
             "[]",
             "null",
             r#"{"theme":"unknown"}"#,
+            r#"{"typography":"inherit"}"#,
+            r#"{"protectOriginals":"inherit"}"#,
             r#"{"theme":"ember","theme":"forest"}"#,
             r#"{"typography":"</style><script>private"}"#,
             r#"{"logo":"../private"}"#,
@@ -525,8 +533,16 @@ mod tests {
             *load(&env)?.expect("mark"),
             expected(Position::TopLeft, 50, 100, false)
         );
-        env.set("PROTECT_ORIGINALS", "maybe");
-        assert!(load(&env).is_err());
+        for invalid in [
+            "maybe",
+            "INHERIT",
+            " inherit ",
+            "|false|true",
+            "inherit|false|true",
+        ] {
+            env.set("PROTECT_ORIGINALS", invalid);
+            assert!(load(&env).is_err());
+        }
         env.set("PROTECT_ORIGINALS", "")
             .set("WATERMARK_SIZE", "-1")
             .set("WATERMARK_OPACITY", "200")

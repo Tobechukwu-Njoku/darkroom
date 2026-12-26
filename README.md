@@ -30,14 +30,21 @@ docker run -d --name portfolio -p 127.0.0.1:8080:8080 \
 Open http://localhost:8080. Until you add photos, every gallery shows stand-in images marked
 "Placeholder".
 
-For **Unraid**, download the template from the terminal, then select Docker → Add Container →
-Darkroom. Back up any existing template before replacing it. Add gallery title and tagline
-variables as extra fields.
+For **Unraid**, update the Darkroom image before applying the new template.
+Older images cannot start with `PROTECT_ORIGINALS=inherit`. Back up any existing
+Darkroom template, then run this in the Unraid terminal.
 
 ```bash
 wget -O /boot/config/plugins/dockerMan/templates-user/my-Darkroom.xml \
   https://raw.githubusercontent.com/Tobechukwu-Njoku/darkroom/main/unraid/Darkroom.xml
 ```
+
+Select **Docker → Add Container → Darkroom**. Set **Var 01: Name**, check the **Photos** path
+and open **Advanced View** for more settings. The first choice in each dropdown is
+the default. For appearance settings, `inherit` uses `/config/appearance.json`, then the
+built-in default. Keep **Protect originals** on `inherit` to follow the file. Choosing
+`false` makes originals public even if the file protects them. If you want custom
+gallery titles or taglines, add them as extra variables. Click **Apply**.
 
 [Docker Compose](docker-compose.yml) shows two sites on loopback ports 8080 and 8081.
 Create the photos and config folders for each, then run `docker compose up -d`.
@@ -277,10 +284,12 @@ Nothing is uploaded. Visitors never load the editor.
 | `watermarkOpacity` | `WATERMARK_OPACITY` | 65 | 1–100 percent of the PNG’s own opacity |
 | `protectOriginals` | `PROTECT_ORIGINALS` | `false` | `true` to serve only marked photo copies |
 
-Darkroom reduces large names and logos on narrow screens. Each nonblank
-environment setting overrides the matching file setting. The process environment
+Darkroom reduces large names and logos on narrow screens. Each appearance
+environment setting overrides the matching file setting unless blank or set to
+lowercase `inherit`. Use `inherit` only in the environment. In JSON, omit the
+field to use the built-in default. The process environment
 takes precedence over a local `.env`. Remove the sample `TYPOGRAPHY: gallery`
-from Compose or clear **Typography** in Unraid to let the file choose your fonts.
+from Compose or select `inherit` for **Typography** in Unraid to let the file choose your fonts.
 Invalid theme or size overrides in the environment give a warning and are ignored.
 An unknown environment font preset selects Modern.
 
@@ -352,7 +361,7 @@ any enabled camera details remain public.
 To try Gallery, set `"typography": "gallery"` in the appearance file or add `-e TYPOGRAPHY=gallery`
 alongside `-e SITE_NAME=...` in the Docker command and recreate the container.
 In Compose, add `TYPOGRAPHY: gallery` under your site's `environment` and run
-`docker compose up -d`. In Unraid, enter `gallery` in **Typography** and apply the change.
+`docker compose up -d`. In Unraid, select `gallery` in **Typography** and apply the change.
 For a local run, put `TYPOGRAPHY=gallery` in `.env` and restart Darkroom.
 
 | Preset | Your name and headings | Navigation, text, captions and forms |
