@@ -488,7 +488,7 @@ async fn enquiry_follows_the_file_and_rejects_a_replacement() -> std::io::Result
     let parsed = parse_mail(mail.as_bytes()).expect("mail");
     assert_eq!(
         parsed.headers.get_first_value("Subject").as_deref(),
-        Some("New message from Sam via your portfolio")
+        Some("Photo enquiry from Sam via your portfolio")
     );
     let body = parsed.get_body().expect("plain text");
     assert!(body.starts_with(&format!(
@@ -496,13 +496,40 @@ async fn enquiry_follows_the_file_and_rejects_a_replacement() -> std::io::Result
     )));
     assert!(!body.contains("untrusted") && !body.contains("fake"));
 
+    // Even an identical visitor-supplied body cannot claim a verified subject.
+    let copy = form_body(body.split_once("\r\n\r\n—").expect("signature").0);
+    let (_, ordinary) = exchange(&site, &listener, FORM, &copy, false).await;
+    let ordinary = parse_mail(ordinary.as_bytes()).expect("ordinary mail");
+    assert_eq!(ordinary.get_body().expect("plain text"), body);
+    assert_eq!(
+        ordinary.headers.get_first_value("Subject").as_deref(),
+        Some("New message from Sam via your portfolio")
+    );
+
     // Discovery can still see this file, but the gallery no longer lists it.
     fs::create_dir_all(&cfg.config_dir)?;
     fs::write(cfg.content_json(), r#"{"autoScanFolders":false}"#)?;
     refresh()?;
     assert!(post(&site, FORM, &form).await.2.contains("was not sent"));
     fs::remove_file(cfg.content_json())?;
-    fs::write(&renamed, include_bytes!("fixtures/square.jpeg"))?;
+    refresh()?;
+    assert!(enquiry_page(&site, &key).await.contains(&hidden));
+    // Replace the file while the old photo is still in the published snapshot.
+    let replacement = root.path().join("new.jpg");
+    fs::write(&replacement, include_bytes!("fixtures/square.jpeg"))?;
+    fs::rename(&replacement, &renamed)?;
+    let blocked = tokio::select! {
+        reply = post(&site, FORM, &form) => reply,
+        _ = listener.accept() => panic!("stale enquiry reached SMTP"),
+    };
+    assert_eq!(blocked.0, 200);
+    assert!(blocked.2.contains("was not sent") && blocked.2.contains("Print?</textarea>"));
+    assert!(blocked.2.contains("Send without photo") && !blocked.2.contains(&key));
+    assert!(
+        enquiry_page(&site, &key)
+            .await
+            .contains("Send without photo")
+    );
     refresh()?;
     let blocked = post(&site, FORM, &form).await;
     assert!(blocked.2.contains("was not sent") && blocked.2.contains("Print?</textarea>"));
@@ -545,6 +572,11 @@ async fn invalid_references_never_send_or_consume_quota_and_json_ignores_photo()
     let data = json!({"name":"Sam","email":"visitor@example.org","message":"Print?","photo":key});
     let (_, mail) = exchange(&site, &listener, API, &data.to_string(), false).await;
     assert_body(&mail, "Print?");
+    let ordinary = parse_mail(mail.as_bytes()).expect("JSON mail");
+    assert_eq!(
+        ordinary.headers.get_first_value("Subject").as_deref(),
+        Some("New message from Sam via your portfolio")
+    );
 }
 
 #[tokio::test]

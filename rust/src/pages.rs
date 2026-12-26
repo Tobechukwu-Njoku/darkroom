@@ -57,6 +57,22 @@ struct Pages {
 }
 
 impl Pages {
+    // Discovery can lag behind a rename or overwrite. Check the same open
+    // descriptor and stamp as the viewer, using only this snapshot's path.
+    async fn enquiry_photo(&self, key: &str) -> Option<(&String, &PublishedPhoto)> {
+        let entry = self.published.get_key_value(key)?;
+        let file = &entry.1.file;
+        if placeholders::by_path(file).is_some() {
+            return Some(entry);
+        }
+        let path = photos::image_route(&format!("/{file}")).into_path()?;
+        let library = self.photos.clone();
+        tokio::task::spawn_blocking(move || library.source_is_current(&path))
+            .await
+            .ok()?
+            .then_some(entry)
+    }
+
     fn render(
         content: Content,
         year: i32,
@@ -180,21 +196,23 @@ impl AppState {
         })
     }
 
-    pub(crate) fn published_photo(&self, key: &str) -> Option<PublishedPhoto> {
-        self.pages.load().published.get(key).cloned()
+    pub(crate) async fn published_photo(&self, key: &str) -> Option<PublishedPhoto> {
+        let pages = self.pages.load_full();
+        let (_, photo) = pages.enquiry_photo(key).await?;
+        Some(photo.clone())
     }
 
-    pub(crate) fn contact_form(
+    pub(crate) async fn contact_form(
         &self,
         fields: &crate::contact::Fields,
         invalid: [bool; 3],
         message: Option<&str>,
     ) -> String {
-        let pages = self.pages.load();
-        let photo = fields
-            .photo
-            .as_ref()
-            .and_then(|key| pages.published.get_key_value(key));
+        let pages = self.pages.load_full();
+        let photo = match &fields.photo {
+            Some(key) => pages.enquiry_photo(key).await,
+            None => None,
+        };
         Site::new(&pages.model, pages.year)
             .contact_form(fields, invalid, message, photo)
             .into_string()
@@ -370,7 +388,8 @@ pub(crate) async fn dispatch(State(state): State<AppState>, request: Request) ->
         crate::contact::handle(&state, request, api).await
     } else if form
         && matches!(*request.method(), Method::GET | Method::HEAD)
-        && let Some(response) = crate::contact::enquiry(&state, &request)
+        && let Some(response) =
+            crate::contact::enquiry(&state, request.uri(), request.method()).await
     {
         response
     } else {

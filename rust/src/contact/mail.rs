@@ -67,6 +67,11 @@ impl Mailer {
             ..
         } = fields;
         let site = &self.site;
+        let subject = if photo.is_some() {
+            "Photo enquiry"
+        } else {
+            "New message"
+        };
         let reference = photo.map_or_else(String::new, |photo| {
             format!("Photo enquiry: {}\nFile: {}\n\n", photo.link, photo.file)
         });
@@ -74,7 +79,7 @@ impl Mailer {
             .from(Mailbox::new(Some(one_line(&format!("{site} · Portfolio"))), self.from.clone()))
             .to(Mailbox::new(None, self.to.clone()))
             .reply_to(Mailbox::new(Some(one_line(name)), reply))
-            .subject(one_line(&format!("New message from {name} via your portfolio")))
+            .subject(one_line(&format!("{subject} from {name} via your portfolio")))
             .message_id(None)
             .header(ContentType::TEXT_PLAIN)
             .header(ContentTransferEncoding::Base64)

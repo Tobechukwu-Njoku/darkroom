@@ -8,7 +8,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use axum::{
     body::Bytes,
     extract::{ConnectInfo, FromRequest, Request},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     response::{Html, IntoResponse, Redirect, Response},
 };
 use lettre::Address;
@@ -230,11 +230,13 @@ impl Contact {
         if fields.honeypot {
             return Ok(());
         }
-        let photo = fields
-            .photo
-            .as_deref()
-            .map(|key| state.published_photo(key).ok_or(Failure::MissingPhoto))
-            .transpose()?;
+        let photo = match &fields.photo {
+            Some(key) => {
+                let photo = state.published_photo(key).await;
+                Some(photo.ok_or(Failure::MissingPhoto)?)
+            }
+            None => None,
+        };
         let reply = fields.validate()?;
         let ip = match (&self.proxies, peer) {
             (Some(proxies), Some(peer)) => proxies.client(peer, headers),
@@ -251,17 +253,17 @@ impl Contact {
     }
 }
 
-pub(crate) fn enquiry(state: &AppState, request: &Request) -> Option<Response> {
+pub(crate) async fn enquiry(state: &AppState, uri: &Uri, method: &Method) -> Option<Response> {
     let mut fields = Fields::default();
-    for (key, value) in url::form_urlencoded::parse(request.uri().query()?.as_bytes()) {
+    for (key, value) in url::form_urlencoded::parse(uri.query()?.as_bytes()) {
         if key == "photo" {
             fields.set_photo(value);
         }
     }
     fields.photo.as_ref()?;
-    let html = state.contact_form(&fields, [false; 3], None);
+    let html = state.contact_form(&fields, [false; 3], None).await;
     let length = html.len();
-    let body = if request.method() == Method::HEAD {
+    let body = if method == Method::HEAD {
         String::new()
     } else {
         html
@@ -324,7 +326,8 @@ pub(crate) async fn handle(state: &AppState, mut request: Request, api: bool) ->
         } else {
             [false; 3]
         };
-        Html(state.contact_form(&fields, invalid, Some(error.detail().1))).into_response()
+        let message = Some(error.detail().1);
+        Html(state.contact_form(&fields, invalid, message).await).into_response()
     } else {
         Redirect::to("/thanks").into_response()
     };

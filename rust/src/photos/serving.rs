@@ -135,12 +135,22 @@ impl Library {
     pub(crate) fn contains(&self, path: &str) -> bool {
         self.photos.contains_key(path)
     }
-    fn select(&self, path: &str, query: &str) -> Option<Selected> {
+
+    fn open_source(&self, path: &str) -> Option<(File, Stamp, Option<&Photo>)> {
         let file = files::source(&self.root, path).ok()?;
         let stamp = Stamp::read(&file).ok()?;
         // A direct link can arrive before the debounce timer fires. Never
         // serve stale derivatives or return 304 for the previous occupant.
         let published = self.photos.get(path).filter(|photo| photo.source == stamp);
+        Some((file, stamp, published))
+    }
+
+    pub(crate) fn source_is_current(&self, path: &str) -> bool {
+        matches!(self.open_source(path), Some((_, _, Some(_))))
+    }
+
+    fn select(&self, path: &str, query: &str) -> Option<Selected> {
+        let (file, stamp, published) = self.open_source(path)?;
         // A stale page can request the previous occupant before or after
         // discovery catches up. Check the appended ID before any fallback,
         // including when a curated URL already contained a query.
