@@ -89,9 +89,12 @@ async function check(browser, layout, width, javaScriptEnabled) {
     await page.keyboard.press('Tab');
     const tile = page.locator('#tile-1:focus-visible');
     await tile.waitFor({ timeout: 5000 });
+    const href = await tile.getAttribute('href');
     const { x, y } = await tile.boundingBox();
     await page.mouse.click(x + 1, y + 1);
-    await page.locator('#shot-1:target').waitFor({ timeout: 5000 });
+    const shot = page.locator('.shot:target');
+    await shot.waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal('#' + await shot.getAttribute('id'), href);
   }
   if (layout === 'landscape' && width === 390) await checkViewer(page);
   await page.close();
