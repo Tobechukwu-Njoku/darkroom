@@ -220,7 +220,7 @@ pub(super) fn render(photos: &[Photo], layout: &str) -> Html {
         Some(spread(book, row, matches!(choice, Spread::Stack), gap))
     });
     html! {
-        div.book.people[book==Book::People].landscape[book==Book::Landscape].urban[book==Book::Urban] style={"--gap:" (gap) "px"} {
+        div.book.featured[book==Book::Featured].people[book==Book::People].landscape[book==Book::Landscape].urban[book==Book::Urban] style={"--gap:" (gap) "px"} {
             @for line in lines { (line) }
         }
     }

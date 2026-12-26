@@ -19,6 +19,7 @@ async function checkViewer(page) {
   const shot = page.locator('.shot:target');
   await shot.locator('picture source').first().waitFor({ state: 'attached' });
   await shot.locator('img').waitFor();
+  assert.equal(await shot.locator('img').evaluate(img => getComputedStyle(img).borderRadius), '0px');
   const { dx, dy, fits, x, y } = await shot.evaluate(el => {
     const img = el.querySelector('img');
     const box = img.getBoundingClientRect();
@@ -47,6 +48,14 @@ async function check(browser, layout, width, javaScriptEnabled) {
   const requests = [];
   page.on('request', request => requests.push(request.url()));
   await page.goto(new URL('/' + layout, process.argv[2]).href);
+  const radii = await page.locator('.frame img').evaluateAll(images =>
+    images.map(img => getComputedStyle(img).borderRadius));
+  if (layout === 'featured') {
+    assert.equal(radii[0], width < 700 ? '10px' : '18px');
+  } else {
+    const radius = layout === 'film' ? '0px' : width < 700 ? '10px' : '14px';
+    assert(radii.every(value => value === radius), layout + ' corners');
+  }
   const { src, expected } = await page.evaluate(() => {
     const hints = [...document.querySelectorAll('link[as=image]')].filter(h => matchMedia(h.media).matches);
     if (hints.length !== 1) throw Error('Expected one matching preload');
@@ -73,6 +82,20 @@ async function check(browser, layout, width, javaScriptEnabled) {
   });
   assert.equal(src, expected);
   assert.deepEqual(requests.filter(url => new URL(url).pathname === new URL(src).pathname), [src]);
+  if (layout === 'featured' && width === 390) {
+    // A rounded focus ring on the link can exclude its corners from hit testing.
+    await page.locator('.skip').focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    const tile = page.locator('#tile-1:focus-visible');
+    await tile.waitFor({ timeout: 5000 });
+    const href = await tile.getAttribute('href');
+    const { x, y } = await tile.boundingBox();
+    await page.mouse.click(x + 1, y + 1);
+    const shot = page.locator('.shot:target');
+    await shot.waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal('#' + await shot.getAttribute('id'), href);
+  }
   if (layout === 'landscape' && width === 390) await checkViewer(page);
   await page.close();
 }

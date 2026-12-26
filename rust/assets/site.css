@@ -363,8 +363,8 @@ body:has(:popover-open) { overflow: hidden; }
 
 .ph { position: relative; min-width: 0; margin: 0; }
 .frame { display: block; position: relative; }
-.frame:focus-visible { outline-offset: -4px; box-shadow: 0 0 0 3px #060608; z-index: 1; }
-.frame img { width: 100%; height: auto; aspect-ratio: var(--r); object-fit: contain; border-radius: 2px; }
+.frame:focus-visible { border-radius: 0; outline-offset: -4px; box-shadow: 0 0 0 3px #060608; z-index: 1; }
+.frame img { width: 100%; height: auto; aspect-ratio: var(--r); object-fit: contain; }
 .ph__tag {
   position: absolute;
   top: 4%;
@@ -398,12 +398,20 @@ figcaption { font-size: 13px; text-align: center; margin: 14px auto 0; color: va
   gap: var(--gap);
 }
 .book .ph { width: var(--column); overflow-wrap: anywhere; }
-.book img { border-radius: 0; }
+.book img {
+  border-radius: 14px;
+  corner-shape: squircle;
+}
+@media (width >= 700px) {
+  .book.featured .ph:only-child img,
+  .book.featured .stack .ph:first-child img { border-radius: 18px; }
+}
 .book .stack { display: grid; grid-template-columns: var(--left) 1fr; }
 .book .stack .ph { width: 100%; }
 .book .stack .ph:first-child { grid-row: span 2; }
 .book.urban .accent { margin-block: clamp(18px, 3vw, 48px); }
 @media (width < 700px) {
+  .book img { border-radius: 10px; }
   .book .line { display: contents; }
   .book .line .ph { width: min(100%, 82svh * var(--r)); margin-inline: auto; }
   .book.urban .accent .ph { margin-block: 16px; }
@@ -414,7 +422,7 @@ figcaption { font-size: 13px; text-align: center; margin: 14px auto 0; color: va
 .strip { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space); --space: clamp(12px,1.65vw,28px); --n: var(--desk); }
 .strip .ph { flex: 0 0 calc((100% - (var(--n) - 1) * var(--space))/var(--n)); }
 .strip .frame { aspect-ratio: 1.36; background: #19191b; padding: 6.25%; border: 1px solid #ffffff17; }
-.strip img { height: 100%; border-radius: 0; }
+.strip img { height: 100%; }
 .num { display: block; font: 11px/1.4 monospace; color: #c5bdb3; letter-spacing: .12em; margin-top: 7px; }
 .print { width: min(69%,73svh * var(--r),1080px); margin: clamp(68px,10vw,180px) auto; }
 .print img { box-shadow: 0 20px 45px #0007; }
