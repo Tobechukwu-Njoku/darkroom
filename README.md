@@ -329,9 +329,11 @@ available when you send, Darkroom keeps the draft and lets you choose
 Photo enquiries use the same mail settings and limits as ordinary messages.
 There are no IDs to set up. Look for **Photo enquiry from** at the start of
 the email subject. Only a verified enquiry gets that prefix. A visitor can
-type anything in the message itself. The email includes the current file path and a
-link starting with the gallery path, such as `/urban#photo-…`. To view it,
-paste that path after your site’s domain. The JSON API is unchanged.
+type anything in the message itself. The email includes the current file path.
+Set `PUBLIC_URL` to your site’s address to get a full link that opens the exact
+photo, such as `https://photos.example/urban#photo-…`. If the address is missing
+or invalid, the email gives a relative path such as `/urban#photo-…`. Append
+that path to your site’s address to open the photo. The JSON API is unchanged.
 
 You can add photos, renumber files in the same gallery (for example, rename
 `01-heron.jpg` to `03-heron.jpg`) and rebuild the image cache without changing
@@ -354,8 +356,10 @@ across galleries, open a photo in a new tab, remove individual photos or
 choose **Clear all**. No setup is needed when adding files to folders.
 
 Choose **Enquire about favourites** to send one message about the whole list.
-Only **Send** submits the selection. The usual message limits apply once per
-enquiry. The separate **Enquire** link still asks about just the photo on screen.
+Only **Send** submits the selection. The email lists each photo’s current file
+path and viewer link, using `PUBLIC_URL` when configured and valid. The usual
+message limits apply once per enquiry. The separate **Enquire** link still
+asks about just the photo on screen.
 If any selected photo is unavailable, nothing is sent. Review the remaining
 photos alongside your draft before sending again, or send a general message
 if none remain. Sending a message leaves your local list intact.
@@ -368,8 +372,9 @@ original. Clear the list on shared devices. Clearing site data also removes
 the list, and private browsing may discard it when the session ends.
 
 Pages with a viewer allow the two bundled scripts by their exact content
-hashes alongside the browser's speculation rules. If scripts or storage are blocked, you can still
-browse, share photo links and send ordinary or single-photo enquiries.
+hashes alongside the browser's speculation rules. If scripts or storage are
+blocked, you can still browse, share photo links and send ordinary or
+single-photo enquiries.
 
 ### Rollback
 
