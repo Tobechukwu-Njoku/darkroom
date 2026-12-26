@@ -1,5 +1,9 @@
 //! All successful static routes, including aliases, live in one immutable snapshot.
-use std::{collections::HashMap, io, sync::Arc};
+use std::{
+    collections::HashMap,
+    io,
+    sync::{Arc, LazyLock},
+};
 
 use arc_swap::ArcSwap;
 use axum::{
@@ -108,10 +112,8 @@ impl Pages {
     ) -> io::Result<Self> {
         let mut routes = HashMap::new();
         let cached = |path: &str| previous.and_then(|old| old.routes.get(path));
-        photos.listings(
-            &mut routes,
-            previous.map(|old| (old.photos.as_ref(), &old.routes)),
-        )?;
+        let old_listings = previous.map(|old| (old.photos.as_ref(), &old.routes));
+        photos.listings(&mut routes, old_listings)?;
         let site = Site::new(&content.model, year, &public_url, &appearance);
         let page = |path: &str, html: maud::Html| {
             Resource::refresh_text(cached(path), HTML, "no-cache", html.into_string().into())
@@ -121,7 +123,9 @@ impl Pages {
             let id = category["id"].as_str().expect("validated gallery");
             let path = format!("/{id}");
             let mut entries = PhotoIndex::new();
-            let resource = page(&path, site.gallery(index, category, &mut entries))?;
+            let mut resource = page(&path, site.gallery(index, category, &mut entries))?;
+            // Shared photos and gallery aliases clone this resource and its policy.
+            resource.csp = crate::templates::has_viewer(category).then_some(&GALLERY_CSP);
             if public_url.configured() {
                 Self::share_routes(&site, &resource, &entries, &mut routes);
             }
@@ -259,10 +263,14 @@ impl AppState {
         })
     }
 
-    pub(crate) async fn published_photo(&self, key: &str) -> Option<PublishedPhoto> {
+    pub(crate) async fn published_photos(&self, keys: &[String]) -> Option<Vec<PublishedPhoto>> {
         let pages = self.pages.load_full();
-        let (_, photo) = pages.enquiry_photo(key).await?;
-        Some(photo.clone())
+        let mut photos = Vec::with_capacity(keys.len());
+        for key in keys {
+            let (_, photo) = pages.enquiry_photo(key).await?;
+            photos.push(photo.clone());
+        }
+        Some(photos)
     }
 
     pub(crate) async fn contact_form(
@@ -272,17 +280,19 @@ impl AppState {
         message: Option<&str>,
     ) -> String {
         let pages = self.pages.load_full();
-        let photo = match &fields.photo {
-            Some(key) => pages.enquiry_photo(key).await,
-            None => None,
-        };
+        let mut photos = Vec::new();
+        for key in fields.selection.keys() {
+            if let Some(entry) = pages.enquiry_photo(key).await {
+                photos.push(entry);
+            }
+        }
         Site::new(
             &pages.model,
             pages.year,
             &pages.public_url,
             &pages.appearance,
         )
-        .contact_form(fields, invalid, message, photo)
+        .contact_form(fields, invalid, message, &photos)
         .into_string()
     }
 
@@ -450,7 +460,17 @@ impl AppState {
     }
 }
 
-const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules' 'sha256-L0Z/nFwduOPTPCubysL0PUH46EsXdAmyHHzz5SYrSDY='; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+// For each of zoom.js and favourites.js: openssl dgst -sha256 -binary assets/FILE | openssl base64
+static GALLERY_CSP: LazyLock<HeaderValue> = LazyLock::new(|| {
+    CSP.replace(
+        "script-src",
+        "script-src 'sha256-EWnecxPwFtYHrksMN6fYNGlmgo7Q8eHmQP30LS8k2kA=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8='",
+    )
+    .parse()
+    .expect("gallery policy")
+});
 
 pub(crate) async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
     let api = request.uri().path() == "/api/contact";
@@ -527,10 +547,9 @@ async fn serve_static(state: &AppState, request: Request) -> Response {
 }
 
 fn add_headers(headers: &mut axum::http::HeaderMap, hsts: bool) {
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CSP),
-    );
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(CSP));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

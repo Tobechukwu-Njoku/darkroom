@@ -2,8 +2,8 @@
 
 Darkroom serves a photography portfolio from a folder of photos. One Rust binary renders
 six gallery layouts, a photo viewer, About and Contact pages. Browsing, sharing and
-contact work with JavaScript disabled. Gallery pages include a bundled, hash-authorised
-zoom control and the site uses browser speculation rules as JSON.
+contact work with JavaScript disabled. Zoom and favourites use bundled scripts.
+Favourites also need browser storage.
 Fonts, styles and placeholder images ship with the site.
 
 Run one container per portfolio. If you're coming from the Node image, read
@@ -444,8 +444,9 @@ available when you send, Darkroom keeps the draft and lets you choose
 
 Photo enquiries use the same mail settings and limits as ordinary messages.
 There are no IDs to set up. Look for **Photo enquiry from** at the start of
-the email subject. Only a verified enquiry gets that prefix. A visitor can
-type anything in the message itself. The email includes the current file path.
+the email subject. Only a verified enquiry gets that prefix. For both single
+photos and favourites, the verified links and file paths appear above the
+first `--- Visitor message ---` line. The visitor’s text starts below it.
 Set `PUBLIC_URL` to your site’s address to get a full link that opens the exact
 photo, such as `https://photos.example/urban#photo-…`. If the address is missing
 or invalid, the email gives a relative path such as `/urban#photo-…`. Append
@@ -464,6 +465,36 @@ If you remove a photo, its `/photo/…` share link returns 404. A link like
 gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
 a gallery while another still has photos can make its URL return 404.
 Older links like `/urban#shot-2` still open the photo currently in that position.
+
+### Favourites
+
+Open a photo and choose the heart to save it. Choose it again to remove it.
+The heart in the gallery header opens **Favourites**. Review up to 20 photos
+across galleries, open a photo in a new tab, remove individual photos or
+choose **Clear all**. Screen readers announce each favourite’s position in
+the list so matching descriptions are easier to tell apart. No setup is
+needed when adding files to folders.
+
+Choose **Enquire about favourites** to send one message about the whole list.
+Only **Send** submits the selection. The email lists each photo’s current file
+path and viewer link, using `PUBLIC_URL` when configured and valid. The usual
+message limits apply once per enquiry. The separate **Enquire** link still
+asks about just the photo on screen.
+If any selected photo is unavailable, nothing is sent. Review the remaining
+photos alongside your draft before sending again, or send a general message
+if none remain. Sending a message leaves your local list intact.
+
+Favourites belong to this site in this browser. There is no account, tracking
+or sync across devices. The browser saves photo references, labels and small
+previews made from already loaded images in local storage. If a preview can't
+be made, the link still works. Previews can outlive a removed or replaced
+original. Clear the list on shared devices. Clearing site data also removes
+the list, and private browsing may discard it when the session ends.
+
+Pages with a viewer allow the two bundled scripts by their exact content
+hashes alongside the browser's speculation rules. If scripts or storage are
+blocked, you can still browse, share photo links and send ordinary or
+single-photo enquiries.
 
 ### Rollback
 

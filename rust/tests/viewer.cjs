@@ -4,6 +4,7 @@
 // cargo test --locked --test metadata viewer_exif_browsers -- --ignored
 // Exercise the fallback with scripting disabled as well as normal pages.
 const assert = require('node:assert/strict');
+const favourites = require('./favourites.cjs');
 const { chromium, firefox, webkit } = require('playwright');
 const shot = n => '.shot:has(> #shot-' + n + ')';
 const previews = process.argv.includes('--previews');
@@ -120,9 +121,9 @@ async function checkLetterbox(browser) {
 
 // A swipe changes the visible controls without changing :target. Activate
 // the link on that slide and then follow the copied URL in a fresh document.
-async function checkSwipe(browser, enquire) {
+async function checkSwipe(browser, action) {
   const page = await browser.newPage({
-    viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, javaScriptEnabled: false,
+    viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, javaScriptEnabled: action === 'favourite',
   });
   page.setDefaultTimeout(5000);
   try {
@@ -153,7 +154,26 @@ async function checkSwipe(browser, enquire) {
     assert(await snapped(), 'Swipe did not reveal the second photo link');
     assert.equal(page.url(), start);
     const expected = new URL(await page.locator('#tile-2').getAttribute('href'), start).href;
-    if (enquire) {
+    if (action === 'favourite') {
+      const heart = page.locator(shot(2) + ' .favourite');
+      const box = await heart.boundingBox();
+      const enquire = await page.locator(shot(2) + ' .enquire').boundingBox();
+      const close = await page.locator(shot(2) + ' .close').boundingBox();
+      assert(box.width === 44 && box.height === 44 && box.x > enquire.x + enquire.width && box.x + 44 < close.x);
+      const zoom = page.locator(shot(2) + ' .zoom');
+      await zoom.tap();
+      await page.locator(shot(2) + '.magnified').waitFor();
+      await page.touchscreen.tap(box.x + 22, box.y + 22);
+      assert.equal(await heart.getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator(shot(1) + ' .favourite').getAttribute('aria-pressed'), 'false');
+      await zoom.tap();
+      await page.locator(shot(2) + ' .close').tap();
+      await page.locator('#tile-2:focus').waitFor();
+      await page.locator('#show-favourites').tap();
+      assert.equal(await page.locator('#favourites li a').getAttribute('href'), '/urban' + new URL(expected).hash);
+      return;
+    }
+    if (action === 'enquire') {
       const box = await page.locator(shot(2) + ' .enquire').boundingBox();
       const close = await page.locator(shot(2) + ' .close').boundingBox();
       assert(box.x > 0 && box.width >= 44 && box.height === 44 && box.x + box.width < close.x);
@@ -169,6 +189,36 @@ async function checkSwipe(browser, enquire) {
     await page.goto(shared);
     await page.locator(shot(2) + ':target .close').tap();
     await page.locator('#tile-2:focus').waitFor();
+  } finally {
+    await page.close();
+  }
+}
+
+// Messaging apps may drop the fragment. The autofocus slide still owns
+// the heart and the enquiry, and the saved link uses the stable gallery URL.
+async function checkShared(browser) {
+  const page = await browser.newPage({ viewport: { width: 320, height: 568 }, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  try {
+    const gallery = new URL('/urban', process.argv[2]);
+    await page.goto(gallery.href);
+    const fragment = await page.locator('#tile-5').getAttribute('href');
+    const shared = new URL(permalink(fragment), gallery);
+    await page.goto(shared.origin + shared.pathname);
+    const slide = page.locator(shot(5) + '[autofocus]');
+    await slide.locator('.zoom:enabled').tap();
+    await page.locator(shot(5) + '.magnified').waitFor();
+    await slide.locator('.favourite').tap();
+    assert.equal(await slide.locator('.favourite').getAttribute('aria-pressed'), 'true');
+    assert.equal(await slide.locator('.permalink').getAttribute('href'), permalink(fragment));
+    await slide.locator('.close').tap();
+    await page.locator('#show-favourites').tap();
+    assert.equal(await page.locator('#favourites li a').getAttribute('href'), '/urban' + fragment);
+    await page.goto('about:blank');
+    await page.goto(shared.href);
+    await slide.locator('.favourite[aria-pressed=true]').waitFor();
+    await slide.locator('.enquire').tap();
+    await checkEnquiry(page, gallery.href + fragment);
   } finally {
     await page.close();
   }
@@ -255,6 +305,7 @@ async function check(page, width) {
   };
 
   await page.goto(new URL('/urban', process.argv[2]).href);
+  assert.equal(await page.locator('#show-favourites:visible, .favourite:visible').count(), 0);
   assert.equal(await page.locator('.zoom').count(), 0);
   if (width === 1440) {
     for (const panel of ['about', 'contact']) {
@@ -349,9 +400,12 @@ async function check(page, width) {
     const browser = await engine.launch();
     try {
       if (engine === chromium) {
-        await checkSwipe(browser, false);
-        await checkSwipe(browser, true);
+        await checkSwipe(browser, 'link');
+        await checkSwipe(browser, 'enquire');
+        await checkSwipe(browser, 'favourite');
       }
+      await favourites(browser, process.argv[2], process.argv.includes('--exif'));
+      if (previews) await checkShared(browser);
       if (engine !== firefox) await checkLetterbox(browser);
       for (const width of [390, 1440]) {
         const page = await browser.newPage({

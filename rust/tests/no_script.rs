@@ -1,4 +1,4 @@
-//! Permit only the bundled viewer enhancement and declarative speculation rules.
+//! Permit only the two bundled viewer enhancements and declarative speculation rules.
 //!
 //! The markup is parsed by `html5ever` (a dev-dependency only), the same tree builder Servo uses, so the
 //! check sees the document a browser builds: insertion modes, raw-text elements (`<style>`, `<textarea>`,
@@ -9,7 +9,7 @@
 //!
 //! The rules, all from the parsed tree:
 //!
-//! - At most one attribute-free HTML script matching the bundled zoom script byte for byte.
+//! - One copy at most of each bundled viewer script, byte for byte and without attributes.
 //! - At most one HTML script with only `type="speculationrules"` and a JSON object body.
 //! - `<iframe>`, `<frame>`, `<object>`, `<embed>`, `<applet>` — each can load a document that runs script.
 //! - Any `on…` attribute.
@@ -72,8 +72,10 @@ const FREE_TEXT_ATTRS: &[&str] = &[
 struct Scripts {
     rules: usize,
     zoom: usize,
+    favourites: usize,
 }
 
+const FAVOURITES: &str = include_str!("../assets/favourites.js");
 const ZOOM: &str = include_str!("../assets/zoom.js");
 
 /// Every violation in `src`, empty when it is clean.
@@ -94,10 +96,25 @@ fn violations(src: &str) -> Vec<String> {
     let mut scripts = Scripts::default();
     walk(&dom.document, &mut found, &mut scripts);
 
-    if scripts.rules > 1 || scripts.zoom > 1 {
+    if scripts.rules > 1 || scripts.zoom > 1 || scripts.favourites > 1 {
         found.push("duplicate script block".into());
     }
     found
+}
+
+#[test]
+fn favourites_exception_is_exact_and_unique() {
+    let source = FAVOURITES;
+    let script = format!("<script>{source}</script>");
+    assert_eq!(violations(&script), Vec::<String>::new());
+    for invalid in [
+        script.repeat(2),
+        format!("<script>{source}alert(1)</script>"),
+        format!("<script src=/other>{source}</script>"),
+        format!("<svg>{script}</svg>"),
+    ] {
+        assert_ne!(violations(&invalid), Vec::<String>::new());
+    }
 }
 
 /// Why this `script` element is not the one allowed Speculation Rules block, or `None` when it is.
@@ -154,8 +171,12 @@ fn walk(node: &Handle, found: &mut Vec<String>, scripts: &mut Scripts) {
         let attrs = attrs.borrow();
 
         if local == "script" {
-            if name.ns == html5ever::ns!(html) && attrs.is_empty() && text_of(node) == ZOOM {
-                scripts.zoom += 1;
+            if name.ns == html5ever::ns!(html) && attrs.is_empty() {
+                match text_of(node).as_str() {
+                    ZOOM => scripts.zoom += 1,
+                    FAVOURITES => scripts.favourites += 1,
+                    _ => found.push("unexpected inline script".into()),
+                }
             } else if let Some(why) = script_violation(node, name, &attrs) {
                 found.push(why);
             } else {

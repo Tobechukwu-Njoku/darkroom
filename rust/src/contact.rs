@@ -21,6 +21,8 @@ pub(crate) use limit::Proxies;
 use mail::Mailer;
 
 pub(crate) const MAX_UNITS: usize = 20_000;
+pub(crate) const MAX_FAVOURITES: usize = 20;
+pub(crate) const MAX_KEY: usize = 320;
 
 pub(crate) struct Contact {
     proxies: Option<Proxies>,
@@ -73,20 +75,51 @@ pub(crate) struct Fields {
     pub name: String,
     pub email: String,
     pub message: String,
-    pub photo: Option<String>,
+    pub selection: Selection,
     honeypot: bool,
 }
 
-impl Fields {
-    // Empty and repeated keys must fail lookup, never select one by order.
-    fn set_photo(&mut self, key: Cow<'_, str>) {
-        self.photo = Some(if self.photo.is_some() {
-            String::new()
-        } else {
-            key.into_owned()
-        });
+#[derive(Clone, Default)]
+pub(crate) enum Selection {
+    #[default]
+    None,
+    Single(String),
+    Favourites(Vec<String>),
+    Invalid,
+}
+
+impl Selection {
+    // A repeated single, mixed forms or an overfull list must never fall
+    // through to a general message or send just a prefix of the selection.
+    fn add(&mut self, key: Cow<'_, str>, favourite: bool) {
+        if favourite && matches!(self, Self::None) {
+            *self = Self::Favourites(Vec::new());
+        }
+        match self {
+            Self::None => *self = Self::Single(key.into_owned()),
+            Self::Favourites(keys)
+                if favourite
+                    && keys.len() < MAX_FAVOURITES
+                    && !key.is_empty()
+                    && key.len() <= MAX_KEY
+                    && !keys.iter().any(|k| k == &key) =>
+            {
+                keys.push(key.into_owned());
+            }
+            _ => *self = Self::Invalid,
+        }
     }
 
+    pub(crate) fn keys(&self) -> &[String] {
+        match self {
+            Self::None | Self::Invalid => &[],
+            Self::Single(key) => std::slice::from_ref(key),
+            Self::Favourites(keys) => keys,
+        }
+    }
+}
+
+impl Fields {
     fn parse(body: &str, api: bool, headers: &HeaderMap) -> Option<Self> {
         // Axum already bounds wire bytes. Count the entire decoded form, including
         // separators and unknown fields. A '+' and its decoded space cost one unit.
@@ -126,7 +159,8 @@ impl Fields {
                     // Native textarea maxlength counts LF, but browsers submit CRLF.
                     "message" => fields.message = value.replace("\r\n", "\n").replace('\r', "\n"),
                     "company" => fields.honeypot |= !value.is_empty(),
-                    "photo" => fields.set_photo(value),
+                    "photo" => fields.selection.add(value, false),
+                    "favourite" => fields.selection.add(value, true),
                     _ => (),
                 }
             }
@@ -147,7 +181,7 @@ impl Fields {
             name: cut(&self.name, 100),
             email: cut(&self.email, 200),
             message: cut(&self.message, 5000),
-            photo: self.photo.clone(),
+            selection: self.selection.clone(),
             honeypot: self.honeypot,
         }
     }
@@ -230,13 +264,13 @@ impl Contact {
         if fields.honeypot {
             return Ok(());
         }
-        let photo = match &fields.photo {
-            Some(key) => {
-                let photo = state.published_photo(key).await;
-                Some(photo.ok_or(Failure::MissingPhoto)?)
-            }
-            None => None,
-        };
+        if matches!(fields.selection, Selection::Invalid) {
+            return Err(Failure::MissingPhoto);
+        }
+        let photos = state
+            .published_photos(fields.selection.keys())
+            .await
+            .ok_or(Failure::MissingPhoto)?;
         let reply = fields.validate()?;
         let ip = match (&self.proxies, peer) {
             (Some(proxies), Some(peer)) => proxies.client(peer, headers),
@@ -247,7 +281,7 @@ impl Contact {
             return Err(Failure::Limited);
         }
         match &self.mailer {
-            Ok(mailer) => mailer.send(fields, reply, photo.as_ref()).await,
+            Ok(mailer) => mailer.send(fields, reply, &photos).await,
             Err(error) => Err(*error),
         }
     }
@@ -257,10 +291,12 @@ pub(crate) async fn enquiry(state: &AppState, uri: &Uri, method: &Method) -> Opt
     let mut fields = Fields::default();
     for (key, value) in url::form_urlencoded::parse(uri.query()?.as_bytes()) {
         if key == "photo" {
-            fields.set_photo(value);
+            fields.selection.add(value, false);
         }
     }
-    fields.photo.as_ref()?;
+    if matches!(fields.selection, Selection::None) {
+        return None;
+    }
     let html = state.contact_form(&fields, [false; 3], None).await;
     let length = html.len();
     let body = if method == Method::HEAD {
@@ -340,6 +376,17 @@ pub(crate) async fn handle(state: &AppState, mut request: Request, api: bool) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn favourites_reject_overflow_instead_of_truncating() {
+        let mut selection = Selection::default();
+        for n in 0..MAX_FAVOURITES {
+            selection.add(Cow::Owned(n.to_string()), true);
+        }
+        assert_eq!(selection.keys().len(), MAX_FAVOURITES);
+        selection.add(Cow::Borrowed("one more"), true);
+        assert!(matches!(selection, Selection::Invalid));
+    }
 
     #[test]
     fn trim_then_slice_in_utf16_units_like_node() {

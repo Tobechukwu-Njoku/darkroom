@@ -53,6 +53,7 @@ impl Variant {
 pub(crate) struct Resource {
     mime: &'static str,
     pub(crate) cache: &'static str,
+    pub(crate) csp: Option<&'static HeaderValue>,
     identity: Variant,
     compressed: Option<[Variant; 2]>,
     chunks: Option<Box<[Bytes; 5]>>,
@@ -127,6 +128,7 @@ impl Resource {
         Self {
             mime,
             cache,
+            csp: None,
             compressed: None,
             chunks: None,
             identity: Variant::streamed(size, tag),
@@ -136,6 +138,7 @@ impl Resource {
         Self {
             mime,
             cache,
+            csp: None,
             identity: Variant::new(bytes, None),
             compressed: None,
             chunks: None,
@@ -257,6 +260,11 @@ impl Resource {
         let headers = response.headers_mut();
         headers.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(self.cache));
+        if status == StatusCode::OK
+            && let Some(csp) = self.csp
+        {
+            headers.insert(header::CONTENT_SECURITY_POLICY, csp.clone());
+        }
         headers.insert(header::ETAG, variant.tag.clone());
         // A 304 may only advertise the full selected length. Otherwise axum inserts zero.
         headers.insert(header::CONTENT_LENGTH, variant.length.clone());

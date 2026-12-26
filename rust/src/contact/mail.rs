@@ -69,7 +69,7 @@ impl Mailer {
         &self,
         fields: &Fields,
         reply: Address,
-        photo: Option<&PublishedPhoto>,
+        photos: &[PublishedPhoto],
     ) -> Result<Message, Failure> {
         let Fields {
             name,
@@ -78,12 +78,15 @@ impl Mailer {
             ..
         } = fields;
         let site = &self.site;
-        let subject = if photo.is_some() {
-            "Photo enquiry"
+        let (subject, boundary) = if photos.is_empty() {
+            ("New message", "")
         } else {
-            "New message"
+            ("Photo enquiry", "--- Visitor message ---\n")
         };
-        let reference = photo.map_or_else(String::new, |photo| self.photo_reference(photo));
+        let reference: String = photos
+            .iter()
+            .map(|photo| self.photo_reference(photo))
+            .collect();
         Message::builder()
             .from(Mailbox::new(Some(one_line(&format!("{site} · Portfolio"))), self.from.clone()))
             .to(Mailbox::new(None, self.to.clone()))
@@ -92,7 +95,7 @@ impl Mailer {
             .message_id(None)
             .header(ContentType::TEXT_PLAIN)
             .header(ContentTransferEncoding::Base64)
-            .body(format!("{reference}{message}\n\n— {name}\n{email}\n\nSent from the contact form on {site}'s portfolio. Reply to this email to answer {name} directly."))
+            .body(format!("{reference}{boundary}{message}\n\n— {name}\n{email}\n\nSent from the contact form on {site}'s portfolio. Reply to this email to answer {name} directly."))
             .map_err(|_| Failure::Delivery)
     }
 
@@ -100,11 +103,11 @@ impl Mailer {
         &self,
         fields: &Fields,
         reply: Address,
-        photo: Option<&PublishedPhoto>,
+        photos: &[PublishedPhoto],
     ) -> Result<(), Failure> {
         // Bound the entire exchange, including name resolution. SMTP diagnostics
         // may quote addresses, commands or credentials, so never forward them.
-        let message = self.message(fields, reply, photo)?;
+        let message = self.message(fields, reply, photos)?;
         tokio::time::timeout(TIMEOUT, self.transport.send(message))
             .await
             .map_err(|_| Failure::Delivery)?
