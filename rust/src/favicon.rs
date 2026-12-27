@@ -168,7 +168,9 @@ mod tests {
         std::fs::write(&path, &BUNDLED[..8]).expect("partial PNG");
         assert_eq!(loader.load(&path, &old), old);
         let first = loader.failure.load_full().expect("failure recorded");
-        assert!(first.message.contains(&path.display().to_string()));
+        assert!(first.message.contains("cannot use favicon.png"));
+        assert!(first.message.contains("Config folder"));
+        assert!(!first.message.contains(&dir.path().display().to_string()));
         assert_eq!(loader.load(&path, &old), old);
         assert!(Arc::ptr_eq(
             &first,
