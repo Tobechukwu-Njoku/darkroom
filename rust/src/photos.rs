@@ -3,6 +3,8 @@ mod avif;
 mod encode;
 pub(crate) use encode::Pipeline;
 mod files;
+mod galleries;
+pub(crate) use galleries::discover_galleries;
 mod inspection;
 mod manifest;
 mod metadata;
@@ -71,6 +73,11 @@ const IMAGE_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "avif", "gif"
 /// folder. Keeping it behind a trait is what lets every configuration test be hermetic — and it
 /// is why [`crate::router`] can be built with no photos at all.
 pub trait Photos: std::fmt::Debug + Send + Sync {
+    /// Nonempty top-level folders. The server only counts displayable photos.
+    fn gallery_folders(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The image file names in `folder` (a path relative to `PHOTOS_DIR`), in the order the site
     /// shows them. Anything unreadable is an empty folder, as it is in Node.
     fn images_in(&self, folder: &str) -> Vec<String>;
@@ -120,6 +127,20 @@ impl DirPhotos {
 }
 
 impl Photos for DirPhotos {
+    fn gallery_folders(&self) -> Vec<String> {
+        // Preliminary model for check and content-js. Rendering always uses
+        // the verified Library, including on the first request.
+        files::root(&self.root)
+            .and_then(|dir| files::visible(&dir, |_| {}))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(name, kind)| {
+                *kind == files::Entry::Directory && !self.images_in(name).is_empty()
+            })
+            .map(|(name, _)| name)
+            .collect()
+    }
+
     fn images_in(&self, folder: &str) -> Vec<String> {
         let Ok(entries) = files::root(&self.root)
             .and_then(|dir| files::open(&dir, folder, true))
@@ -183,6 +204,14 @@ impl FixedPhotos {
 }
 
 impl Photos for FixedPhotos {
+    fn gallery_folders(&self) -> Vec<String> {
+        self.folders
+            .iter()
+            .filter(|(name, files)| files::valid(name) && files.iter().any(|f| is_image(f)))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
     fn images_in(&self, folder: &str) -> Vec<String> {
         self.folders
             .iter()

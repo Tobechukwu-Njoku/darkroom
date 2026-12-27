@@ -223,6 +223,48 @@ async fn protected_home_and_navigation_follow_the_first_ready_gallery() -> io::R
 }
 
 #[tokio::test]
+async fn protected_auto_gallery_waits_for_a_marked_copy_and_keeps_its_folder() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "auto")
+        .set("PUBLIC_URL", "https://photos.example")
+        .set("PROTECT_ORIGINALS", "true")
+        .set("WATERMARK_POSITION", "center")
+        .set("WATERMARK_OPACITY", "100");
+    fs::create_dir(root.path().join("config"))?;
+    fs::write(
+        root.path().join("config/watermark.png"),
+        solid(12, 12, [255, 0, 0, 255]),
+    )?;
+    let path = "Iceland 2026/ice.png";
+    fs::create_dir_all(root.path().join("photos/Iceland 2026"))?;
+    fs::write(
+        root.path().join("photos").join(path),
+        solid(320, 240, [0, 0, 255, 255]),
+    )?;
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let library = Library::scan(&cfg, None, None)?;
+    let key = format!("Iceland-2026.photo-{}", library.photos[path].id);
+    let share = format!("/photo/{key}");
+    let original = "/images/Iceland%202026/ice.png?original";
+    for url in ["/Iceland-2026", original, &share] {
+        get(&app, url, StatusCode::NOT_FOUND).await;
+    }
+    job(&library, path, 400, "webp").run(&library)?;
+    state.refresh(&cfg, content, 2026)?;
+    let html = get(&app, &share, StatusCode::OK).await;
+    let html = String::from_utf8_lossy(&html);
+    assert!(html.contains(&format!("data-key=\"{key}\"")));
+    assert!(html.contains("images/Iceland%202026/ice.png?photo="));
+    let map = get(&app, "/sitemap.xml", StatusCode::OK).await;
+    assert!(String::from_utf8_lossy(&map).contains("ice.png?photo="));
+    check_mark(&get(&app, original, StatusCode::OK).await, 320);
+    Ok(())
+}
+
+#[tokio::test]
 async fn protected_small_webp_needs_its_own_marked_copy() -> io::Result<()> {
     let root = tempfile::tempdir()?;
     let mut env = Env::empty();

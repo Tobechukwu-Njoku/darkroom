@@ -50,6 +50,8 @@ impl std::fmt::Debug for Mail {
 /// treat it differently from "render these".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Galleries {
+    /// Publish top-level folders only when explicitly requested.
+    Auto,
     /// The ids to render, in order, duplicates kept.
     Selected(Vec<String>),
     /// `GALLERIES` was set to something that named no gallery that exists.
@@ -62,7 +64,7 @@ impl Galleries {
     pub fn ids(&self) -> &[String] {
         match self {
             Self::Selected(ids) => ids,
-            Self::NoneKnown => &[],
+            Self::Auto | Self::NoneKnown => &[],
         }
     }
 
@@ -170,8 +172,7 @@ pub struct Config {
     pub about_location: String,
     /// `ABOUT_PHOTO`, a path inside the photos folder; empty when unset.
     pub about_photo: String,
-    /// `GALLERIES`, already split, trimmed, lowercased and filtered to known ids, with the order
-    /// and any duplicates kept.
+    /// `GALLERIES`, either discovery or a filtered list in the requested order.
     pub galleries: Galleries,
     /// `GALLERIES` as it was read, trimmed — kept only so a warning can quote it.
     pub galleries_raw: String,
@@ -286,7 +287,9 @@ impl Config {
             about_bio: env.get("ABOUT_BIO", DEFAULT_BIO).to_owned(),
             about_location,
             about_photo: env.get_or_empty("ABOUT_PHOTO").to_owned(),
-            galleries: if requested.is_empty() {
+            galleries: if galleries_raw.eq_ignore_ascii_case("auto") {
+                Galleries::Auto
+            } else if requested.is_empty() {
                 Galleries::NoneKnown
             } else {
                 Galleries::Selected(requested)

@@ -310,13 +310,16 @@ impl AppState {
         supplied: Option<Content>,
     ) -> io::Result<Content> {
         // The startup model sees filenames before the cache is verified.
+        // Auto galleries must also exclude invalid or still-writing photos.
         // Resolve hidden galleries against the same marked copies as the tiles,
         // including on a warm start and a manual refresh.
+        let needs_inventory = cfg.galleries == crate::config::Galleries::Auto
+            || (!cfg.show_placeholders && photos.protected());
         let mut content = match supplied {
-            Some(content) if cfg.show_placeholders || !photos.protected() => content,
+            Some(content) if !needs_inventory => content,
             _ => content::load(cfg, photos).map_err(io::Error::other)?,
         };
-        photos.populate(&mut content.model);
+        photos.populate(&mut content.model, &content.folders);
         Ok(content)
     }
 

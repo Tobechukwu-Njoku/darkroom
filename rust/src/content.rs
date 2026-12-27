@@ -13,11 +13,11 @@
 //! placeholders by scanning folders in the browser, and the rewrite replaces them while rendering.
 //! `autoScanFolders` is kept in the JSON so the two serialisations match.
 
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 
 use serde_json::{Map, Value, json};
 
-use crate::config::{Config, SOCIAL_TYPES, social_url};
+use crate::config::{Config, Galleries, SOCIAL_TYPES, social_url};
 use crate::photos::Photos;
 
 /// `defaults.json`, embedded. The one copy both the galleries and their placeholder photos come
@@ -160,6 +160,8 @@ pub struct Content {
     pub model: Value,
     /// Warnings to log once, at startup.
     pub diagnostics: Vec<Diagnostic>,
+    /// Only discovery can associate a generated URL with a different on-disk name.
+    pub(crate) folders: HashMap<String, String>,
 }
 
 impl Content {
@@ -186,12 +188,10 @@ impl Content {
 ///
 /// [`ContentError`] when `content.json` exists and cannot be used.
 pub fn load(cfg: &Config, photos: &dyn Photos) -> Result<Content, ContentError> {
-    let mut content = build(cfg, photos);
-
     let override_path = cfg.content_json();
     let bytes = match crate::read_optional(&override_path) {
         Ok(Some(bytes)) => bytes,
-        Ok(None) => return Ok(content),
+        Ok(None) => return Ok(build(cfg, photos)),
         Err(source) => {
             return Err(ContentError::Unreadable {
                 path: override_path.display().to_string(),
@@ -208,6 +208,11 @@ pub fn load(cfg: &Config, photos: &dyn Photos) -> Result<Content, ContentError> 
     let Value::Object(fields) = parsed else {
         return Err(ContentError::NotAnObject { path });
     };
+    let allow_discovery = !fields.contains_key("categories")
+        && fields
+            .get("autoScanFolders")
+            .is_none_or(|flag| flag == true);
+    let mut content = generate(cfg, photos, allow_discovery);
     let Value::Object(model) = &mut content.model else {
         unreachable!("the generated model is always an object")
     };
@@ -235,6 +240,13 @@ fn require(
     } else {
         Err((field.into(), expected))
     }
+}
+
+pub(crate) fn reserved_gallery_id(id: &str) -> bool {
+    matches!(
+        id,
+        "about" | "contact" | "thanks" | "healthz" | "sitemap" | "images" | "api" | "assets"
+    )
 }
 
 fn validate_model(model: &Value) -> Result<(), InvalidField> {
@@ -284,17 +296,7 @@ fn validate_model(model: &Value) -> Result<(), InvalidField> {
                 && id
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-                && !matches!(
-                    id,
-                    "about"
-                        | "contact"
-                        | "thanks"
-                        | "healthz"
-                        | "sitemap"
-                        | "images"
-                        | "api"
-                        | "assets"
-                )
+                && !reserved_gallery_id(id)
                 && ids
                     .insert(id, category)
                     .is_none_or(|prior| prior == category),
@@ -350,15 +352,19 @@ fn validate_photo(photo: &Value, path: &str) -> Result<(), InvalidField> {
 /// The model `buildContent()` builds, with no override applied.
 #[must_use]
 pub fn build(cfg: &Config, photos: &dyn Photos) -> Content {
+    generate(cfg, photos, true)
+}
+
+fn generate(cfg: &Config, photos: &dyn Photos, allow_discovery: bool) -> Content {
     let mut diagnostics = Vec::new();
     let known = default_gallery_ids();
 
-    let ids: Vec<String> = if cfg.galleries.none_known() {
-        // Checklist item 13: Node leaves `categories` empty here and the page never renders.
+    if cfg.galleries.none_known() {
         diagnostics.push(Diagnostic::NoKnownGalleries(cfg.galleries_raw_display()));
-        known.iter().map(|id| (*id).to_owned()).collect()
-    } else {
-        cfg.galleries.ids().to_vec()
+    }
+    let ids = match &cfg.galleries {
+        Galleries::Selected(ids) => ids.clone(),
+        Galleries::Auto | Galleries::NoneKnown => known.into_iter().map(str::to_owned).collect(),
     };
 
     let by_id: Vec<(&str, &Value)> =
@@ -370,7 +376,7 @@ pub fn build(cfg: &Config, photos: &dyn Photos) -> Content {
                     .collect()
             });
 
-    let galleries: Vec<(Value, bool)> = ids
+    let mut categories: Vec<Value> = ids
         .iter()
         .filter_map(|id| {
             let def = by_id.iter().find(|(known, _)| known == id)?.1;
@@ -384,19 +390,28 @@ pub fn build(cfg: &Config, photos: &dyn Photos) -> Content {
                     fields.insert("tagline".to_owned(), Value::String(tagline));
                 }
             }
-            let has_photos = !photos.images_in(id).is_empty();
-            Some((category, has_photos))
+            Some(category)
         })
         .collect();
 
-    let mut categories: Vec<Value> = galleries
-        .iter()
-        .filter(|(_, has_photos)| cfg.show_placeholders || *has_photos)
-        .map(|(c, _)| c.clone())
-        .collect();
-    if categories.is_empty() {
-        diagnostics.push(Diagnostic::AllGalleriesEmpty);
-        categories = galleries.into_iter().map(|(c, _)| c).collect();
+    let mut folders = HashMap::new();
+    if allow_discovery && cfg.galleries == Galleries::Auto {
+        folders = crate::photos::discover_galleries(photos, &mut categories);
+    } else if !cfg.show_placeholders {
+        let visible: Vec<_> = categories
+            .iter()
+            .filter(|c| {
+                !photos
+                    .images_in(c["id"].as_str().expect("built-in id"))
+                    .is_empty()
+            })
+            .cloned()
+            .collect();
+        if visible.is_empty() {
+            diagnostics.push(Diagnostic::AllGalleriesEmpty);
+        } else {
+            categories = visible;
+        }
     }
 
     let mut about = Map::new();
@@ -426,6 +441,7 @@ pub fn build(cfg: &Config, photos: &dyn Photos) -> Content {
     Content {
         model: Value::Object(model),
         diagnostics,
+        folders,
     }
 }
 

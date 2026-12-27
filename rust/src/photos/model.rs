@@ -46,6 +46,22 @@ fn local_path(src: &str) -> ImageRoute {
 }
 
 impl Photos for Library {
+    fn gallery_folders(&self) -> Vec<String> {
+        self.directories
+            .iter()
+            .filter(|(folder, entries)| {
+                !folder.is_empty()
+                    && !folder.contains('/')
+                    && entries.iter().any(|(name, _)| {
+                        self.photos
+                            .get(&format!("{folder}/{name}"))
+                            .is_some_and(|photo| self.displayable(photo))
+                    })
+            })
+            .map(|(folder, _)| folder.clone())
+            .collect()
+    }
+
     fn images_in(&self, folder: &str) -> Vec<String> {
         let Some(entries) = self.directories.get(folder) else {
             return vec![];
@@ -137,7 +153,7 @@ impl Library {
         Ok(())
     }
 
-    pub(crate) fn populate(&self, model: &mut Value) {
+    pub(crate) fn populate(&self, model: &mut Value, folders: &HashMap<String, String>) {
         let auto = model["autoScanFolders"] == true;
         for category in model["categories"]
             .as_array_mut()
@@ -183,8 +199,9 @@ impl Library {
                 continue;
             }
             let mut found = vec![];
-            for name in self.images_in(&id) {
-                let path = format!("{id}/{name}");
+            let folder = folders.get(&id).unwrap_or(&id);
+            for name in self.images_in(folder) {
+                let path = format!("{folder}/{name}");
                 let photo = &self.photos[&path];
                 if !self.displayable(photo) || configured.contains(&path) {
                     continue;
@@ -439,7 +456,7 @@ mod tests {
                     ]}]
                 });
                 let mut rendered = source.clone();
-                library.populate(&mut rendered);
+                library.populate(&mut rendered, &HashMap::new());
                 let photos = rendered["categories"][0]["photos"]
                     .as_array()
                     .expect("photos");
@@ -495,7 +512,7 @@ mod tests {
                 "full":true,"feature":true,"isolate":true,"originalBytes":1
             }]}]
         });
-        library.populate(&mut model);
+        library.populate(&mut model, &HashMap::new());
         let photo = &model["categories"][0]["photos"][0];
         assert_eq!(photo["w"], 16);
         assert_eq!(photo["h"], 32);

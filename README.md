@@ -15,11 +15,16 @@ ghcr.io/tobechukwu-njoku/darkroom:latest     (linux/amd64, linux/arm64)
 
 ## Quick start
 
+Use a folder containing **only photos you want to share**. The command below
+turns on automatic galleries. Gallery settings control navigation and search
+listings. Files outside those galleries can still be served under `/images/`.
+
 ```bash
 mkdir -p photos config
 docker run -d --name portfolio -p 127.0.0.1:8080:8080 \
   -v "$PWD/photos:/photos:ro" -v "$PWD/config:/config:ro" \
   -v portfolio-cache:/app/.cache \
+  -e GALLERIES=auto \
   -e SITE_NAME="Ada Lovelace" \
   -e SITE_SLOGAN="Light, patience and a little luck" \
   -e ABOUT_CITY="London" -e ABOUT_COUNTRY="England" \
@@ -27,8 +32,8 @@ docker run -d --name portfolio -p 127.0.0.1:8080:8080 \
   ghcr.io/tobechukwu-njoku/darkroom:latest
 ```
 
-Open http://localhost:8080. Until you add photos, every gallery shows stand-in images marked
-"Placeholder".
+Open http://localhost:8080. Create a folder such as `photos/Wildlife` and put
+a photo inside. Darkroom replaces the demo galleries as soon as a gallery is ready.
 
 For **Unraid**, update the Darkroom image before applying the new template.
 Older images cannot start with `PROTECT_ORIGINALS=inherit`. Back up any existing
@@ -39,8 +44,10 @@ wget -O /boot/config/plugins/dockerMan/templates-user/my-Darkroom.xml \
   https://raw.githubusercontent.com/Tobechukwu-Njoku/darkroom/main/unraid/Darkroom.xml
 ```
 
-Select **Docker → Add Container → Darkroom**. Set **Var 01: Name**, check the **Photos** path
-and open **Advanced View** for more settings. The first choice in each dropdown is
+Select **Docker → Add Container → Darkroom**. Set **Var 01: Name** and check the **Photos** path.
+For automatic galleries, enter `auto` by itself in **Var 17: Galleries** once.
+Then add folders without changing any more settings.
+Open **Advanced View** for more settings. The first choice in each dropdown is
 the default. For appearance settings, `inherit` uses `/config/appearance.json`, then the
 built-in default. Keep **Protect originals** on `inherit` to follow the file. Choosing
 `false` makes originals public even if the file protects them. If you want custom
@@ -76,7 +83,40 @@ healthcheck:
 
 ## Photos
 
-Mount a folder at `/photos` with one subfolder per gallery, plus `about/` for your profile photo:
+### Automatic galleries
+
+With `GALLERIES=auto`, put photos directly inside each gallery folder.
+Darkroom updates the menu, covers and links when you add or remove folders.
+
+```
+photos/
+  Wildlife/fox.jpg
+  Street Photography/01-market.jpg
+  Iceland 2026/glacier.jpg
+  about/me.jpg
+```
+
+**Upgrading?** Existing sites keep their gallery list. To switch, review
+everything in your photos folder first. Set `GALLERIES` to `auto` alone
+(`GALLERIES: auto` in Compose) and recreate the container. A `categories`
+list in `content.json` takes precedence. Setting `autoScanFolders` to `false`
+also disables discovery.
+
+Built-in folders with photos keep their usual order, titles and layouts.
+Other folders follow in name order using the Featured layout. For example,
+`Street Photography` opens at `/Street-Photography`. Links keep the folder's
+case. Unicode, punctuation and long names get a stable suffix so similar
+names stay separate. Renaming a gallery folder changes its links.
+
+Darkroom skips empty folders, nested folders, symlinks, reserved page names,
+common system folders and names starting with `.`, `_`, `@`, `#` or `$`.
+Keep `about/` for your profile photo. With original protection on, a gallery
+appears once it has a marked copy ready.
+
+### Built-in galleries
+
+Leave `GALLERIES` unset to use these six galleries, or list the IDs you want
+in display order, for example `GALLERIES=film,urban`.
 
 ```
 photos/
@@ -90,7 +130,7 @@ photos/
 ```
 
 - Number photos to set their file-name order (`01-`, `02-`, …).
-- By default, real photos replace placeholders in each gallery. Set `SHOW_PLACEHOLDERS=false`
+- In a fixed list, real photos replace placeholders in each gallery. Set `SHOW_PLACEHOLDERS=false`
   to hide empty galleries. If all are empty, placeholders keep the site visible.
 - The site map (`/sitemap`) shows your galleries in order. Darkroom picks the landscape
   photo that best fits a 3:2 cover, using file order to break ties. With no landscape
@@ -393,10 +433,10 @@ fallback fonts for missing characters.
 | `ABOUT_PHOTO` | first image in `about/` | Profile photo, as a path inside `/photos` |
 | `SOCIAL_INSTAGRAM`, `SOCIAL_X`, `SOCIAL_FACEBOOK`, `SOCIAL_LINKEDIN`, `SOCIAL_BEHANCE`, `SOCIAL_FLICKR`, `SOCIAL_YOUTUBE`, `SOCIAL_500PX`, `SOCIAL_LINKTREE` | *(empty)* | Full `https://` URLs; each one set adds an icon. `SOCIAL_LINKTREE` takes any link-in-bio page (Linktree, Beacons, Carrd…) |
 | `SOCIAL_EMAIL` | *(empty)* | An address shown as an email icon |
-| `GALLERIES` | `featured,fauna,people,landscape,urban,film` | Which galleries to show, in order |
-| `GALLERY_<ID>_TITLE` | per gallery | Rename a gallery, e.g. `GALLERY_FAUNA_TITLE=Wildlife` |
-| `GALLERY_<ID>_TAGLINE` | per gallery | The quote under a gallery's title |
-| `SHOW_PLACEHOLDERS` | `true` | `false` hides empty galleries unless all are empty |
+| `GALLERIES` | `featured,fauna,people,landscape,urban,film` | Built-in galleries in order, or `auto` alone for [automatic galleries](#automatic-galleries) |
+| `GALLERY_<ID>_TITLE` | per gallery | Rename a built-in gallery, e.g. `GALLERY_FAUNA_TITLE=Wildlife` |
+| `GALLERY_<ID>_TAGLINE` | per gallery | The quote under a built-in gallery's title |
+| `SHOW_PLACEHOLDERS` | `true` | For fixed lists, `false` hides empty galleries unless all are empty |
 | `MARK_PLACEHOLDERS` | `true` | Small "Placeholder" tag on stand-in photos |
 | `SHOW_EXIF` | `false` | Only the exact value `true` shows camera settings in the viewer |
 | `CONTACT_TO` | *(empty)* | Where contact-form messages go |
