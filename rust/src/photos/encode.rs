@@ -62,11 +62,53 @@ impl Job {
 pub(crate) struct Pipeline {
     library: Arc<Library>,
     reported: Option<CacheUsage>,
+    progress: Progress,
+    last_progress: Option<(Progress, bool)>,
+    waiting: bool,
     pending: VecDeque<Job>,
     running: Vec<Job>,
     limit: usize,
     send: mpsc::UnboundedSender<Job>,
     done: mpsc::UnboundedReceiver<Job>,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Copies {
+    required: usize,
+    ready: usize,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Progress {
+    discovered: usize,
+    processed: usize,
+    skipped: usize,
+    variants_ready: usize,
+    variants_required: usize,
+}
+
+impl Progress {
+    fn count(discovered: usize, copies: &[Copies]) -> Self {
+        let mut counts = Self {
+            discovered,
+            skipped: discovered - copies.len(),
+            ..Self::default()
+        };
+        for photo in copies {
+            counts.variants_required += photo.required;
+            counts.variants_ready += photo.ready;
+            if photo.required == 0 {
+                counts.skipped += 1;
+            } else if photo.ready == photo.required {
+                counts.processed += 1;
+            }
+        }
+        counts
+    }
+
+    fn remaining(self) -> usize {
+        self.discovered - self.skipped - self.processed
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +136,9 @@ impl Pipeline {
         Self {
             library: Arc::default(),
             reported: None,
+            progress: Progress::default(),
+            last_progress: None,
+            waiting: false,
             pending: VecDeque::new(),
             running: vec![],
             limit,
@@ -109,8 +154,17 @@ impl Pipeline {
         // Don't mark a new source as queued until the index can accept
         // output. A busy producer or missing mount will trigger a rescan.
         if !library.cache_ready() {
+            if !self.waiting && self.pending.is_empty() && self.running.is_empty() {
+                tracing::info!(
+                    discovered = library.discovered,
+                    "waiting for photo folders or cache before processing"
+                );
+                self.waiting = true;
+                self.last_progress = None;
+            }
             return;
         }
+        self.waiting = false;
         if !retry && Arc::ptr_eq(&self.library, &library) {
             self.report_usage();
             return;
@@ -121,10 +175,14 @@ impl Pipeline {
             self.pending.retain(|job| job.missing(&library));
         }
         let mut jobs = VecDeque::new();
+        // Count each eligible slot once, independently of queue order and retries.
+        // Reconciled photos contain only verified variants. Even a successful
+        // worker return can mean the source changed and nothing was published.
+        let mut copies = vec![Copies::default(); library.photos.len()];
         for format in ["webp", "avif"] {
             let zoom = (format == "webp" && library.protected()).then_some(DETAIL);
             for w in LADDER.into_iter().chain(zoom) {
-                for (path, photo) in &library.photos {
+                for ((path, photo), count) in library.photos.iter().zip(&mut copies) {
                     if !eligible(path, photo, w) {
                         continue;
                     }
@@ -134,8 +192,11 @@ impl Pipeline {
                         w,
                         format,
                     };
-                    if (retry || !job.missing(&self.library))
-                        && job.missing(&library)
+                    count.required += 1;
+                    let missing = job.missing(&library);
+                    count.ready += usize::from(!missing);
+                    if missing
+                        && (retry || !job.missing(&self.library))
                         && !self.running.contains(&job)
                     {
                         jobs.push_back(job);
@@ -145,13 +206,53 @@ impl Pipeline {
         }
         jobs.append(&mut self.pending);
         self.pending = jobs;
+        self.progress = Progress::count(library.discovered, &copies);
         self.library = library;
         self.report_usage();
     }
 
+    fn report_progress(&mut self, idle: bool) {
+        let now = self.progress;
+        if let Some((last, was_idle)) = self.last_progress {
+            // A retry with no change should not repeat the same warning.
+            if last == now && (was_idle || !idle || now.remaining() == 0) {
+                if idle {
+                    self.last_progress = Some((now, true));
+                }
+                return;
+            }
+            // Coalesce updates during a batch, including new arrivals.
+            let step = (now.variants_required / 10).max(25);
+            if !idle
+                && !was_idle
+                && now.variants_ready.abs_diff(last.variants_ready) < step
+                && now.variants_required.abs_diff(last.variants_required) < step
+            {
+                return;
+            }
+        }
+        tracing::info!(
+            discovered = now.discovered,
+            processed = now.processed,
+            skipped = now.skipped,
+            remaining = now.remaining(),
+            variants_ready = now.variants_ready,
+            variants_required = now.variants_required,
+            "photo processing"
+        );
+        if idle && now.remaining() != 0 {
+            tracing::warn!(
+                "some photo copies are missing. Check the originals and cache write access. Darkroom will retry automatically"
+            );
+        }
+        self.last_progress = Some((now, idle));
+    }
+
     // One initial snapshot, then changed totals only when the queue drains.
     fn report_usage(&mut self) {
-        if self.reported.is_some() && (!self.pending.is_empty() || !self.running.is_empty()) {
+        let idle = self.pending.is_empty() && self.running.is_empty();
+        self.report_progress(idle);
+        if self.reported.is_some() && !idle {
             return;
         }
         let usage = CacheUsage::verified(&self.library);
@@ -175,10 +276,10 @@ impl Pipeline {
             let done = self.send.clone();
             rayon::spawn_fifo(move || {
                 // A decoder panic must not abort the server or strand a slot.
-                match std::panic::catch_unwind(|| job.run(&library)) {
-                    Ok(Ok(())) => (),
-                    Ok(Err(e)) => tracing::warn!("cannot generate photo variant: {e}"),
-                    Err(_) => tracing::warn!("photo encoder panicked"),
+                // Report missing copies together after reconciliation. Decoder
+                // errors may contain private data and repeat for every size.
+                if std::panic::catch_unwind(|| job.run(&library)).is_err() {
+                    tracing::warn!("photo encoder panicked");
                 }
                 let _ = done.send(job);
             });
@@ -316,6 +417,9 @@ fn encode(image: &RgbaImage, format: &str) -> io::Result<Vec<u8>> {
         .map(|encoded| encoded.avif_file)
         .map_err(io::Error::other)
 }
+
+#[cfg(test)]
+mod progress_tests;
 
 #[cfg(test)]
 mod watermark_tests;

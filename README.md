@@ -171,6 +171,21 @@ cover the current verified WebP and AVIF copies, including marked zoom.
 These are file lengths. The total excludes originals, the manifest, unverified
 files and filesystem overhead.
 
+In the container logs, look for `scanning photo folders` and then
+`photo processing`. Each update describes the current scan, including
+copies verified from an earlier run. For example, `discovered=10 processed=7
+skipped=2 remaining=1` means one photo still needs work.
+
+- `discovered` counts visible image files across the photo folders.
+- `processed` counts photos with every required copy verified. `skipped`
+  counts files with no work scheduled for this scan, such as small originals,
+  unsupported formats and files still being written.
+- `remaining` includes photos with failed or missing copies. Darkroom retries
+  missing copies automatically. `variants_ready` and `variants_required` count
+  individual copies by size and format, including protected zoom.
+
+Larger batches report progress in steps. Unchanged scans stay quiet.
+
 ### Help people find your photos
 
 Give photos descriptive filenames. Darkroom turns `01-red-fox-in-winter.jpg` into
