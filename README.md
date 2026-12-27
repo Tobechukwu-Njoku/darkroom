@@ -125,9 +125,10 @@ Set `SHOW_GALLERY_INTROS=true` and recreate the container. In Unraid, open
 and click **Apply**. After that, edit or delete the file to update the gallery
 automatically.
 
-The gallery must show a photo directly from that folder. For a custom gallery,
-use the folder matching its ID. A gallery `description` in `content.json`,
-even an empty one, keeps its existing behaviour and blocks the file.
+The gallery must show a photo directly from that folder. Placeholders don't
+count. For a custom gallery, use the folder matching its ID. A gallery
+`description` in `content.json`, even an empty one, keeps its existing
+behaviour and blocks the file.
 Darkroom ignores blank, unreadable, invalid or oversized files and symlinks.
 
 ### Built-in galleries

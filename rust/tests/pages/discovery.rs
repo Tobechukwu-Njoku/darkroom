@@ -1267,6 +1267,59 @@ async fn gallery_intro_is_optional_bounded_and_never_follows_links() -> std::io:
 }
 
 #[tokio::test]
+async fn gallery_intro_requires_more_than_a_local_placeholder() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/film");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("stand-in.jpg"), JPEG)?;
+    fs::write(dir.join("description.txt"), "Winter rolls")?;
+    let mut env = Env::empty();
+    env.set("SHOW_GALLERY_INTROS", "true")
+        .set("PUBLIC_URL", "https://photos.example");
+    fs::create_dir(root.path().join("config"))?;
+    for scan in [false, true] {
+        fs::write(
+            root.path().join("config/content.json"),
+            json!({"autoScanFolders":scan,"categories":[{
+                "id":"film","title":"Film","layout":"film","photos":[
+                    {"src":"images/film/stand-in.jpg","w":2,"h":1,"placeholder":true}
+                ]
+            }]})
+            .to_string(),
+        )?;
+        let (cfg, mut content) = startup_at(&env, root.path()).expect("config");
+        let state = AppState::new(&cfg, content.clone(), 2026)?;
+        let app = router_with(state.clone());
+        let before = get(&app, "/film").await;
+        assert!(before.text().contains("images/film/stand-in.jpg"));
+        assert!(!before.text().contains("Winter rolls"));
+
+        fs::write(dir.join("real.jpg"), JPEG)?;
+        if !scan {
+            content.model["categories"][0]["photos"]
+                .as_array_mut()
+                .expect("curated photos")
+                .push(json!({"src":"images/film/real.jpg","w":2,"h":1}));
+        }
+        state.refresh(&cfg, content.clone(), 2026)?;
+        let page = get(&app, "/film").await;
+        for expected in [
+            r#"<p class="intro__description">Winter rolls</p>"#,
+            r#"name="description" content="Winter rolls""#,
+            r#"property="og:description" content="Winter rolls""#,
+        ] {
+            assert!(page.text().contains(expected), "{expected}");
+        }
+        fs::remove_file(dir.join("real.jpg"))?;
+        state.refresh(&cfg, content, 2026)?;
+        let after = get(&app, "/film").await;
+        assert!(!after.text().contains("Winter rolls"));
+        assert_eq!(after.tag(), before.tag());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn gallery_intro_respects_curated_photos_and_authored_descriptions() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     for folder in ["coast", "night", "dawn", "other"] {

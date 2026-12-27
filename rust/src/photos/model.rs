@@ -177,10 +177,12 @@ impl Library {
             .expect("validated categories")
         {
             let id = category["id"].as_str().expect("validated id").to_owned();
+            let folder = folders.get(&id).unwrap_or(&id);
             let photos = category["photos"].as_array_mut().expect("validated photos");
             // Local tiles and their preloads require a discovered, ready image
             // even when scanning for additional photos is disabled.
             let mut configured = HashSet::new();
+            let mut has_folder_photo = false;
             for photo in &mut *photos {
                 // Only discovery supplies these rendering fields.
                 let fields = photo.as_object_mut().expect("validated photo");
@@ -197,14 +199,18 @@ impl Library {
                 ImageRoute::Local(path) => {
                     let source = &self.photos[&path];
                     source.populate(photo, &path, self.protected());
-                    let name = path.rsplit('/').next().expect("photo filename");
+                    let (parent, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
                     source.apply_text(photo, filename_alt(name, None));
+                    // Keep stand-ins in the deduplication set, but never let
+                    // them authorise publishing the folder's introduction.
+                    if parent == folder && photo["placeholder"] != true {
+                        has_folder_photo = true;
+                    }
                     configured.insert(path);
                     true
                 }
             });
             let mut found = vec![];
-            let folder = folders.get(&id).unwrap_or(&id);
             let names = if auto {
                 self.ordered_images(folder, self.photo_order)
             } else {
@@ -224,21 +230,16 @@ impl Library {
                 photo.apply_text(&mut tile, fallback);
                 found.push(tile);
             }
-            let scanned = !found.is_empty();
-            if scanned {
+            if !found.is_empty() {
+                has_folder_photo = true;
                 photos.retain(|photo| photo["placeholder"] != true);
                 photos.extend(found);
             }
-            // A demo tile or a curated photo from another folder does not
-            // authorise publishing text from a directory named after the ID.
             let fields = category.as_object_mut().expect("validated category");
             fields.remove("folderIntroduction");
             if show_gallery_intros
+                && has_folder_photo
                 && !fields.contains_key("description")
-                && (scanned
-                    || configured
-                        .iter()
-                        .any(|path| path.rsplit_once('/').is_some_and(|(dir, _)| dir == folder)))
                 && let Some(text) = self.gallery_introduction(folder)
             {
                 fields.insert("folderIntroduction".into(), Value::String(text));
