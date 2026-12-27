@@ -29,10 +29,16 @@ pub(crate) fn has_viewer(category: &Value) -> bool {
     !items(category, "photos").is_empty()
 }
 
-/// Choose from the published snapshot. Minimise cropping in a 3:2 frame,
+/// Prefer the first published photo named cover. Otherwise minimise cropping in a 3:2 frame,
 /// keeping the first photo in gallery order on ties or without a landscape.
 pub(crate) fn gallery_cover(category: &Value) -> Option<&Value> {
     let photos = items(category, "photos");
+    if let Some(cover) = photos
+        .iter()
+        .find(|photo| photo["namedCover"] == true && photo["placeholder"] != true)
+    {
+        return Some(cover);
+    }
     photos
         .iter()
         .filter_map(|photo| {
@@ -533,6 +539,26 @@ mod tests {
         let portraits = json!({"photos":[{"w":50,"h":100}, {"w":90,"h":100}, {"w":100,"h":100}]});
         assert_eq!(gallery_cover(&portraits), Some(&portraits["photos"][0]));
         assert_eq!(gallery_cover(&json!({"photos":[]})), None);
+    }
+
+    #[test]
+    fn automatic_theme_uses_the_named_cover_tint() {
+        let mut env = crate::jsenv::Env::empty();
+        env.set("THEME", "auto");
+        let appearance = Appearance::from_env(&env);
+        let mut gallery = json!({"photos":[
+            {"w":150,"h":100,"tint":[0,0,255]},
+            {"w":100,"h":150,"namedCover":true,"tint":[255,0,0]}
+        ]});
+        let public_url = PublicUrl::default();
+        let site = Site::new(&Value::Null, 2026, &public_url, &appearance);
+        for (placeholder, tint) in [(false, [255, 0, 0]), (true, [0, 0, 255])] {
+            gallery["photos"][1]["placeholder"] = json!(placeholder);
+            assert_eq!(
+                site.palette(Some(&gallery)).background,
+                appearance.palette(Some(tint)).background
+            );
+        }
     }
 
     #[test]
