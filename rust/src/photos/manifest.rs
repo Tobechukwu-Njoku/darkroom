@@ -178,6 +178,8 @@ pub(crate) struct Library {
     pub(super) locale: Option<String>,
     pub(super) cache: PathBuf,
     pub(super) photos: Index,
+    // Includes visible image files still being written or unreadable at probe time.
+    pub(super) discovered: usize,
     photo_dirs: BTreeSet<DirectoryId>,
     verified: Option<Mounts>,
     ready: bool,
@@ -197,6 +199,9 @@ impl Library {
         writes: Option<&super::Writes>,
     ) -> io::Result<Self> {
         let candidate = writes.and_then(super::Writes::take_candidate);
+        if previous.is_none() {
+            tracing::info!("scanning photo folders");
+        }
         let mut library =
             Self::scan_with(cfg, previous, writes, |file| metadata::dimensions(file))?;
         // A producer may finish a derivative well before it commits the
@@ -321,6 +326,10 @@ impl Library {
                 if *entry == Entry::Directory {
                     pending.push(path);
                 } else if is_image(name) {
+                    library.discovered += 1;
+                    if previous.is_none() && library.discovered.is_multiple_of(1000) {
+                        tracing::info!(discovered = library.discovered, "scanning photo folders");
+                    }
                     let mark = library.watermark.as_ref().map(|m| &m.id);
                     let old = previous
                         .and_then(|p| p.photos.get(&path))
