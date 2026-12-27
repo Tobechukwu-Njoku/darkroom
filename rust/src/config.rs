@@ -174,7 +174,7 @@ pub struct Config {
     pub about_photo: String,
     /// `GALLERIES`, either discovery or a filtered list in the requested order.
     pub galleries: Galleries,
-    /// `GALLERIES` as it was read, trimmed — kept only so a warning can quote it.
+    /// Trimmed `GALLERIES` for callers inspecting the diagnostic. Omit it from logs.
     pub galleries_raw: String,
     /// Per-gallery title and tagline overrides, keyed by gallery id.
     pub gallery_overrides: Vec<(String, GalleryOverride)>,
@@ -335,7 +335,7 @@ impl Config {
             .map_or("", |(_, raw)| raw.as_str())
     }
 
-    /// What a warning should quote when `GALLERIES` named nothing that exists.
+    /// The original selection when `GALLERIES` named nothing that exists.
     #[must_use]
     pub fn galleries_raw_display(&self) -> String {
         self.galleries_raw.clone()
@@ -372,7 +372,7 @@ pub struct InvalidSmtpPort;
 
 impl std::fmt::Display for InvalidSmtpPort {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SMTP_PORT must be an integer from 0 through 65535")
+        f.write_str("SMTP_PORT must be an integer from 0 through 65535. For Gmail use 465 with SMTP_SECURE=true.")
     }
 }
 

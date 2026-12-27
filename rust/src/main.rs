@@ -74,14 +74,8 @@ fn run(app_root: &std::path::Path, command: Option<&std::ffi::OsStr>) -> ExitCod
     let env = match darkroom::environment_at(app_root) {
         Ok(env) => env,
         Err(error) => {
-            let dotenv = app_root.join(".env");
             tracing::error!(
-                "cannot read {}: {error}",
-                if app_root.as_os_str() == "." {
-                    ".env".to_owned()
-                } else {
-                    dotenv.display().to_string()
-                }
+                "cannot read .env: {error}. Give the app user read access to .env and access to its parent folder."
             );
             return ExitCode::FAILURE;
         }
@@ -99,9 +93,9 @@ fn run(app_root: &std::path::Path, command: Option<&std::ffi::OsStr>) -> ExitCod
                 }
             };
         }
-        Some(other) => {
+        Some(_) => {
             tracing::error!(
-                "unknown command {other:?}; expected `content-js`, `check`, `check-metadata`, `--healthcheck` or nothing"
+                "unknown command. Use `content-js`, `check`, `check-metadata`, `--healthcheck` or no command"
             );
             return ExitCode::FAILURE;
         }
@@ -163,16 +157,14 @@ async fn serve(
     mut cfg: darkroom::config::Config,
     content: darkroom::content::Content,
 ) -> std::io::Result<()> {
-    runtime::check_readable(&cfg.photos_dir);
-    runtime::check_readable(&cfg.config_dir);
+    runtime::check_readable(&cfg.photos_dir, "PHOTOS_DIR", "Path 01: Photos → /photos");
+    runtime::check_readable(&cfg.config_dir, "CONFIG_DIR", "Path 03: Config → /config");
     let fallback = runtime::cache_fallback(&cfg.cache_dir);
     if let Some(temp) = &fallback {
         cfg.cache_dir = temp.path().to_owned();
     }
     tracing::info!(
-        "serving {} (photos: {}, uid={} gid={})",
-        content.model["name"],
-        cfg.photos_dir.display(),
+        "serving site (uid={} gid={})",
         rustix::process::geteuid().as_raw(),
         rustix::process::getegid().as_raw()
     );

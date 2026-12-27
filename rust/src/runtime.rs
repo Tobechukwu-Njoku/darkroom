@@ -30,7 +30,9 @@ pub fn drop_privileges() -> io::Result<()> {
     let gid = std::env::var_os("PGID");
     if !geteuid().is_root() {
         if uid.is_some() || gid.is_some() {
-            tracing::warn!("PUID/PGID ignored: already running as a non-root user");
+            tracing::warn!(
+                "PUID/PGID ignored: already running as a non-root user. Grant folder access to the container user."
+            );
         }
         return Ok(());
     }
@@ -56,16 +58,18 @@ fn describe(dir: &Path) -> String {
         },
     );
     format!(
-        "{} (uid={} gid={} {owner})",
-        dir.display(),
+        "(uid={} gid={} {owner})",
         geteuid().as_raw(),
         getegid().as_raw(),
     )
 }
 
-pub fn check_readable(dir: &Path) {
+pub fn check_readable(dir: &Path, setting: &str, mapping: &str) {
     if let Err(error) = fs::read_dir(dir) {
-        tracing::warn!("cannot read {}: {error}", describe(dir));
+        tracing::warn!(
+            "cannot read {setting} {}: {error}. Check the folder mapping (Unraid {mapping}) and give the app user read and execute permissions on the folder.",
+            describe(dir)
+        );
     }
 }
 
@@ -84,14 +88,18 @@ fn probe(dir: &Path) -> io::Result<()> {
 /// encoders must all see the same directory from the first scan onwards.
 pub fn cache_fallback(dir: &Path) -> Option<TempDir> {
     let error = probe(dir).err()?;
-    tracing::warn!("cache not writable at {}: {error}", describe(dir));
+    tracing::warn!(
+        "cache not writable {}: {}. Map a writable folder to CACHE_DIR (Unraid Path 02: Photo Cache → /app/.cache) and grant the app user write access.",
+        describe(dir),
+        error.kind()
+    );
     match Builder::new()
         .prefix("darkroom-")
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
     {
         Ok(temp) => {
-            tracing::warn!("using temporary cache {}", temp.path().display());
+            tracing::warn!("using temporary cache. Previews will need rebuilding after restart.");
             Some(temp)
         }
         Err(error) => {

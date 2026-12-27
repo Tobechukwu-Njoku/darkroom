@@ -52,9 +52,8 @@ pub enum Diagnostic {
     /// `categories: []` here and the page goes blank; this is the fix for checklist item 13.
     NoKnownGalleries(String),
     /// Nothing has photos and `SHOW_PLACEHOLDERS` is off, so placeholders are shown anyway.
-    /// Node's own fallback, with Node's own wording.
     AllGalleriesEmpty,
-    /// A `content.js` is still mounted. Design §5.1: warn once, naming the path, and ignore it.
+    /// A `content.js` is still mounted. Warn once, naming only the file, and ignore it.
     LegacyContentJs(String),
     /// `$CONFIG_DIR/content.json` replaced part of the model.
     ContentJsonApplied(String),
@@ -72,18 +71,16 @@ impl Diagnostic {
 impl std::fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NoKnownGalleries(raw) => write!(
-                f,
-                "GALLERIES={raw:?} names no gallery that exists: showing every gallery so the site still renders"
+            Self::NoKnownGalleries(_) => f.write_str(
+                "GALLERIES names no gallery that exists. Showing all galleries. Use gallery IDs such as featured or clear GALLERIES."
             ),
             Self::AllGalleriesEmpty => f.write_str(
-                "No photos found and SHOW_PLACEHOLDERS is off: showing placeholders so the site still renders.",
+                "No photos found and SHOW_PLACEHOLDERS is off. Showing placeholders. In the Photos folder (Unraid Path 01 → /photos), put photos in gallery subfolders named after the enabled IDs in GALLERIES.",
             ),
-            Self::LegacyContentJs(path) => write!(
-                f,
-                "{path} is no longer read; port it to config/content.json (see README)"
+            Self::LegacyContentJs(_) => f.write_str(
+                "content.js is no longer read. Convert it to content.json in the Config folder (see README)."
             ),
-            Self::ContentJsonApplied(path) => write!(f, "{path} overrides the generated content"),
+            Self::ContentJsonApplied(_) => f.write_str("content.json overrides the generated content"),
         }
     }
 }
@@ -124,20 +121,23 @@ pub enum ContentError {
 impl std::fmt::Display for ContentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unreadable { path, source } => write!(f, "cannot read {path}: {source}"),
-            Self::Malformed { path, source } => write!(f, "{path} is not valid JSON: {source}"),
+            Self::Unreadable { source, .. } => write!(
+                f,
+                "cannot read content.json: {source}. Map a folder to CONFIG_DIR (Unraid Path 03: Config → /config). Check that the app user can open the folder and read the file."
+            ),
+            Self::Malformed { source, .. } => write!(
+                f,
+                "content.json is not valid JSON. Check the syntax near line {}, column {} in the Config folder.",
+                source.line(),
+                source.column()
+            ),
             Self::InvalidField {
-                path,
-                field,
-                expected,
+                field, expected, ..
             } => {
-                write!(f, "{path}: {field} must be {expected}")
+                write!(f, "content.json: {field} must be {expected}")
             }
-            Self::NotAnObject { path } => {
-                write!(
-                    f,
-                    "{path} must hold a JSON object, like the model it replaces"
-                )
+            Self::NotAnObject { .. } => {
+                f.write_str("content.json must hold a JSON object. Start with { and end with }.")
             }
         }
     }
@@ -564,10 +564,9 @@ mod tests {
         let none = build_with(&[("SHOW_PLACEHOLDERS", "off")], &NoPhotos);
         assert_eq!(ids(&none).len(), 6, "the fallback shows every gallery");
         assert_eq!(none.diagnostics, [Diagnostic::AllGalleriesEmpty]);
-        assert_eq!(
-            none.diagnostics[0].to_string(),
-            "No photos found and SHOW_PLACEHOLDERS is off: showing placeholders so the site still renders."
-        );
+        let warning = none.diagnostics[0].to_string();
+        assert!(warning.contains("Showing placeholders"));
+        assert!(warning.contains("gallery subfolders"));
 
         let on = build_with(&[], &NoPhotos);
         assert_eq!(ids(&on).len(), 6);
