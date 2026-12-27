@@ -207,7 +207,7 @@ impl<'a> Photo<'a> {
                     div.legend {
                         span { (n) " / " (count) }
                         @if !caption.is_empty() || !description.is_empty() || !settings.is_empty() {
-                            p tabindex=[(!description.is_empty()).then_some("0")] {
+                            p tabindex=[(!caption.is_empty() || !description.is_empty()).then_some("0")] {
                                 (caption)
                                 @if !description.is_empty() {
                                     @if !caption.is_empty() { br; }

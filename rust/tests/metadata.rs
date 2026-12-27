@@ -267,7 +267,7 @@ async fn authored_description_wins_in_the_viewer_and_preview() -> std::io::Resul
     let on = page(&state, "/film").await;
     assert!(!on.contains("PRIVATE"));
     assert!(on.contains(r#"<p tabindex="0">Dawn<br>Morning mist</p>"#));
-    assert_eq!(on.matches("<p>Dawn</p>").count(), 2);
+    assert_eq!(on.matches(r#"<p tabindex="0">Dawn</p>"#).count(), 2);
     let link = on.split_once(r#"href="/photo/"#).expect("photo link").1;
     let key = link.split_once('#').expect("fragment").0;
     let shared = page(&state, &format!("/photo/{key}")).await;
@@ -358,6 +358,14 @@ async fn viewer_exif_browsers() -> std::io::Result<()> {
         tmp.path().join("photos/film/1.jpg"),
         [&original[..2], &packet, &original[2..]].concat(),
     )?;
+    let title = xmp(&format!(
+        "<d:title>{}</d:title>",
+        "Morning mist over ".repeat(10)
+    ));
+    fs::write(
+        tmp.path().join("photos/film/2.jpg"),
+        [&JPEG[..2], &title, &JPEG[2..]].concat(),
+    )?;
     let urban = tmp.path().join("photos/urban");
     fs::create_dir_all(&urban)?;
     for n in 1..=6 {
@@ -397,7 +405,7 @@ async fn viewer_only_publishes_selected_settings_for_the_current_original() -> s
     let on = page(&state, "/film").await;
     assert!(!on.contains("PRIVATE"));
     assert!(on.contains("<figcaption>Evening light</figcaption>"));
-    assert!(on.contains(r#"<p>Evening light<span class="exif">"#));
+    assert!(on.contains(r#"<p tabindex="0">Evening light<span class="exif">"#));
     assert_eq!(on.matches(r#"alt="Evening light""#).count(), 2);
     let tiles = on.split_once(r#"<div class="viewer""#).expect("viewer").0;
     assert!(tiles.contains(r#"itemprop="caption" content="Evening light""#));
