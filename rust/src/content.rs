@@ -75,7 +75,7 @@ impl std::fmt::Display for Diagnostic {
                 "GALLERIES names no gallery that exists. Showing all galleries. Use gallery IDs such as featured or clear GALLERIES."
             ),
             Self::AllGalleriesEmpty => f.write_str(
-                "No photos found and SHOW_PLACEHOLDERS is off. Showing placeholders. Put photos in gallery subfolders such as featured inside the Photos folder (Unraid Path 01).",
+                "No photos found and SHOW_PLACEHOLDERS is off. Showing placeholders. In the Photos folder (Unraid Path 01 → /photos), put photos in gallery subfolders named after the enabled IDs in GALLERIES.",
             ),
             Self::LegacyContentJs(_) => f.write_str(
                 "content.js is no longer read. Convert it to content.json in the Config folder (see README)."

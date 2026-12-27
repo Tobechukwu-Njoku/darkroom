@@ -353,6 +353,16 @@ fn check_counts_final_categories() {
         fallback.stderr
     );
 
+    let empty_film = capture(
+        startup_command(dir.path(), "check")
+            .env("GALLERIES", "film")
+            .env("SHOW_PLACEHOLDERS", "false"),
+    );
+    assert_eq!(empty_film.code, Some(0));
+    assert!(empty_film.stderr.contains("enabled IDs in GALLERIES"));
+    assert!(empty_film.stderr.contains("Unraid Path 01 → /photos"));
+    assert!(!empty_film.stderr.contains("featured"));
+
     let film = dir.path().join("no-photos/film");
     std::fs::create_dir_all(&film).expect("create film directory");
     std::fs::write(film.join("photo.jpg"), "").expect("write photo");
@@ -640,6 +650,8 @@ fn check_explains_how_to_keep_originals_protected() -> std::io::Result<()> {
     let broken = capture(&mut check);
     assert_eq!(broken.code, Some(1));
     assert!(broken.stderr.contains("static PNG"));
+    assert!(broken.stderr.contains("Resize"));
+    assert!(broken.stderr.contains("16 MiB decoded"));
     assert!(!broken.stderr.contains("private-pixels"));
     std::fs::write(mark, include_bytes!("../../assets/icon.png"))?;
     let ready = capture(&mut check);
@@ -692,8 +704,10 @@ fn server_command(root: &Path, configured: bool) -> Command {
             .env("CONTACT_TO", "private-recipient@example.org")
             .env("GMAIL_APP_PASSWORD", "private-placeholder");
     } else {
+        let parent = root.join("private-parent");
+        std::fs::write(&parent, b"not a directory").expect("non-directory parent");
         command
-            .env("PHOTOS_DIR", root.join("no-photos"))
+            .env("PHOTOS_DIR", parent.join("private-photos"))
             .env("GALLERIES", "private-gallery");
     }
     command
@@ -701,6 +715,24 @@ fn server_command(root: &Path, configured: bool) -> Command {
         .env("CONFIG_DIR", root)
         .current_dir(root);
     command
+}
+
+fn check_startup_log(log: &str, root: &Path, configured: bool) {
+    assert!(!log.contains("private-"));
+    assert!(!log.contains(&root.display().to_string()));
+    if configured {
+        assert!(log.contains("contact form is configured"), "{log}");
+        assert!(!log.contains(" WARN"), "{log}");
+    } else {
+        assert!(log.contains("Path 01: Photos → /photos"), "{log}");
+        assert!(log.contains("cannot inspect PHOTOS_DIR"), "{log}");
+        assert!(
+            log.contains("Polling instead. Check the folder mapping"),
+            "{log}"
+        );
+        assert!(log.contains("contact form is OFF"), "{log}");
+        assert!(log.contains("GMAIL_APP_PASSWORD"), "{log}");
+    }
 }
 
 fn check_served_page(early: bool, preset: &str, fonts: &[&str]) {
@@ -771,16 +803,7 @@ fn check_served_page(early: bool, preset: &str, fonts: &[&str]) {
     let retired = http_get(port, "/content.js");
     let _ = child.kill();
     let _ = child.wait();
-    assert!(!log.contains("private-"));
-    assert!(!log.contains(&dir.path().display().to_string()));
-    if early {
-        assert!(log.contains("contact form is configured"), "{log}");
-        assert!(!log.contains(" WARN"), "{log}");
-    } else {
-        assert!(log.contains("Path 01: Photos → /photos"), "{log}");
-        assert!(log.contains("contact form is OFF"), "{log}");
-        assert!(log.contains("GMAIL_APP_PASSWORD"), "{log}");
-    }
+    check_startup_log(&log, dir.path(), early);
     assert!(from_file.status.success(), "{from_file:?}");
     assert!(inherited.status.success(), "{inherited:?}");
     assert!(retired.starts_with("HTTP/1.1 404 "));

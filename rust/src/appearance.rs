@@ -257,7 +257,7 @@ impl Appearance {
                     })
                     .transpose()
             })
-            .map_err(|error| invalid(&format!("cannot use watermark.png: {error}. Supply a readable, static PNG with visible artwork (up to 4 MiB and 4096 pixels per side).")))?;
+            .map_err(|error| invalid(&format!("cannot use watermark.png: {error}. Use a readable, static PNG with visible artwork. Resize it to fit all limits (4 MiB file, 4096 pixels per side, 16 MiB decoded).")))?;
         self.watermark()?;
         Ok(())
     }

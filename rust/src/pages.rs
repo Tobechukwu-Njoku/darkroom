@@ -222,6 +222,15 @@ pub struct AppState {
     hsts: bool,
 }
 
+// Notify errors can include configured paths in both their path list and message.
+fn watch_error_kind(error: &notify::Error) -> io::ErrorKind {
+    match &error.kind {
+        notify::ErrorKind::Io(source) => source.kind(),
+        notify::ErrorKind::PathNotFound => io::ErrorKind::NotFound,
+        _ => io::ErrorKind::Other,
+    }
+}
+
 impl AppState {
     /// Early Hints use the same startup preset as every page generation.
     pub fn hint_listener(&self, listener: tokio::net::TcpListener) -> crate::hints::HintListener {
@@ -378,27 +387,29 @@ impl AppState {
             notify::Config::default().with_follow_symlinks(false),
         );
         let watcher = watcher
-            .inspect_err(|error| tracing::warn!("watcher unavailable, polling instead: {error}"))
+            .inspect_err(|error| {
+                tracing::warn!("watcher unavailable, polling instead: {}", watch_error_kind(error));
+            })
             .ok()
             .map(|mut watcher| {
-                for (root, mode) in [
-                    (&cfg.photos_dir, Recursive),
-                    (&cfg.config_dir, NonRecursive),
-                    (&cfg.cache_dir, NonRecursive),
+                for (setting, root, mode) in [
+                    ("PHOTOS_DIR", &cfg.photos_dir, Recursive),
+                    ("CONFIG_DIR", &cfg.config_dir, NonRecursive),
+                    ("CACHE_DIR", &cfg.cache_dir, NonRecursive),
                 ] {
                     match root.symlink_metadata() {
                         Ok(meta) if meta.is_dir() => {
                             if let Err(error) = watcher.watch(root, mode) {
                                 tracing::warn!(
-                                    "watch registration failed, polling {}: {error}",
-                                    root.display()
+                                    "cannot watch {setting} ({}). Polling instead. Check folder permissions and system watch limits.",
+                                    watch_error_kind(&error)
                                 );
                             }
                         }
                         Err(error) if error.kind() != io::ErrorKind::NotFound => {
                             tracing::warn!(
-                                "cannot inspect watch root, polling {}: {error}",
-                                root.display()
+                                "cannot inspect {setting} ({}). Polling instead. Check the folder mapping and parent folder permissions.",
+                                error.kind()
                             );
                         }
                         _ => (), // absent roots are reconciled by the periodic scan
