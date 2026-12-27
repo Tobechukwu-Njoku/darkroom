@@ -33,7 +33,10 @@ pub(crate) fn has_viewer(category: &Value) -> bool {
 /// keeping the first photo in gallery order on ties or without a landscape.
 pub(crate) fn gallery_cover(category: &Value) -> Option<&Value> {
     let photos = items(category, "photos");
-    if let Some(cover) = photos.iter().find(|photo| photo["namedCover"] == true) {
+    if let Some(cover) = photos
+        .iter()
+        .find(|photo| photo["namedCover"] == true && photo["placeholder"] != true)
+    {
         return Some(cover);
     }
     photos
@@ -543,14 +546,19 @@ mod tests {
         let mut env = crate::jsenv::Env::empty();
         env.set("THEME", "auto");
         let appearance = Appearance::from_env(&env);
-        let gallery = json!({"photos":[
+        let mut gallery = json!({"photos":[
             {"w":150,"h":100,"tint":[0,0,255]},
             {"w":100,"h":150,"namedCover":true,"tint":[255,0,0]}
         ]});
-        let background = Site::new(&Value::Null, 2026, &PublicUrl::default(), &appearance)
-            .palette(Some(&gallery))
-            .background;
-        assert_eq!(background, appearance.palette(Some([255, 0, 0])).background);
+        let public_url = PublicUrl::default();
+        let site = Site::new(&Value::Null, 2026, &public_url, &appearance);
+        for (placeholder, tint) in [(false, [255, 0, 0]), (true, [0, 0, 255])] {
+            gallery["photos"][1]["placeholder"] = json!(placeholder);
+            assert_eq!(
+                site.palette(Some(&gallery)).background,
+                appearance.palette(Some(tint)).background
+            );
+        }
     }
 
     #[test]

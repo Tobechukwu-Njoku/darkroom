@@ -316,6 +316,41 @@ async fn check_shared_viewer(
 }
 
 #[tokio::test]
+async fn curated_placeholder_named_cover_keeps_the_landscape_preview() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/film");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("river.jpg"), JPEG)?;
+    image::RgbImage::new(100, 150)
+        .save(dir.join("cover.jpg"))
+        .expect("portrait");
+    fs::create_dir(root.path().join("config"))?;
+    let model = json!({
+        "autoScanFolders":false,
+        "categories":[{"id":"film","layout":"film","title":"Film","photos":[
+            {"src":"images/film/cover.jpg","w":100,"h":150,"placeholder":true},
+            {"src":"images/film/river.jpg","w":150,"h":100}
+        ]}]
+    });
+    fs::write(
+        root.path().join("config/content.json"),
+        serde_json::to_vec(&model)?,
+    )?;
+    let mut env = Env::empty();
+    env.set("PUBLIC_URL", "https://photos.example");
+    let (cfg, content) = startup_at(&env, root.path()).expect("site");
+    let app = router_with(AppState::new(&cfg, content, 2026)?);
+    let page = get(&app, "/").await;
+    assert!(page.text().contains("images/film/cover.jpg"));
+    assert!(page.text().contains(
+        r#"property="og:image" content="https://photos.example/images/film/river.jpg?photo="#
+    ));
+    let map = get(&app, "/sitemap").await;
+    assert!(map.text().contains(r#"src="/images/film/river.jpg?"#));
+    Ok(())
+}
+
+#[tokio::test]
 async fn named_cover_follows_published_gallery_order_and_refresh() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/City Lights");
