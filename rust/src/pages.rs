@@ -478,7 +478,7 @@ const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 static GALLERY_CSP: LazyLock<HeaderValue> = LazyLock::new(|| {
     CSP.replace(
         "script-src",
-        "script-src 'sha256-7yG+0LLjPLNiwbu49Bmq/Dgn8bjflxgRoymcghBIlCs=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8='",
+        "script-src 'sha256-WWkHOYDRNZOzNK8m+L2o6CDOKOoORCKyFF4aMDZs6r8=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8='",
     )
     .parse()
     .expect("gallery policy")

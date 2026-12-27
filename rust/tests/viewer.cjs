@@ -224,11 +224,17 @@ async function checkShare(browser) {
   page.setDefaultTimeout(5000);
   try {
     await page.clock.install();
-    await page.goto(new URL('/urban', process.argv[2]).href);
-    await page.locator('#tile-1').click();
-    const start = page.url();
-    const url = new URL(permalink(new URL(start).hash), start).href;
+    const gallery = new URL('/urban', process.argv[2]);
+    gallery.username = 'viewer';
+    gallery.password = require('node:crypto').randomUUID();
+    await page.goto(gallery.href);
+    const fragment = await page.locator('#tile-1').getAttribute('href');
+    gallery.hash = fragment;
+    await page.goto(gallery.href);
+    const start = await page.evaluate(() => location.href);
+    const url = new URL(permalink(fragment), gallery.origin).href;
     const link = page.locator('.shot:target').getByRole('link', { name: 'Share', exact: true });
+    assert(await link.evaluate(a => !!a.username && !!a.password));
     const notice = page.locator('.shot:target .share-status[role=status]');
     await page.evaluate(() => {
       window.calls = [];
@@ -273,7 +279,7 @@ async function checkShare(browser) {
       a.dispatchEvent(click);
       return prevented;
     }), false);
-    assert.equal(page.url(), start);
+    assert.equal(await page.evaluate(() => location.href), start);
   } finally {
     await page.close();
   }

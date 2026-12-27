@@ -168,7 +168,8 @@
     const link = e.target.closest('.permalink');
     if (!link || e.defaultPrevented || e.button || modified(e) || e.shiftKey) return;
     e.preventDefault();
-    const url = link.href;
+    // Resolve the root-relative permalink without inheriting URL credentials.
+    const url = new URL(link.getAttribute('href'), location.origin).href;
     const status = link.parentElement.querySelector('.share-status');
     clearCopied();
     if (navigator.share) {
