@@ -112,6 +112,9 @@ module.exports = async function slideshow(browser, base) {
       await play.waitFor();
       assert.equal(await shot.locator('.enquire').getAttribute('href'), '/contact?photo=urban.' + second.slice(1));
       assert.equal(new URL(await shot.locator('.permalink').getAttribute('href'), base).hash, second);
+      await page.evaluate(() => { navigator.share = async ({ url }) => { window.shared = url; }; });
+      await shot.locator('.permalink').click();
+      assert.equal(await page.evaluate(() => window.shared), await shot.locator('.permalink').evaluate(a => a.href));
       await shot.locator('.favourite').click();
       assert.equal(await shot.locator('.favourite[aria-pressed=true]').getAttribute('data-key'), 'urban.' + second.slice(1));
       await tick();

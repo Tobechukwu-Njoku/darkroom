@@ -127,7 +127,7 @@ async function checkLetterbox(browser) {
 // the link on that slide and then follow the copied URL in a fresh document.
 async function checkSwipe(browser, action) {
   const page = await browser.newPage({
-    viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, javaScriptEnabled: ['favourite', 'slideshow'].includes(action),
+    viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, javaScriptEnabled: ['share', 'favourite', 'slideshow'].includes(action),
   });
   page.setDefaultTimeout(5000);
   try {
@@ -197,6 +197,16 @@ async function checkSwipe(browser, action) {
       return;
     }
     const shared = new URL(permalink(new URL(expected).hash), start).href;
+    if (action === 'share') {
+      await page.evaluate(() => {
+        navigator.share = async data => { window.shared = data; };
+      });
+      await page.touchscreen.tap(40, 32);
+      await page.waitForFunction(() => window.shared);
+      assert.deepEqual(await page.evaluate(() => window.shared), { url: shared });
+      assert.equal(page.url(), start);
+      return;
+    }
     await page.touchscreen.tap(40, 32);
     await page.waitForURL(shared);
     assert.equal(page.url(), shared);
@@ -204,6 +214,66 @@ async function checkSwipe(browser, action) {
     await page.goto(shared);
     await page.locator(shot(2) + ':target .close').tap();
     await page.locator('#tile-2:focus').waitFor();
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkShare(browser) {
+  const page = await browser.newPage({ viewport: { width: 320, height: 568 } });
+  page.setDefaultTimeout(5000);
+  try {
+    await page.clock.install();
+    await page.goto(new URL('/urban', process.argv[2]).href);
+    await page.locator('#tile-1').click();
+    const start = page.url();
+    const url = new URL(permalink(new URL(start).hash), start).href;
+    const link = page.locator('.shot:target').getByRole('link', { name: 'Share', exact: true });
+    const notice = page.locator('.shot:target .share-status[role=status]');
+    await page.evaluate(() => {
+      window.calls = [];
+      navigator.share = async data => {
+        calls.push(data);
+        throw new DOMException('Cancelled', 'AbortError');
+      };
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true, value: { writeText: async text => calls.push(text) },
+      });
+      window.prompt = (_, text) => calls.push(['manual', text]);
+    });
+    await link.press('Enter');
+    assert.deepEqual(await page.evaluate(() => calls), [{ url }]);
+    assert.equal(await notice.textContent(), '');
+    await page.evaluate(() => { navigator.share = undefined; });
+    await link.click();
+    assert.equal(await notice.textContent(), 'Link copied');
+    assert.equal(await page.evaluate(() => calls.at(-1)), url);
+    await page.clock.fastForward(2500);
+    assert.equal(await notice.textContent(), '');
+    await page.evaluate(() => {
+      navigator.share = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+      navigator.clipboard.writeText = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+    });
+    await link.click();
+    assert.equal(await notice.textContent(), '');
+    await page.evaluate(() => {
+      navigator.share = undefined;
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    });
+    await link.click();
+    assert.equal(await notice.textContent(), '');
+    assert.deepEqual(await page.evaluate(() => calls.slice(2)), [['manual', url], ['manual', url]]);
+    assert.equal(await link.evaluate(a => {
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
+      let prevented;
+      document.addEventListener('click', e => {
+        prevented = e.defaultPrevented;
+        e.preventDefault();
+      }, { once: true });
+      a.dispatchEvent(click);
+      return prevented;
+    }), false);
+    assert.equal(page.url(), start);
   } finally {
     await page.close();
   }
@@ -424,10 +494,12 @@ async function check(page, width) {
     try {
       if (engine === chromium) {
         await checkSwipe(browser, 'link');
+        await checkSwipe(browser, 'share');
         await checkSwipe(browser, 'enquire');
         await checkSwipe(browser, 'favourite');
         await checkSwipe(browser, 'slideshow');
       }
+      await checkShare(browser);
       await slideshow(browser, process.argv[2]);
       await favourites(browser, process.argv[2], process.argv.includes('--exif'), checkIcon);
       if (previews) await checkShared(browser);
