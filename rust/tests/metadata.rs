@@ -207,7 +207,9 @@ async fn embedded_text_is_opt_in_escaped_and_bound_to_the_current_photo() -> std
     assert!(on.contains("<figcaption>Café &amp; light</figcaption>"));
     let description = "Evening &lt;script&gt; &quot;dusk&quot;";
     assert!(on.contains(&format!(r#"alt="{description}""#)));
-    assert!(on.contains(&format!("<p>Café &amp; light<br>{description}</p>")));
+    assert!(on.contains(&format!(
+        r#"<p tabindex="0">Café &amp; light<br>{description}</p>"#
+    )));
     let shared = page(&state, &format!("/photo/{key}")).await;
     assert!(shared.contains(&format!(
         r#"property="og:description" content="{description}""#
@@ -232,6 +234,44 @@ async fn embedded_text_is_opt_in_escaped_and_bound_to_the_current_photo() -> std
     state.refresh(&cfg, content, 2026)?;
     let replaced = page(&state, "/film").await;
     assert!(replaced.contains(r#"alt="Blue hill""#) && !replaced.contains("Café"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn authored_description_wins_in_the_viewer_and_preview() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut env = Env::empty();
+    env.set("PUBLIC_URL", "https://photos.example");
+    let (mut cfg, mut content) = startup_at(&env, tmp.path()).expect("site");
+    let dir = tmp.path().join("photos/film");
+    fs::create_dir_all(&dir)?;
+    let packet = xmp("<d:title>Dawn</d:title><d:description>PRIVATE</d:description>");
+    let film = content.model["categories"]
+        .as_array_mut()
+        .expect("categories")
+        .iter_mut()
+        .find(|g| g["id"] == "film")
+        .expect("film");
+    film["photos"] = json!([]);
+    for (name, description) in [("1.jpg", "Morning mist"), ("2.jpg", "Dawn"), ("3.jpg", " ")] {
+        fs::write(dir.join(name), [&JPEG[..2], &packet, &JPEG[2..]].concat())?;
+        film["photos"].as_array_mut().expect("photos").push(json!({
+            "src":format!("images/film/{name}"), "w":1, "h":1, "description":description
+        }));
+    }
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let off = page(&state, "/film").await;
+    assert!(!off.contains(r#"<p tabindex="0">"#));
+    cfg.show_photo_captions = true;
+    state.refresh(&cfg, content, 2026)?;
+    let on = page(&state, "/film").await;
+    assert!(!on.contains("PRIVATE"));
+    assert!(on.contains(r#"<p tabindex="0">Dawn<br>Morning mist</p>"#));
+    assert_eq!(on.matches("<p>Dawn</p>").count(), 2);
+    let link = on.split_once(r#"href="/photo/"#).expect("photo link").1;
+    let key = link.split_once('#').expect("fragment").0;
+    let shared = page(&state, &format!("/photo/{key}")).await;
+    assert!(shared.contains(r#"property="og:description" content="Morning mist""#));
     Ok(())
 }
 
@@ -268,7 +308,7 @@ async fn iptc_only_and_authored_fields_and_malformed_packets() -> std::io::Resul
     write("05-truncated.jpg", &iptc(&iim[..iim.len() - 1]))?;
     let dtd =
         app1(b"http://ns.adobe.com/xap/1.0/\0<!DOCTYPE x SYSTEM 'https://invalid.example/a'><x/>");
-    write("06-invalid.jpg", &[dtd, legacy].concat())?;
+    write("06-invalid.jpg", &[dtd, legacy.clone()].concat())?;
     write("07-duplicate.jpg", &[private.as_slice(), &private].concat())?;
     write("08-empty.jpg", &private)?;
     let oversized = xmp(&format!(
@@ -279,6 +319,8 @@ async fn iptc_only_and_authored_fields_and_malformed_packets() -> std::io::Resul
     write("09-oversized.jpg", &oversized)?;
     let nested = xmp("<d:title><rdf:Description>PRIVATE</rdf:Description></d:title>");
     write("10-nested.jpg", &nested)?;
+    let missing_nul = app1(b"http://ns.adobe.com/xap/1.0/<broken/>");
+    write("11-malformed.jpg", &[legacy, missing_nul].concat())?;
     let state = AppState::new(&cfg, content, 2026)?;
     let html = page(&state, "/film").await;
     assert!(!html.contains("PRIVATE"));
@@ -295,6 +337,7 @@ async fn iptc_only_and_authored_fields_and_malformed_packets() -> std::io::Resul
         "Empty",
         "Oversized",
         "Nested",
+        "Malformed",
     ] {
         assert!(html.contains(&format!(r#"alt="{fallback}""#)));
     }
@@ -307,7 +350,10 @@ async fn viewer_exif_browsers() -> std::io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let (_, content) = gallery(tmp.path())?;
     let original = jpeg(&camera());
-    let packet = xmp("<d:description>Last light over the harbour</d:description>");
+    let packet = xmp(&format!(
+        "<d:description>{}</d:description>",
+        "Last light over the harbour. ".repeat(40)
+    ));
     fs::write(
         tmp.path().join("photos/film/1.jpg"),
         [&original[..2], &packet, &original[2..]].concat(),

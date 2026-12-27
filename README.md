@@ -255,9 +255,9 @@ appear in search results and link previews.
    Caption as the longer description. No extra files are needed.
 
 Darkroom reads only XMP `dc:title` and `dc:description` (the `x-default` entry
-or plain text). Without a standard XMP packet it reads IPTC Object Name
-(2:05) and Caption/Abstract (2:120) from Photoshop JPEG metadata. It never
-fills gaps in XMP from a potentially older IPTC copy. Use UTF-8 text up to
+or plain text) for the primary photo. Only JPEGs without detectable XMP use
+IPTC Object Name (2:05) and Caption/Abstract (2:120) from Photoshop metadata.
+Even damaged XMP prevents fallback to an older IPTC copy. Use UTF-8 text up to
 256 bytes for the title and 2,048 for the description. The inspection limits
 above apply. Sidecars, extended packets and other image formats aren't
 supported. Missing or invalid text leaves the usual fallbacks in place.

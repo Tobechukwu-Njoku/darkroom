@@ -88,7 +88,7 @@ impl Metadata {
             match marker {
                 0 | 0xd0..=0xd7 if scan => continue,
                 0xd9 if image && bytes.is_empty() => {
-                    self.captions = packets.parse();
+                    self.captions = packets.parse(self.blocks.contains("XMP"));
                     return Ok(());
                 }
                 0..=0xbf | 0xd0..=0xd9 => return Err(INVALID),

@@ -272,9 +272,12 @@ impl Photo {
                 && let Some(description) = &captions.description
             {
                 tile["description"] = json!(description);
-                if tile["caption"] != *description {
-                    tile["viewerDescription"] = json!(description);
-                }
+            }
+            if let Some(description) = tile["description"].as_str().map(str::trim)
+                && !description.is_empty()
+                && tile["caption"].as_str().map(str::trim) != Some(description)
+            {
+                tile["viewerDescription"] = json!(description);
             }
         }
         tile["alt"] = json!(authored.or_else(|| alt(tile)).unwrap_or(fallback));

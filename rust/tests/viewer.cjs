@@ -90,10 +90,29 @@ async function checkExif(browser, javaScriptEnabled) {
       await shot.locator('.close').waitFor();
       await page.keyboard.press('Tab');
       await shot.locator('.close:focus').waitFor();
+      await page.keyboard.press('Tab');
+      await shot.locator('.prev:focus').waitFor();
+      if (javaScriptEnabled) {
+        await page.keyboard.press('Tab');
+        await shot.locator('.zoom:focus').waitFor();
+      }
+      await page.keyboard.press('Tab');
+      const description = shot.locator('.legend p:focus-visible');
+      await description.waitFor();
+      assert(await description.evaluate(p =>
+        getComputedStyle(p).outlineStyle !== 'none' && p.scrollHeight > p.clientHeight && p.scrollTop === 0));
+      await page.keyboard.press('End');
+      // Poll from the driver so the check also works with page scripting disabled.
+      const atEnd = () => description.evaluate(p => p.scrollTop + p.clientHeight >= p.scrollHeight - 1);
+      for (let i = 0; i < 40 && !await atEnd(); i++) await page.waitForTimeout(50);
+      assert(await atEnd(), JSON.stringify(await description.evaluate(p =>
+        [p.scrollTop, p.clientHeight, p.scrollHeight])));
+      await page.keyboard.press('Tab');
+      await shot.locator(javaScriptEnabled ? '.play:focus' : '.next:focus').waitFor();
       await page.touchscreen.tap(5, Math.floor(height / 2));
       await page.locator('#tile-1:focus').waitFor();
     } catch (error) {
-      throw new Error(browser.browserType().name() + ' EXIF at ' + width, { cause: error });
+      throw new Error(browser.browserType().name() + ' EXIF at ' + width + ' JS ' + javaScriptEnabled, { cause: error });
     } finally {
       await page.close();
     }

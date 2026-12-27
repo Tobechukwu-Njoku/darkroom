@@ -33,11 +33,13 @@ impl<'a> Packets<'a> {
         *slot = Some(if slot.is_some() { &[] } else { data });
     }
 
-    pub fn parse(self) -> Captions {
-        // Never resurrect a field deleted from XMP from an older IPTC copy.
-        match self.xmp {
-            Some(packet) => xmp(packet),
-            None => self.photoshop.and_then(photoshop),
+    pub fn parse(self, has_xmp: bool) -> Captions {
+        // Inspection recognises XMP even when the identifier is damaged.
+        // In that case never resurrect text from an older IPTC copy.
+        if has_xmp {
+            self.xmp.and_then(xmp)
+        } else {
+            self.photoshop.and_then(photoshop)
         }
         .unwrap_or_default()
     }
@@ -83,16 +85,20 @@ fn xmp(packet: &[u8]) -> Option<Captions> {
     if !rdf.has_tag_name((RDF, "RDF")) {
         return None;
     }
-    // Nested descriptions (regions, thumbnails, history) and descriptions
-    // of other resources can also contain Dublin Core properties.
+    // Only an explicitly empty RDF subject identifies the primary image.
+    // A base URI on this node or an ancestor changes what that empty URI means.
     let field = |name, limit| {
         let fields = rdf
             .children()
             .filter(|n| {
                 n.has_tag_name((RDF, "Description"))
-                    && n.attribute((RDF, "about")).unwrap_or_default().is_empty()
-                    && !n.has_attribute((RDF, "nodeID"))
-                    && !n.has_attribute((RDF, "ID"))
+                    && n.attribute((RDF, "about")) == Some("")
+                    && n.attributes().all(|a| match a.name() {
+                        "about" => a.namespace() == Some(RDF),
+                        "nodeID" | "ID" => false,
+                        _ => true,
+                    })
+                    && !n.ancestors().any(|a| a.has_attribute((XML, "base")))
             })
             .flat_map(|n| n.children())
             .filter(|n| n.has_tag_name((DC, name)));
@@ -165,4 +171,42 @@ fn iptc(mut bytes: &[u8]) -> Option<Captions> {
         description: description
             .and_then(|v| clean(std::str::from_utf8(v).ok()?, DESCRIPTION_BYTES)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unrelated_subjects_cannot_supply_missing_fields() {
+        let packet = |base: &str, subject: &str| {
+            let xml = format!(
+                r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" {base}>
+                  <rdf:RDF xmlns:rdf="{RDF}" xmlns:dc="{DC}">
+                    <rdf:Description rdf:about=""><dc:title>Public</dc:title></rdf:Description>
+                    <rdf:Description {subject}><dc:description>PRIVATE</dc:description></rdf:Description>
+                  </rdf:RDF>
+                </x:xmpmeta>"#
+            );
+            xmp(xml.as_bytes()).expect("valid XML")
+        };
+        for subject in [
+            r#"about="urn:other""#,
+            r#"rdf:about="" about="urn:other""#,
+            r#"xml:base="https://example.invalid/other" rdf:about="""#,
+            r#"rdf:nodeID="other""#,
+            "",
+        ] {
+            let result = packet("", subject);
+            assert_eq!(result.title.as_deref(), Some("Public"));
+            assert_eq!(result.description, None);
+        }
+        assert_eq!(
+            packet(
+                r#"xml:base="https://example.invalid/other""#,
+                r#"rdf:about="""#
+            ),
+            Captions::default()
+        );
+    }
 }
