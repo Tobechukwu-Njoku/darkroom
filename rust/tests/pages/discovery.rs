@@ -1258,12 +1258,20 @@ async fn auto_galleries_keep_stable_routes_when_names_collide() -> std::io::Resu
     assert!(key.starts_with("Street-Photography.photo-"));
     let share = format!("/photo/{key}");
     add_gallery(root.path(), "Street-Photography")?;
+    add_gallery(root.path(), "Street Photography (2)")?;
     state.refresh(&cfg, content.clone(), 2026)?;
     let xml = get(&app, "/sitemap.xml").await;
-    assert_eq!(xml.text().matches("<image:loc>").count(), 2);
+    assert_eq!(xml.text().matches("<image:loc>").count(), 3);
     let map = get(&app, "/sitemap").await;
     assert!(map.text().contains("/Street-Photography--"));
-    assert!(map.text().contains("Street Photography (2)"));
+    // A literal folder name can match a generated label.
+    let labels = map.text().to_uppercase();
+    assert_eq!(
+        labels
+            .matches("<SPAN>STREET PHOTOGRAPHY (2)</SPAN>")
+            .count(),
+        1
+    );
     let shared = get(&app, &share).await;
     assert!(
         shared

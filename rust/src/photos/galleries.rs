@@ -1,6 +1,6 @@
 //! Folder names are display text and exact inventory keys. Only the derived
 //! ASCII ID goes into routes, share links and favourites.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 
@@ -84,23 +84,19 @@ pub(crate) fn discover_galleries(
     names.sort_by(|a, b| natural_cmp(a, b).then_with(|| a.cmp(b)));
     // The menu presents labels in uppercase. Distinguish e.g. "Street
     // Photography" and "street_photography" without changing either URL.
-    let mut titles: HashMap<_, _> = categories
+    let mut titles: HashSet<_> = categories
         .iter()
-        .map(|c| {
-            (
-                c["title"].as_str().expect("built-in title").to_uppercase(),
-                1,
-            )
-        })
+        .map(|c| c["title"].as_str().expect("built-in title").to_uppercase())
         .collect();
     let mut folders = HashMap::new();
     for name in names {
         let id = route(&name);
-        let mut label = title(&name);
-        let count = titles.entry(label.to_uppercase()).or_default();
-        *count += 1;
-        if *count > 1 {
-            label = format!("{label} ({count})");
+        let base = title(&name);
+        let mut label = base.clone();
+        let mut suffix = 2;
+        while !titles.insert(label.to_uppercase()) {
+            label = format!("{base} ({suffix})");
+            suffix += 1;
         }
         categories.push(json!({
             "id": id, "title": label, "layout": "featured", "photos": []
