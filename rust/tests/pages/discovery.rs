@@ -718,8 +718,63 @@ async fn partial_ladder_survives_restart_and_never_requires_encoding() -> std::i
     assert_eq!(get(&app, &expired_url).await.code, 404);
     fs::remove_file(dir.join("tall.png"))?;
     refresh(root.path(), &warm);
-    assert!(!last.exists());
+    // The overwritten file no longer matches the producer's hash.
+    assert_eq!(fs::read(last)?, vec![0; LARGE.len()]);
     assert!(index(&cfg).get(path).is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn identical_portrait_sizes_share_one_file_and_keep_old_urls() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = "featured/tall.png";
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("tall.png"), TALL)?;
+    let (cfg, state) = site(root.path());
+    let mut manifest = index(&cfg);
+    let photo = &mut manifest[path];
+    let key = hash(&serde_json::to_vec(&("v3", path, &photo["source"]))?);
+    let file = |w| format!("v3-{key}-{w}.webp");
+    let mut variants = Vec::new();
+    for w in [1200, 1600, 2000] {
+        fs::write(cfg.cache_dir.join(file(w)), LARGE)?;
+        variants.push(json!({
+            "file":file(w),"hash":hash(LARGE),"bytes":LARGE.len(),"format":"webp","w":w
+        }));
+    }
+    photo["variants"] = json!(variants);
+    let lock = fs::File::open(&cfg.cache_dir)?;
+    lock.lock()?;
+    fs::write(
+        cfg.cache_dir.join("manifest.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    // Another producer has staged the next size but hasn't published it.
+    fs::write(cfg.cache_dir.join(file(2400)), LARGE)?;
+    refresh(root.path(), &state);
+    assert_eq!(index(&cfg), manifest);
+    assert!(cfg.cache_dir.join(file(1600)).exists());
+    lock.unlock()?;
+    refresh(root.path(), &state);
+    assert_eq!(index(&cfg)[path]["variants"], json!([variants[0]]));
+    assert!(!cfg.cache_dir.join(file(1600)).exists());
+    assert!(!cfg.cache_dir.join(file(2000)).exists());
+    assert_eq!(fs::read(cfg.cache_dir.join(file(2400)))?, LARGE);
+    assert_eq!(fs::read(dir.join("tall.png"))?, TALL);
+    let (_, warm) = site(root.path());
+    let app = router_with(warm);
+    let url = format!("/images/{path}?w=2000&format=webp&hash={}", hash(LARGE));
+    let response = get(&app, &url).await;
+    assert_eq!(response.body, LARGE);
+    assert_eq!(
+        response.headers["cache-control"],
+        "public, max-age=31536000, immutable"
+    );
+    assert_eq!(
+        get(&app, &format!("/images/{path}?original")).await.body,
+        TALL
+    );
     Ok(())
 }
 

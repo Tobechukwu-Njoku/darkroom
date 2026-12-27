@@ -89,6 +89,20 @@ impl Photo {
         f64::from(self.width) > f64::from(self.height) * 1.1
     }
 
+    // Once a portrait hits the height cap several requested widths can
+    // describe exactly the same pixels. Encode the first such width only.
+    pub(super) fn first_width(&self, w: u32) -> u32 {
+        let size = self.fit(w);
+        if self.watermark.is_none() && size == (self.width, self.height) {
+            return w; // The plain encoder never generates full-size copies.
+        }
+        LADDER
+            .into_iter()
+            .take_while(|&n| n < w)
+            .find(|&n| self.fit(n) == size)
+            .unwrap_or(w)
+    }
+
     // The ladder label is the requested box width. On a tall portrait
     // the height cap can shrink even a source narrower than the label.
     pub(super) fn fit(&self, w: u32) -> (u32, u32) {
@@ -114,6 +128,7 @@ type Index = BTreeMap<String, Photo>;
 // Keep the existing top-level photo keys. Dotfiles can never be gallery paths.
 #[derive(Default, Serialize, Deserialize)]
 struct DiskIndex {
+    // Keep writing true so a rollback won't sweep ambiguous Node filenames.
     #[serde(default, rename = ".v2-swept")]
     swept: bool,
     #[serde(flatten)]
@@ -402,6 +417,7 @@ impl Library {
         let (stamp, disk) = read_disk(&cache)?;
         let stored = disk.photos;
         let mut next = self.photos.clone();
+        let mut obsolete = Vec::new();
         for (path, photo) in &mut next {
             photo.variants.clear();
             if let Some(old) = stored
@@ -409,9 +425,11 @@ impl Library {
                 .filter(|old| old.same_generation(photo) && photo.width > 0)
             {
                 photo.load_variants(path, &cache, old, &self.photos[path], &mut self.decoded);
+                if photo.watermark.is_none() {
+                    photo.retire_duplicates(&mut obsolete, || self.confirmed(path));
+                }
             }
         }
-        let mut obsolete = Vec::new();
         for (path, old) in &stored {
             if next.get(path).is_some_and(|p| p.same_generation(old)) {
                 continue;
@@ -421,11 +439,8 @@ impl Library {
             if self.uncertain(path) || !self.confirmed(path) {
                 next.insert(path.clone(), old.clone());
             } else {
-                obsolete.push(old.cache_key(path));
+                obsolete.extend(old.slots(path).cloned());
             }
-        }
-        if !disk.swept {
-            sweep_v2(&cache)?;
         }
         let index = DiskIndex {
             swept: true,
@@ -446,19 +461,13 @@ impl Library {
             }
         }
         self.ready = true;
-        for key in obsolete {
-            // A rejected corrupt variant is no longer listed. Derive the finite
-            // set of owned names, never a pathname supplied by the manifest.
-            for w in LADDER.into_iter().chain([DETAIL]) {
-                for format in ["webp", "avif"] {
-                    let file = format!("v3-{key}-{w}.{format}");
-                    if let Err(e) = fs::unlinkat(&cache, file, AtFlags::empty())
-                        && e != rustix::io::Errno::NOENT
-                    {
-                        tracing::warn!("cannot remove obsolete photo variant: {e}");
-                    }
-                }
-            }
+        // Commit first. A failed write must leave the old index usable.
+        let failures = obsolete
+            .iter()
+            .filter(|v| remove_owned(&cache, v).is_err())
+            .count();
+        if failures != 0 {
+            tracing::warn!(failures, "could not remove some obsolete photo variants");
         }
         Ok(())
     }
@@ -561,18 +570,12 @@ fn original_id(file: &mut File, source: Stamp) -> io::Result<String> {
 }
 
 impl Photo {
-    fn load_variants(
-        &mut self,
-        path: &str,
-        cache: &File,
-        stored: &Self,
-        prior: &Self,
-        decoded: &mut WebpHistory,
-    ) {
+    // Admission and retirement require the same unambiguous, derived names.
+    fn slots(&self, path: &str) -> impl Iterator<Item = &Variant> {
         // Record conflicts before opening any file.
         // Sort by width and put WebP first at a tie.
         let mut slots = BTreeMap::new();
-        for variant in &stored.variants {
+        for variant in &self.variants {
             let detail =
                 self.watermark.is_some() && variant.w == DETAIL && variant.format == "webp";
             if !detail
@@ -590,17 +593,50 @@ impl Photo {
                 })
                 .or_insert(Some(variant));
         }
-        for variant in slots.into_values().flatten() {
-            let file = format!(
-                "v3-{}-{}.{}",
-                self.cache_key(path),
-                variant.w,
-                variant.format
-            );
-            if file != variant.file {
+        let key = self.cache_key(path);
+        slots
+            .into_values()
+            .flatten()
+            .filter(move |v| v.file == format!("v3-{key}-{}.{}", v.w, v.format))
+    }
+
+    fn retire_duplicates(&mut self, obsolete: &mut Vec<Variant>, confirmed: impl FnOnce() -> bool) {
+        // Never drop the only copy of a partial ladder, even if it has a
+        // larger label than the encoder would choose today.
+        let mut duplicates = Vec::new();
+        for (i, v) in self.variants.iter().enumerate() {
+            if v.stamp.is_none() {
                 continue;
             }
-            match verify(cache, &file, variant, prior, self.fit(variant.w), decoded) {
+            let first = self.first_width(v.w);
+            if first < v.w
+                && self.variants[..i].iter().any(|other| {
+                    other.w == first
+                        && other.format == v.format
+                        && other.stamp.is_some()
+                        && other.hash == v.hash
+                })
+            {
+                duplicates.push(i);
+            }
+        }
+        if !duplicates.is_empty() && confirmed() {
+            for i in duplicates.into_iter().rev() {
+                obsolete.push(self.variants.remove(i));
+            }
+        }
+    }
+
+    fn load_variants(
+        &mut self,
+        path: &str,
+        cache: &File,
+        stored: &Self,
+        prior: &Self,
+        decoded: &mut WebpHistory,
+    ) {
+        for variant in stored.slots(path) {
+            match verify(cache, variant, prior, self.fit(variant.w), decoded) {
                 Ok((stamp, tint)) => self.variants.push(Variant {
                     stamp: Some(stamp),
                     tint,
@@ -670,7 +706,6 @@ thread_local! {
 
 fn verify(
     cache: &File,
-    name: &str,
     variant: &Variant,
     prior: &Photo,
     size: (u32, u32),
@@ -678,7 +713,7 @@ fn verify(
 ) -> io::Result<(Stamp, Option<[u8; 3]>)> {
     #[cfg(test)]
     VERIFY_CALLS.set(VERIFY_CALLS.get() + 1);
-    let mut file = files::open(cache, name, false)?;
+    let mut file = files::open(cache, &variant.file, false)?;
     let stamp = Stamp::read(&file)?;
     if stamp.size != variant.bytes || stamp.size == 0 {
         return Err(io::ErrorKind::InvalidData.into());
@@ -686,7 +721,7 @@ fn verify(
     if let Some(known) = prior
         .variants
         .iter()
-        .find(|v| v.file == name && v.hash == variant.hash && v.stamp == Some(stamp))
+        .find(|v| v.file == variant.file && v.hash == variant.hash && v.stamp == Some(stamp))
     {
         return Ok((stamp, known.tint));
     }
@@ -717,19 +752,25 @@ fn verify(
         return Err(io::ErrorKind::InvalidData.into());
     }
     file.rewind()?;
+    verify_hash(&file, stamp, variant)?;
+    Ok((stamp, None))
+}
+
+fn verify_hash(file: &File, stamp: Stamp, variant: &Variant) -> io::Result<()> {
     let mut hash = Sha256::new();
     let mut buf = [0; 8192];
+    let mut reader = file.take(stamp.size);
     loop {
-        let len = file.read(&mut buf)?;
+        let len = reader.read(&mut buf)?;
         if len == 0 {
             break;
         }
         hash.update(&buf[..len]);
     }
-    if hex(&hash.finalize()) != variant.hash || Stamp::read(&file)? != stamp {
+    if hex(&hash.finalize()) != variant.hash || Stamp::read(file)? != stamp {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok((stamp, None))
+    Ok(())
 }
 
 fn check_webp(
@@ -777,26 +818,29 @@ fn check_webp(
     Ok(result)
 }
 
-fn sweep_v2(cache: &File) -> io::Result<()> {
-    let mut count = 0_u64;
-    let mut bytes = 0_u64;
-    for item in fs::Dir::read_from(cache)? {
-        let item = item?;
-        let name = item.file_name();
-        let Some(key) = name.to_bytes().strip_suffix(b".webp") else {
-            continue;
-        };
-        if key.len() != 32 || !key.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-            continue;
-        }
-        let stat = fs::statat(cache, name, AtFlags::SYMLINK_NOFOLLOW)?;
-        if fs::FileType::from_raw_mode(stat.st_mode) == fs::FileType::RegularFile {
-            fs::unlinkat(cache, name, AtFlags::empty())?;
-            count += 1;
-            bytes = bytes.saturating_add(stat.st_size.unsigned_abs());
-        }
+// Under the producers' directory lock, only retire a listed regular file
+// whose contents still match. A name alone cannot identify a generated file.
+fn remove_owned(cache: &File, variant: &Variant) -> io::Result<()> {
+    let name = &variant.file;
+    if files::relative_type(cache, name)? != fs::FileType::RegularFile {
+        return Ok(());
     }
-    tracing::info!(count, bytes, "removed old v2 photo cache entries");
+    let file = files::open(cache, name, false)?;
+    let meta = file.metadata()?;
+    let stamp = Stamp::from_metadata(&meta);
+    if meta.nlink() != 1 || stamp.size != variant.bytes || stamp.size == 0 {
+        return Ok(());
+    }
+    if let Some(verified) = variant.stamp {
+        if verified != stamp {
+            return Ok(());
+        }
+    } else {
+        verify_hash(&file, stamp, variant)?;
+    }
+    if Stamp::read(&files::open(cache, name, false)?)? == stamp {
+        fs::unlinkat(cache, name, AtFlags::empty())?;
+    }
     Ok(())
 }
 

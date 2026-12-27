@@ -507,7 +507,36 @@ fn blocking_ancestor_must_be_a_regular_file_with_the_scanned_identity() -> io::R
 }
 
 #[test]
-fn confirmed_changes_prune_even_rejected_variants_and_nothing_else() -> io::Result<()> {
+fn retirement_skips_links_replacements_unlisted_files_and_temps() -> io::Result<()> {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir()?;
+    let (cfg, library, owned) = warm(root.path())?;
+    let cache = &cfg.cache_dir;
+    let mut records = library.photos;
+    let link = put(cache, &mut records, PATH, 1200, "webp", LARGE)?;
+    let shared = put(cache, &mut records, PATH, 1600, "webp", LARGE)?;
+    let changed = put(cache, &mut records, PATH, 2000, "webp", LARGE)?;
+    let staged = put(cache, &mut records.clone(), PATH, 2400, "webp", LARGE)?;
+    let temp = cache.join(".manifest-1-123.tmp");
+    disk::write(&temp, LARGE)?;
+    disk::write(cache.join(INDEX), serde_json::to_vec(&records)?)?;
+    disk::remove_file(&link)?;
+    symlink(&staged, &link)?;
+    disk::hard_link(&shared, root.path().join("another-owner"))?;
+    disk::write(&changed, vec![0; LARGE.len()])?;
+    disk::remove_file(cfg.photos_dir.join(PATH))?;
+    let _ = Library::scan(&cfg, None, None)?;
+    assert!(!owned.exists());
+    assert!(link.is_symlink());
+    assert_eq!(disk::read(changed)?, vec![0; LARGE.len()]);
+    for keep in [shared, staged, temp] {
+        assert_eq!(disk::read(keep)?, LARGE);
+    }
+    Ok(())
+}
+
+#[test]
+fn rejected_files_are_no_longer_owned_after_a_source_change() -> io::Result<()> {
     for replace in [false, true] {
         let root = tempfile::tempdir()?;
         let (cfg, library, variant) = warm(root.path())?;
@@ -529,7 +558,7 @@ fn confirmed_changes_prune_even_rejected_variants_and_nothing_else() -> io::Resu
             disk::remove_file(cfg.photos_dir.join(PATH))?;
         }
         let _ = Library::scan(&cfg, None, None)?;
-        assert!(!variant.exists());
+        assert_eq!(disk::read(variant)?, b"bad");
         assert_eq!(disk::read(other)?, b"unrelated");
     }
     Ok(())
@@ -790,7 +819,7 @@ fn exhausted_orientation_search_cannot_authorize_cached_geometry() -> io::Result
 }
 
 #[test]
-fn sweep_only_lowercase_v2_regular_files_once() -> io::Result<()> {
+fn legacy_names_alone_never_authorize_removal() -> io::Result<()> {
     use std::os::unix::fs::symlink;
     let root = tempfile::tempdir()?;
     let (cfg, _) = crate::startup_at(&Env::empty(), root.path()).expect("config");
@@ -816,7 +845,7 @@ fn sweep_only_lowercase_v2_regular_files_once() -> io::Result<()> {
     let folder = cache.join(format!("{}.webp", "f".repeat(32)));
     disk::create_dir(&folder)?;
     Library::scan(&cfg, None, None)?;
-    assert!(!target.exists());
+    assert_eq!(disk::read(&target)?, b"obsolete");
     assert!(link.is_symlink() && folder.is_dir());
     for name in &keep {
         assert_eq!(disk::read(cache.join(name))?, b"keep");
@@ -946,7 +975,7 @@ fn incomplete_inventory_defers_new_and_replaced_caches_until_recovery() -> io::R
 
     let recovered = Library::scan(&cfg, Some(&blocked), None)?;
     assert!(recovered.cache_ready());
-    assert!(!original.exists());
+    assert_eq!(disk::read(original)?, SMALL);
     assert!(cfg.cache_dir.join(INDEX).is_file());
     Ok(())
 }
