@@ -1109,6 +1109,207 @@ async fn wait_for(app: &axum::Router, route: &str, needle: &str) {
     .expect("watch published change");
 }
 
+fn add_gallery(root: &Path, name: &str) -> std::io::Result<()> {
+    let folder = root.join("photos").join(name);
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("sky.jpg"), JPEG)
+}
+
+#[tokio::test]
+async fn auto_galleries_require_opt_in_and_respect_curated_content() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    for folder in ["Wildlife", "film", "featured", "urban"] {
+        add_gallery(root.path(), folder)?;
+    }
+    let mut env = Env::empty();
+    let (cfg, content) = startup_at(&env, root.path()).expect("defaults");
+    let state = AppState::new(&cfg, content, 2026)?;
+    let app = router_with(state.clone());
+    let refresh = |env: &Env| {
+        let (cfg, content) = startup_at(env, root.path()).expect("config");
+        state.refresh(&cfg, content, 2026)
+    };
+    for value in ["", "unknown", "film,auto,featured"] {
+        refresh(env.set("GALLERIES", value))?;
+        assert_eq!(get(&app, "/Wildlife").await.code, 404);
+        assert!(!get(&app, "/sitemap").await.text().contains("Wildlife"));
+    }
+    assert_eq!(get(&app, "/").await.body, get(&app, "/film").await.body);
+    assert_eq!(get(&app, "/urban").await.code, 404);
+    let config = root.path().join("config");
+    fs::create_dir(&config)?;
+    let file = config.join("content.json");
+    fs::write(
+        &file,
+        r#"{"categories":[{"id":"urban","title":"City","layout":"urban","photos":[]}]}"#,
+    )?;
+    refresh(env.set("GALLERIES", "auto"))?;
+    assert!(get(&app, "/").await.text().contains("images/urban/sky.jpg"));
+    assert_eq!(get(&app, "/Wildlife").await.code, 404);
+    assert_eq!(get(&app, "/featured").await.code, 404);
+    fs::write(&file, r#"{"autoScanFolders":false}"#)?;
+    refresh(&env)?;
+    assert_eq!(get(&app, "/Wildlife").await.code, 404);
+    assert!(!get(&app, "/urban").await.text().contains("sky.jpg"));
+    fs::write(file, r#"{"name":"Photographer"}"#)?;
+    refresh(env.set("GALLERY_FEATURED_TITLE", "Highlights"))?;
+    let home = get(&app, "/").await;
+    assert!(home.text().contains("Highlights"));
+    assert_eq!(home.body, get(&app, "/featured").await.body);
+    assert_eq!(get(&app, "/Wildlife").await.code, 200);
+    Ok(())
+}
+
+#[tokio::test]
+async fn auto_galleries_use_only_ready_top_level_photos() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let photos = root.path().join("photos");
+    for name in [
+        "Wildlife",
+        "Street Photography",
+        "Iceland 2026",
+        "東京",
+        "about",
+        "Contact",
+        "healthz",
+        "sitemap",
+        "assets",
+        "images",
+        "api",
+        "photo",
+        "thanks",
+        "index.html",
+        ".private",
+        "_drafts",
+        "@eaDir",
+        "$RECYCLE.BIN",
+        "System Volume Information",
+        "#recycle",
+        "__MACOSX",
+        "Nested/Child",
+    ] {
+        add_gallery(root.path(), name)?;
+    }
+    fs::create_dir(photos.join("Empty"))?;
+    fs::create_dir(photos.join("Broken"))?;
+    fs::write(photos.join("Broken/bad.jpg"), b"bad")?;
+    symlink(photos.join("Wildlife"), photos.join("Alias"))?;
+    symlink(
+        photos.join("Wildlife/sky.jpg"),
+        photos.join("Empty/alias.jpg"),
+    )?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", " auto ")
+        .set("PUBLIC_URL", "https://photos.example");
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    let app = router_with(AppState::new(&cfg, content, 2026)?);
+    let map = get(&app, "/sitemap").await;
+    let covers: Vec<_> = map
+        .text()
+        .split("class=\"cover\" href=\"/")
+        .skip(1)
+        .map(|link| link.split_once('"').expect("cover").0)
+        .collect();
+    assert_eq!(covers.len(), 4, "{covers:?}");
+    assert_eq!(
+        covers[..3],
+        ["Iceland-2026", "Street-Photography", "Wildlife"]
+    );
+    assert!(covers[3].starts_with("gallery--"));
+    assert!(
+        get(&app, &format!("/{}", covers[3]))
+            .await
+            .text()
+            .contains("東京")
+    );
+    assert!(map.text().contains("images/Street%20Photography/sky.jpg"));
+    assert!(
+        get(&app, "/about")
+            .await
+            .text()
+            .contains("images/about/sky.jpg")
+    );
+    let street = get(&app, "/Street-Photography").await;
+    assert!(street.text().contains("Street Photography</h1>"));
+    assert!(street.text().contains("class=\"book featured\""));
+    assert!(street.text().contains("href=\"/Wildlife\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn auto_galleries_keep_stable_routes_when_names_collide() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    add_gallery(root.path(), "Street Photography")?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "auto")
+        .set("PUBLIC_URL", "https://photos.example");
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let street = get(&app, "/Street-Photography").await;
+    let key = street
+        .text()
+        .split_once("data-key=\"")
+        .expect("favourite")
+        .1
+        .split_once('"')
+        .expect("key")
+        .0;
+    assert!(key.starts_with("Street-Photography.photo-"));
+    let share = format!("/photo/{key}");
+    add_gallery(root.path(), "Street-Photography")?;
+    state.refresh(&cfg, content.clone(), 2026)?;
+    let xml = get(&app, "/sitemap.xml").await;
+    assert_eq!(xml.text().matches("<image:loc>").count(), 2);
+    let map = get(&app, "/sitemap").await;
+    assert!(map.text().contains("/Street-Photography--"));
+    assert!(map.text().contains("Street Photography (2)"));
+    let shared = get(&app, &share).await;
+    assert!(
+        shared
+            .text()
+            .contains("images/Street%20Photography/sky.jpg")
+    );
+    assert!(!shared.text().contains("images/Street-Photography/sky.jpg"));
+    fs::remove_dir_all(cfg.photos_dir.join("Street Photography"))?;
+    state.refresh(&cfg, content, 2026)?;
+    assert_eq!(get(&app, &share).await.code, 404);
+    assert_eq!(get(&app, "/Street-Photography").await.code, 404);
+    assert!(
+        get(&app, "/sitemap")
+            .await
+            .text()
+            .contains("/Street-Photography--")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn auto_galleries_follow_folder_drops_and_removals() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    fs::create_dir(root.path().join("photos"))?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "auto");
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    let state = AppState::new(&cfg, content, 2026)?;
+    let app = router_with(state.clone());
+    let watch = tokio::spawn(state.watch(cfg)?);
+    assert!(get(&app, "/").await.text().contains("Placeholder"));
+    add_gallery(root.path(), "Wildlife")?;
+    wait_for(&app, "/sitemap", "href=\"/Wildlife\"").await;
+    assert!(
+        get(&app, "/")
+            .await
+            .text()
+            .contains("images/Wildlife/sky.jpg")
+    );
+    fs::remove_dir_all(root.path().join("photos/Wildlife"))?;
+    wait_for(&app, "/sitemap", "href=\"/featured\"").await;
+    assert_eq!(get(&app, "/Wildlife").await.code, 404);
+    watch.abort();
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_open_copy_cannot_become_the_preload_while_another_drop_publishes() -> std::io::Result<()>
 {
