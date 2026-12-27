@@ -239,6 +239,34 @@ decode a WebP frame to check completeness, but it does not validate every pixel
 or search embedded thumbnails, colour profiles, arbitrary private fields or
 visible details in the picture. Exit `0` cannot guarantee privacy.
 
+### Use titles and captions from Lightroom
+
+This is **off by default**. Before turning it on, review **Title** and
+**Caption** in all your JPEG exports. These fields can include private notes
+or locations. They become public even when originals are protected and may
+appear in search results and link previews.
+
+1. Export a JPEG with Title and Caption included. Drop it into a gallery folder.
+2. Set `SHOW_PHOTO_CAPTIONS=true` and recreate the container. In Compose add
+   `SHOW_PHOTO_CAPTIONS: "true"` under the site's `environment`. In Unraid open
+   **Advanced View**, choose **true** for **Var 47: Show photo captions** and
+   click **Apply**.
+3. Open the gallery. Title appears under the photo. Open the viewer to see
+   Caption as the longer description. No extra files are needed.
+
+Darkroom reads only XMP `dc:title` and `dc:description` (the `x-default` entry
+or plain text) for the primary photo. Only JPEGs without detectable XMP use
+IPTC Object Name (2:05) and Caption/Abstract (2:120) from Photoshop metadata.
+Even damaged XMP prevents fallback to an older IPTC copy. Use UTF-8 text up to
+256 bytes for the title and 2,048 for the description. The inspection limits
+above apply. Sidecars, extended packets and other image formats aren't
+supported. Missing or invalid text leaves the usual fallbacks in place.
+
+In a curated gallery, a photo's `caption` overrides Title and `description`
+overrides Caption. An empty string suppresses that import. For screen readers,
+authored alternative text, description and caption take priority, followed by
+the embedded description, title and finally the readable filename.
+
 ### Show camera settings in the viewer
 
 Set `SHOW_EXIF=true` in the site's environment and recreate the container.
@@ -247,7 +275,7 @@ camera model, lens model, focal length, aperture, shutter speed and ISO
 when available. It skips missing or invalid fields. Only local JPEG, PNG
 and still WebP originals within the inspection limits above are supported.
 
-The default is off, so Darkroom skips this extra inspection. When enabled,
+The default is off. This setting is independent of photo captions. When enabled,
 review the model names in your exports before publishing. These are text
 fields. The viewer does not display location, time or serial number tags.
 **Showing or hiding EXIF does not change access to original files.**
@@ -439,6 +467,7 @@ fallback fonts for missing characters.
 | `SHOW_PLACEHOLDERS` | `true` | For fixed lists, `false` hides empty galleries unless all are empty |
 | `MARK_PLACEHOLDERS` | `true` | Small "Placeholder" tag on stand-in photos |
 | `SHOW_EXIF` | `false` | Only the exact value `true` shows camera settings in the viewer |
+| `SHOW_PHOTO_CAPTIONS` | `false` | Only the exact value `true` publishes [embedded JPEG titles and descriptions](#use-titles-and-captions-from-lightroom) |
 | `CONTACT_TO` | *(empty)* | Where contact-form messages go |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | *(empty)* | The Gmail account that sends them (see below) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | `smtp.gmail.com`, `465`, `true` | Use another mail server instead of Gmail. Darkroom rejects non-integer or out-of-range ports at startup |
@@ -514,7 +543,8 @@ gallery in the given order, put a photo at `/photos/urban/tower.jpg` and use
 
 Set an optional `description` on a gallery or photo for search engines. Your
 photo's `alt` takes priority for screen readers. When blank, Darkroom uses the
-photo description, then the caption, then the filename.
+photo description, then the caption, then [optional embedded text](#use-titles-and-captions-from-lightroom)
+before falling back to the filename.
 
 Use local paths under `images/` and positive dimensions. With `autoScanFolders` enabled,
 additional photos in each gallery folder are appended. Malformed JSON or an invalid

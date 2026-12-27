@@ -593,6 +593,7 @@ fn fit_inside_respects_both_limits_without_upscaling() {
             height,
             orientation: 1,
             viewer_exif: None,
+            captions: None,
             variants: vec![],
         };
         assert_eq!(photo.fit(w), expected);

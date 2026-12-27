@@ -226,6 +226,11 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
+        name: "SHOW_PHOTO_CAPTIONS",
+        default: "false",
+        exempt: &[],
+    },
+    Var {
         name: "CONTACT_TO",
         default: "",
         exempt: &[],

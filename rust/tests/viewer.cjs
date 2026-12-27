@@ -46,6 +46,28 @@ async function checkIcon(page, selector, direction = 0) {
   if (direction) assert(tip * direction > 2, selector + ' tip offset ' + tip);
 }
 
+// Start on Previous and follow the normal controls through the scrollable text.
+async function checkLegendKeyboard(page, shot, javaScriptEnabled) {
+  if (javaScriptEnabled) {
+    await shot.locator('.zoom:enabled').waitFor();
+    await page.keyboard.press('Tab');
+    await shot.locator('.zoom:focus').waitFor();
+  }
+  await page.keyboard.press('Tab');
+  const paragraph = shot.locator('.legend p:focus-visible');
+  await paragraph.waitFor();
+  assert(await paragraph.evaluate(p =>
+    getComputedStyle(p).outlineStyle !== 'none' && p.scrollHeight > p.clientHeight && p.scrollTop === 0));
+  await page.keyboard.press('End');
+  // Poll from the driver so the check also works with page scripting disabled.
+  const atEnd = () => paragraph.evaluate(p => p.scrollTop + p.clientHeight >= p.scrollHeight - 1);
+  for (let i = 0; i < 40 && !await atEnd(); i++) await page.waitForTimeout(50);
+  assert(await atEnd(), JSON.stringify(await paragraph.evaluate(p =>
+    [p.scrollTop, p.clientHeight, p.scrollHeight])));
+  await page.keyboard.press('Tab');
+  await shot.locator(javaScriptEnabled ? '.play:focus' : '.next:focus').waitFor();
+}
+
 async function checkExif(browser, javaScriptEnabled) {
   for (const [width, height] of [[320, 568], [568, 280]]) {
     const page = await browser.newPage({
@@ -58,7 +80,7 @@ async function checkExif(browser, javaScriptEnabled) {
       const shot = page.locator('.shot').first();
       const second = page.locator('.shot').nth(1);
       await shot.locator('.exif').waitFor();
-      assert.match(await shot.locator('.legend').textContent(), /Evening light.*ISO 400/);
+      assert.match(await shot.locator('.legend').textContent(), /Evening light.*Last light over the harbour.*ISO 400/);
       const geometry = await shot.evaluate(el => {
         const img = el.querySelector('img');
         const box = img.getBoundingClientRect();
@@ -85,15 +107,21 @@ async function checkExif(browser, javaScriptEnabled) {
       await shot.locator('.next').tap();
       await second.locator('.close').waitFor();
       assert.equal(await second.locator('.exif').count(), 0);
+      assert.equal(await second.locator('.legend p').textContent(), 'Morning mist over '.repeat(10).trim());
+      await second.locator('.prev').focus();
+      await checkLegendKeyboard(page, second, javaScriptEnabled);
       await second.locator('.prev').focus();
       await page.keyboard.press('Enter');
       await shot.locator('.close').waitFor();
       await page.keyboard.press('Tab');
       await shot.locator('.close:focus').waitFor();
+      await page.keyboard.press('Tab');
+      await shot.locator('.prev:focus').waitFor();
+      await checkLegendKeyboard(page, shot, javaScriptEnabled);
       await page.touchscreen.tap(5, Math.floor(height / 2));
       await page.locator('#tile-1:focus').waitFor();
     } catch (error) {
-      throw new Error(browser.browserType().name() + ' EXIF at ' + width, { cause: error });
+      throw new Error(browser.browserType().name() + ' EXIF at ' + width + ' JS ' + javaScriptEnabled, { cause: error });
     } finally {
       await page.close();
     }

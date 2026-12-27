@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
+    captions::Captions,
     files::{self, Entry, Stamp},
-    is_image, metadata, webp,
+    inspection, is_image, metadata, webp,
 };
 use crate::Config;
 
@@ -56,6 +57,8 @@ pub(super) struct Photo {
     // missing or unreadable EXIF block isn't scanned again on every refresh.
     #[serde(skip)]
     pub viewer_exif: Option<String>,
+    #[serde(skip)]
+    pub captions: Option<Captions>,
     pub variants: Vec<Variant>,
 }
 
@@ -307,7 +310,7 @@ impl Library {
                     let old = previous
                         .and_then(|p| p.photos.get(&path))
                         .filter(|p| p.watermark.as_ref() == mark);
-                    match discover(&dir, name, &path, old, writes, cfg.show_exif, &mut probe) {
+                    match discover(&dir, name, &path, old, writes, cfg, &mut probe) {
                         Ok(mut photo) => {
                             photo.watermark = mark.cloned();
                             library.photos.insert(path, photo);
@@ -505,7 +508,7 @@ fn discover(
     path: &str,
     previous: Option<&Photo>,
     writes: Option<&super::Writes>,
-    show_exif: bool,
+    cfg: &Config,
     probe: &mut impl FnMut(&File) -> io::Result<Option<metadata::Dimensions>>,
 ) -> io::Result<Photo> {
     let mut file = files::open(dir, name, false)?;
@@ -514,7 +517,9 @@ fn discover(
     if writes.is_some_and(|w| !w.ready(path, source, old.is_some(), &file)) {
         return Err(io::ErrorKind::WouldBlock.into());
     }
-    if let Some(old) = old.filter(|p| p.viewer_exif.is_some() == show_exif) {
+    if let Some(old) = old.filter(|p| {
+        p.viewer_exif.is_some() == cfg.show_exif && p.captions.is_some() == cfg.show_photo_captions
+    }) {
         return Ok(old.clone());
     }
     let (width, height, orientation) = probe(&file)?.unwrap_or((0, 0, 1));
@@ -523,7 +528,14 @@ fn discover(
     } else {
         String::new()
     };
-    let viewer_exif = show_exif.then(|| super::viewer::settings(&file));
+    let metadata = if cfg.show_exif || cfg.show_photo_captions {
+        inspection::extract(&file, cfg.show_photo_captions).unwrap_or_default()
+    } else {
+        inspection::Metadata::default()
+    };
+    let viewer_exif = cfg
+        .show_exif
+        .then(|| super::viewer::settings(metadata.exif.as_ref()));
     if Stamp::read(&file)? != source {
         return Err(io::ErrorKind::WouldBlock.into());
     }
@@ -535,6 +547,7 @@ fn discover(
         height,
         orientation,
         viewer_exif,
+        captions: cfg.show_photo_captions.then_some(metadata.captions),
         variants: vec![],
     })
 }

@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::Cursor;
 use std::os::unix::fs::FileExt;
 
-use super::{files::Stamp, metadata, webp};
+use super::{captions, files::Stamp, metadata, webp};
 
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 const INVALID: &str = "malformed or incomplete image";
@@ -16,9 +16,10 @@ type Result<T> = std::result::Result<T, &'static str>;
 pub(super) struct Metadata {
     pub exif: Option<exif::Exif>,
     pub blocks: BTreeSet<&'static str>,
+    pub captions: captions::Captions,
 }
 
-pub(super) fn extract(file: &File) -> Result<Metadata> {
+pub(super) fn extract(file: &File, read_captions: bool) -> Result<Metadata> {
     let stamp = Stamp::read(file).map_err(|_| "unreadable file")?;
     if stamp.size > MAX_FILE {
         return Err(LIMIT);
@@ -28,7 +29,7 @@ pub(super) fn extract(file: &File) -> Result<Metadata> {
         .map_err(|_| "unreadable file")?;
     let mut result = Metadata::default();
     if let Some(body) = bytes.strip_prefix(b"\xff\xd8") {
-        result.jpeg(body)?;
+        result.jpeg(body, read_captions)?;
     } else if let Some(body) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") {
         if !metadata::complete(file, stamp.size) {
             return Err(INVALID);
@@ -67,7 +68,8 @@ impl Metadata {
 
     // A first-match container reader can miss APP1 after another APP1 or
     // between progressive scans. Skip stuffed bytes and restart markers.
-    fn jpeg(&mut self, mut bytes: &[u8]) -> Result<()> {
+    fn jpeg(&mut self, mut bytes: &[u8], read_captions: bool) -> Result<()> {
+        let mut packets = captions::Packets::default();
         let mut scan = false;
         let mut image = false;
         let mut segments = 0;
@@ -85,7 +87,10 @@ impl Metadata {
             bytes = rest;
             match marker {
                 0 | 0xd0..=0xd7 if scan => continue,
-                0xd9 if image && bytes.is_empty() => return Ok(()),
+                0xd9 if image && bytes.is_empty() => {
+                    self.captions = packets.parse(self.blocks.contains("XMP"));
+                    return Ok(());
+                }
                 0..=0xbf | 0xd0..=0xd9 => return Err(INVALID),
                 _ => (),
             }
@@ -97,6 +102,9 @@ impl Metadata {
             let body = bytes.get(2..len).ok_or(INVALID)?;
             bytes = &bytes[len..];
             scan = marker == 0xda;
+            if read_captions {
+                packets.record(marker, body);
+            }
             let category = match marker {
                 0xe1 if body.starts_with(b"Exif\0\0") => {
                     self.exif(body)?;

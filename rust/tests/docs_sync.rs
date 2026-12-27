@@ -98,7 +98,9 @@ fn unraid_choices(target: &str) -> String {
     };
     match target {
         "SHOW_PLACEHOLDERS" | "MARK_PLACEHOLDERS" | "SMTP_SECURE" => "true|false".into(),
-        "TRUST_PROXY" | "HSTS_ENABLED" | "EARLY_HINTS" | "SHOW_EXIF" => "false|true".into(),
+        "TRUST_PROXY" | "HSTS_ENABLED" | "EARLY_HINTS" | "SHOW_EXIF" | "SHOW_PHOTO_CAPTIONS" => {
+            "false|true".into()
+        }
         "ENCODE_CONCURRENCY" => format!("2|1|{}", numbers(3, 8)),
         "TRUST_PROXY_HOPS" => numbers(1, 32),
         // Unraid substitutes the whole option list for an empty selection.
@@ -178,6 +180,7 @@ fn unraid_selects_the_first_choice_and_passes_only_that_value() {
     assert_eq!(selected.show_placeholders, defaults.show_placeholders);
     assert_eq!(selected.mark_placeholders, defaults.mark_placeholders);
     assert_eq!(selected.show_exif, defaults.show_exif);
+    assert!(!selected.show_photo_captions);
     assert_eq!(selected.mail.secure, defaults.mail.secure);
     assert_eq!(selected.trust_proxy, defaults.trust_proxy);
     assert_eq!(selected.http.hsts_enabled, defaults.http.hsts_enabled);

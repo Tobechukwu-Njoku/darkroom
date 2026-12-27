@@ -73,6 +73,37 @@ fn jpeg(tiff: &[u8]) -> Vec<u8> {
     [&JPEG[..2], &segment, &JPEG[2..]].concat()
 }
 
+fn xmp(properties: &str) -> Vec<u8> {
+    let packet = format!(
+        r#"<?xpacket begin="" id="test"?>
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+                   xmlns:d="http://purl.org/dc/elements/1.1/" xmlns:dc="urn:private">
+            <rdf:Description rdf:about="">
+              <d:creator>PRIVATE</d:creator><dc:title>PRIVATE</dc:title>
+              <dc:region><rdf:Description><d:title>PRIVATE</d:title></rdf:Description></dc:region>
+              {properties}
+            </rdf:Description>
+            <rdf:Description rdf:about="urn:other"><d:description>PRIVATE</d:description></rdf:Description>
+          </rdf:RDF>
+        </x:xmpmeta><?xpacket end="w"?>"#
+    );
+    app1(&[b"http://ns.adobe.com/xap/1.0/\0", packet.as_bytes()].concat())
+}
+
+fn iptc(data: &[u8]) -> Vec<u8> {
+    let mut payload = b"Photoshop 3.0\x008BIM\x04\x04\x02ab\0".to_vec();
+    let length = u32::try_from(data.len()).expect("small dataset");
+    payload.extend(length.to_be_bytes());
+    payload.extend(data);
+    if data.len() % 2 == 1 {
+        payload.push(0);
+    }
+    let mut segment = app1(&payload);
+    segment[1] = 0xed;
+    segment
+}
+
 fn camera() -> Vec<u8> {
     let mut tiff = b"II*\0\x08\0\0\0\x04\0".to_vec();
     entry(&mut tiff, 0x0110, 2, 6, 214); // model
@@ -141,10 +172,200 @@ async fn page(state: &AppState, path: &str) -> String {
 }
 
 #[tokio::test]
+async fn embedded_text_is_opt_in_escaped_and_bound_to_the_current_photo() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("photos/film");
+    fs::create_dir_all(&dir)?;
+    let title = r#"<d:title><rdf:Alt>
+        <rdf:li xml:lang="de">PRIVATE</rdf:li>
+        <rdf:li xml:lang="x-default">Café &amp; light</rdf:li>
+        </rdf:Alt></d:title>"#;
+    let desc = r#"<d:description><rdf:Alt>
+        <rdf:li xml:lang="x-default">Evening  &lt;script&gt; "dusk"</rdf:li>
+        </rdf:Alt></d:description>"#;
+    let path = dir.join("01-blue-hill--feature.jpg");
+    let original = jpeg(&camera());
+    let packet = xmp(&format!("{title}{desc}"));
+    fs::write(&path, [&original[..2], &packet, &original[2..]].concat())?;
+    let report = run(tmp.path(), &["photos"], 1);
+    assert!(report.contains("XMP") && !report.contains("Café"));
+
+    let mut env = Env::empty();
+    env.set("PUBLIC_URL", "https://photos.example");
+    let (mut cfg, content) = startup_at(&env, tmp.path()).expect("site");
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let off = page(&state, "/film").await;
+    assert!(off.contains(r#"alt="Blue hill""#));
+    assert!(!off.contains("Café") && !off.contains("Evening"));
+    let link = off.split_once(r#"href="/photo/"#).expect("photo link").1;
+    let key = link.split_once('#').expect("fragment").0;
+
+    cfg.show_photo_captions = true;
+    state.refresh(&cfg, content.clone(), 2026)?;
+    let on = page(&state, "/film").await;
+    assert!(!on.contains("PRIVATE") && !on.contains("ISO 400"));
+    assert!(on.contains("<figcaption>Café &amp; light</figcaption>"));
+    let description = "Evening &lt;script&gt; &quot;dusk&quot;";
+    assert!(on.contains(&format!(r#"alt="{description}""#)));
+    assert!(on.contains(&format!(
+        r#"<p tabindex="0">Café &amp; light<br>{description}</p>"#
+    )));
+    let shared = page(&state, &format!("/photo/{key}")).await;
+    assert!(shared.contains(&format!(
+        r#"property="og:description" content="{description}""#
+    )));
+    for other in [
+        page(&state, "/images/film/").await,
+        fs::read_to_string(cfg.cache_dir.join("manifest.json"))?,
+    ] {
+        assert!(
+            !other.contains("Café") && !other.contains("Evening") && !other.contains("PRIVATE")
+        );
+    }
+    cfg.show_photo_captions = false;
+    state.refresh(&cfg, content.clone(), 2026)?;
+    assert_eq!(page(&state, "/film").await, off);
+    cfg.show_photo_captions = true;
+    cfg.show_exif = true;
+    state.refresh(&cfg, content.clone(), 2026)?;
+    let both = page(&state, "/film").await;
+    assert!(both.contains("Café") && both.contains("ISO 400") && !both.contains("PRIVATE"));
+    fs::write(path, JPEG)?;
+    state.refresh(&cfg, content, 2026)?;
+    let replaced = page(&state, "/film").await;
+    assert!(replaced.contains(r#"alt="Blue hill""#) && !replaced.contains("Café"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn authored_description_wins_in_the_viewer_and_preview() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut env = Env::empty();
+    env.set("PUBLIC_URL", "https://photos.example");
+    let (mut cfg, mut content) = startup_at(&env, tmp.path()).expect("site");
+    let dir = tmp.path().join("photos/film");
+    fs::create_dir_all(&dir)?;
+    let packet = xmp("<d:title>Dawn</d:title><d:description>PRIVATE</d:description>");
+    let film = content.model["categories"]
+        .as_array_mut()
+        .expect("categories")
+        .iter_mut()
+        .find(|g| g["id"] == "film")
+        .expect("film");
+    film["photos"] = json!([]);
+    for (name, description) in [("1.jpg", "Morning mist"), ("2.jpg", "Dawn"), ("3.jpg", " ")] {
+        fs::write(dir.join(name), [&JPEG[..2], &packet, &JPEG[2..]].concat())?;
+        film["photos"].as_array_mut().expect("photos").push(json!({
+            "src":format!("images/film/{name}"), "w":1, "h":1, "description":description
+        }));
+    }
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let off = page(&state, "/film").await;
+    assert!(!off.contains(r#"<p tabindex="0">"#));
+    cfg.show_photo_captions = true;
+    state.refresh(&cfg, content, 2026)?;
+    let on = page(&state, "/film").await;
+    assert!(!on.contains("PRIVATE"));
+    assert!(on.contains(r#"<p tabindex="0">Dawn<br>Morning mist</p>"#));
+    assert_eq!(on.matches(r#"<p tabindex="0">Dawn</p>"#).count(), 2);
+    let link = on.split_once(r#"href="/photo/"#).expect("photo link").1;
+    let key = link.split_once('#').expect("fragment").0;
+    let shared = page(&state, &format!("/photo/{key}")).await;
+    assert!(shared.contains(r#"property="og:description" content="Morning mist""#));
+    Ok(())
+}
+
+#[tokio::test]
+async fn iptc_only_and_authored_fields_and_malformed_packets() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (mut cfg, mut content) = gallery(tmp.path())?;
+    cfg.show_photo_captions = true;
+    let dir = tmp.path().join("photos/film");
+    let iim = b"\x1c\x01\x5a\0\x03\x1b%G\x1c\x02\x05\0\x04Dawn\x1c\x02\x50\0\x07PRIVATE\x1c\x02\x78\0\x08Sun rise";
+    let legacy = iptc(iim);
+    let private = xmp("<d:title>PRIVATE</d:title><d:description>PRIVATE</d:description>");
+    let film = content.model["categories"]
+        .as_array_mut()
+        .expect("categories")
+        .iter_mut()
+        .find(|g| g["id"] == "film")
+        .expect("film");
+    let authored = &mut film["photos"][0];
+    authored["alt"] = json!("My alt");
+    authored["description"] = json!("My description");
+    film["photos"].as_array_mut().expect("photos").push(json!({
+        "src":"images/film/08-empty.jpg", "w":1, "h":1, "caption":"", "description":""
+    }));
+    let write = |name: &str, data: &[u8]| {
+        fs::write(dir.join(name), [&JPEG[..2], data, &JPEG[2..]].concat())
+    };
+    write("1.jpg", &private)?;
+    write("2.jpg", &legacy)?;
+    write(
+        "3.jpg",
+        &[legacy.clone(), xmp("<d:title>New</d:title>")].concat(),
+    )?;
+    write("05-truncated.jpg", &iptc(&iim[..iim.len() - 1]))?;
+    let dtd =
+        app1(b"http://ns.adobe.com/xap/1.0/\0<!DOCTYPE x SYSTEM 'https://invalid.example/a'><x/>");
+    write("06-invalid.jpg", &[dtd, legacy.clone()].concat())?;
+    write("07-duplicate.jpg", &[private.as_slice(), &private].concat())?;
+    write("08-empty.jpg", &private)?;
+    let oversized = xmp(&format!(
+        "<d:title>{}</d:title><d:description>{}</d:description>",
+        "x".repeat(257),
+        "y".repeat(2049)
+    ));
+    write("09-oversized.jpg", &oversized)?;
+    let nested = xmp("<d:title><rdf:Description>PRIVATE</rdf:Description></d:title>");
+    write("10-nested.jpg", &nested)?;
+    let missing_nul = app1(b"http://ns.adobe.com/xap/1.0/<broken/>");
+    write("11-malformed.jpg", &[legacy, missing_nul].concat())?;
+    let state = AppState::new(&cfg, content, 2026)?;
+    let html = page(&state, "/film").await;
+    assert!(!html.contains("PRIVATE"));
+    assert!(html.contains(r#"alt="My alt""#));
+    assert!(html.contains(r#"itemprop="description" content="My description""#));
+    assert!(html.contains("<figcaption>Evening light</figcaption>"));
+    assert!(html.contains("<figcaption>Dawn</figcaption>"));
+    assert!(html.contains(r#"alt="Sun rise""#));
+    assert!(html.contains(r#"alt="New""#));
+    for fallback in [
+        "Truncated",
+        "Invalid",
+        "Duplicate",
+        "Empty",
+        "Oversized",
+        "Nested",
+        "Malformed",
+    ] {
+        assert!(html.contains(&format!(r#"alt="{fallback}""#)));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "requires Node, Playwright and its browsers"]
 async fn viewer_exif_browsers() -> std::io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let (_, content) = gallery(tmp.path())?;
+    let original = jpeg(&camera());
+    let packet = xmp(&format!(
+        "<d:description>{}</d:description>",
+        "Last light over the harbour. ".repeat(40)
+    ));
+    fs::write(
+        tmp.path().join("photos/film/1.jpg"),
+        [&original[..2], &packet, &original[2..]].concat(),
+    )?;
+    let title = xmp(&format!(
+        "<d:title>{}</d:title>",
+        "Morning mist over ".repeat(10)
+    ));
+    fs::write(
+        tmp.path().join("photos/film/2.jpg"),
+        [&JPEG[..2], &title, &JPEG[2..]].concat(),
+    )?;
     let urban = tmp.path().join("photos/urban");
     fs::create_dir_all(&urban)?;
     for n in 1..=6 {
@@ -154,6 +375,7 @@ async fn viewer_exif_browsers() -> std::io::Result<()> {
     env.set("PUBLIC_URL", "https://photos.example");
     let (mut cfg, _) = startup_at(&env, tmp.path()).expect("site");
     cfg.show_exif = true;
+    cfg.show_photo_captions = true;
     let app = router_with(AppState::new(&cfg, content, 2026)?);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}", listener.local_addr()?);
@@ -183,7 +405,7 @@ async fn viewer_only_publishes_selected_settings_for_the_current_original() -> s
     let on = page(&state, "/film").await;
     assert!(!on.contains("PRIVATE"));
     assert!(on.contains("<figcaption>Evening light</figcaption>"));
-    assert!(on.contains(r#"<p>Evening light<span class="exif">"#));
+    assert!(on.contains(r#"<p tabindex="0">Evening light<span class="exif">"#));
     assert_eq!(on.matches(r#"alt="Evening light""#).count(), 2);
     let tiles = on.split_once(r#"<div class="viewer""#).expect("viewer").0;
     assert!(tiles.contains(r#"itemprop="caption" content="Evening light""#));
