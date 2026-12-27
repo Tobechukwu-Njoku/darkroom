@@ -184,13 +184,13 @@ and logs a warning for an invalid address. Visitors can always use `/sitemap`.
 
 With `PUBLIC_URL` set, sharing a gallery gives messaging apps the gallery title,
 photographer, a short description and the automatic cover from the site map.
-For an individual photograph, copy **Photo link** in the viewer. Darkroom uses
+For an individual photograph, choose **Share** in the viewer. Darkroom uses
 that photograph and its description, caption or alternative text. It provides
 Open Graph and large-image card tags without contacting any sharing service.
 Apps decide how to display previews and may cache them.
 
 Photo links include the stable photo ID in the path so an app can read it
-without the `#` fragment. After moving to another photo, copy **Photo link**
+without the `#` fragment. After moving to another photo, choose **Share**
 again to share the new selection. A removed or replaced photo returns
 “Not Found” at its old share address. Existing gallery links with just a
 fragment still open the viewer. Without a valid public address, Darkroom
@@ -529,10 +529,15 @@ fragments to the server, so old hash links open the first gallery. Both `/` and
 `/contact`, `/thanks` and `/sitemap`. Image links under `/images/` still accept
 `?w=` but use available sizes or, without protection, the original.
 
-To share the photograph on screen, right-click or long-press **Photo link** and
-copy the link, or follow it and copy the address bar. After a swipe or arrow
-scroll the address bar can still show the previous photo. **Photo link** always
-points to the visible photo in its named gallery, even from the home page.
+Choose **Share** to open your device’s share menu. If sharing is unavailable,
+Darkroom copies the link and briefly shows **Link copied**, or offers the
+address for you to copy manually. Cancelling the share menu leaves your
+clipboard alone.
+
+You can also right-click or long-press **Share** and copy the link, even
+without JavaScript. After a swipe or arrow scroll the address bar can still
+show the previous photo. **Share** points to the visible photo in its named
+gallery, even from the home page.
 Use Previous, Next and Close, or tap the empty space around the photo to close.
 Swipe and arrow scrolling depend on browser support. Escape does not close the viewer.
 
@@ -572,7 +577,7 @@ Above these limits or if loading fails, you can still zoom the current picture.
 These limits apply only to extra zoom requests. Normal responsive image
 selection can use the original before encoding completes unless protection is on.
 
-Choose **Enquire** beside **Photo link** to ask about the photo on screen.
+Choose **Enquire** beside **Share** to ask about the photo on screen.
 Contact shows a thumbnail and a link back to that photo. If you need to
 correct a field, the photo stays with your draft. If the photo is no longer
 available when you send, Darkroom keeps the draft and lets you choose

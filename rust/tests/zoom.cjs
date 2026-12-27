@@ -255,6 +255,19 @@ async function checkTouch(browser) {
   assert.equal(requests.length, 2);
   assert.equal(requests[1].pathname, '/images/film/2.png');
   assert.equal(await page.locator('.shot:target').getAttribute('id'), await page.locator(first).getAttribute('id'));
+  // No PUBLIC_URL or sharing APIs. Even with the original loaded, offer the gallery link.
+  await page.evaluate(() => {
+    navigator.share = undefined;
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+  });
+  const prompt = page.waitForEvent('dialog');
+  const tap = second.locator('.permalink').tap();
+  const dialog = await prompt;
+  const value = dialog.defaultValue();
+  await dialog.dismiss();
+  await tap;
+  assert.equal(value, new URL('/film#' + await second.getAttribute('id'), url).href);
+  assert.equal(await second.locator('.share-status').textContent(), '');
   await second.locator('.close').tap();
   await page.locator('#tile-2:focus').waitFor();
   await page.close();

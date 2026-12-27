@@ -220,7 +220,15 @@ impl<'a> Photo<'a> {
                             @if self.share { "/photo/" (gallery) "." (&self.id) }
                             @else { "/" (gallery) }
                             "#" (&self.id)
-                        } { "Photo link" }
+                        } {
+                            svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                                stroke-linejoin="round" aria-hidden="true" {
+                                path d="M12 15V3m-5 5 5-5 5 5M4 12v9h16v-9" {}
+                            }
+                            "Share"
+                        }
+                        span.share-status role="status" {}
                         @if let Some(key) = enquiry {
                             a.enquire href={"/contact?photo=" (key)} { "Enquire" }
                             @if key.len() <= crate::contact::MAX_KEY {

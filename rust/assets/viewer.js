@@ -158,6 +158,38 @@
   const toggle = point => change(scale() > 1 ? 1 : 2, point);
   const photo = e => e.target.matches('picture img') && e.target.closest('.shot') === visible();
   const modified = e => e.ctrlKey || e.metaKey || e.altKey;
+  let copiedTimer;
+  function clearCopied() {
+    clearTimeout(copiedTimer);
+    const notice = viewer.querySelector('.share-status:not(:empty)');
+    if (notice) notice.textContent = '';
+  }
+  viewer.addEventListener('click', async e => {
+    const link = e.target.closest('.permalink');
+    if (!link || e.defaultPrevented || e.button || modified(e) || e.shiftKey) return;
+    e.preventDefault();
+    // Resolve the root-relative permalink without inheriting URL credentials.
+    const url = new URL(link.getAttribute('href'), location.origin).href;
+    const status = link.parentElement.querySelector('.share-status');
+    clearCopied();
+    if (navigator.share) {
+      try {
+        await navigator.share({ url });
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      window.prompt('Copy this photo link', url);
+      return;
+    }
+    status.textContent = 'Link copied';
+    copiedTimer = setTimeout(clearCopied, 2000);
+  });
+
   viewer.addEventListener('click', e => {
     if (e.target.closest('.zoom')) toggle();
   });

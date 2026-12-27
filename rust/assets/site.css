@@ -604,6 +604,8 @@ body:not(:has(:target)) .shot[autofocus] :is(.close,.controls) { visibility: vis
   border-radius: 22px;
   font-size: 14px;
 }
+.controls .permalink { display: flex; align-items: center; gap: 5px; }
+.permalink svg { pointer-events: none; }
 .legend { flex: 1; max-width: 48rem; text-align: center; font-size: 14px; }
 .legend span { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .legend p { margin: 4px 0 0; max-height: 20dvh; overflow: auto; }
@@ -626,7 +628,8 @@ body:not(:has(:target)) .shot[autofocus] :is(.close,.controls) { visibility: vis
   fill: currentColor;
   color: #ffb8bf;
 }
-.saved:not(:empty) {
+.share-status:empty { position: absolute; }
+.share-status:not(:empty), .saved:not(:empty) {
   position: absolute;
   top: 50px;
   left: 0;
@@ -635,6 +638,7 @@ body:not(:has(:target)) .shot[autofocus] :is(.close,.controls) { visibility: vis
   font-size: 13px;
   background: #16161c;
 }
+.photo-actions:has(.saved:not(:empty)) .share-status { top: 88px; }
 #show-favourites {
   position: absolute;
   top: 12px;
