@@ -159,9 +159,7 @@
   const photo = e => e.target.matches('picture img') && e.target.closest('.shot') === visible();
   const modified = e => e.ctrlKey || e.metaKey || e.altKey;
 
-  // Keep the same fitted picture and hit targets throughout a gesture.
-  // A tap on the picture only reveals controls. Double tap, pinch and
-  // swipe still belong to the gesture handlers below.
+  // Keep the fitted picture in place while the controls fade.
   let playing, interval, idle;
   function reveal() {
     clearTimeout(idle);
@@ -180,8 +178,24 @@
   window.addEventListener('hashchange', showPhoto);
   viewer.addEventListener('focusin', showPhoto);
   viewer.addEventListener('pointermove', reveal);
-  viewer.addEventListener('pointerdown', reveal);
-  viewer.addEventListener('click', reveal, true);
+  // A touch click can be hit-tested again after reveal() or pause() has
+  // put a control under the finger. Capture the original target first.
+  let idleTouch;
+  viewer.addEventListener('pointerdown', e => {
+    idleTouch = e.pointerType === 'touch' && viewer.classList.contains('idle') ? e.target : null;
+    reveal();
+  }, true);
+  viewer.addEventListener('click', e => {
+    const target = idleTouch;
+    idleTouch = null;
+    reveal();
+    // Keyboard and assistive clicks have no tap count. A swipe or pinch
+    // may have left a touch without a corresponding click.
+    if (!target || !e.detail || target === e.target) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    target.closest('.close')?.click();
+  }, true);
   viewer.addEventListener('wheel', reveal, { passive: true });
   viewer.addEventListener('scroll', e => {
     if (e.target.matches('.legend p')) reveal();
