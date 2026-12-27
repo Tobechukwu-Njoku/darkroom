@@ -559,7 +559,7 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   opacity: 0;
   transition: opacity .2s;
 }
-.viewer.idle :is(.controls > a, .photo-actions > *, .legend > :not(.play)) { pointer-events: none; }
+.viewer.idle :is(.controls > a, .photo-actions > *, .legend > :not(:focus-visible)) { pointer-events: none; }
 /* Fragment links work everywhere. Only allow manual scrolling when the
    visible shot can also select the controls in the keyboard focus order.
    Keep the shot itself focusable so repeated arrow presses still scroll. */

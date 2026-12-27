@@ -158,6 +158,52 @@
   const toggle = point => change(scale() > 1 ? 1 : 2, point);
   const photo = e => e.target.matches('picture img') && e.target.closest('.shot') === visible();
   const modified = e => e.ctrlKey || e.metaKey || e.altKey;
+
+  // Keep the fitted picture in place while the controls fade.
+  let playing, interval, idle;
+  function reveal() {
+    clearTimeout(idle);
+    viewer.classList.remove('idle');
+    idle = setTimeout(() => {
+      if (!viewer.clientWidth) return;
+      if (!playing && viewer.querySelector('.close:focus-visible, .controls :focus-visible')) return;
+      viewer.classList.add('idle');
+    }, playing ? 2000 : 4000);
+  }
+  function showPhoto() {
+    // Slideshow advances also move focus and change the fragment.
+    if (!playing) reveal();
+  }
+  window.addEventListener('pageshow', showPhoto);
+  window.addEventListener('hashchange', showPhoto);
+  viewer.addEventListener('focusin', showPhoto);
+  viewer.addEventListener('pointermove', reveal);
+  // A touch click can be hit-tested again after reveal() or pause() has
+  // put a control under the finger. Capture the original target first.
+  let idleTouch;
+  viewer.addEventListener('pointerdown', e => {
+    idleTouch = e.pointerType === 'touch' && viewer.classList.contains('idle') ? e.target : null;
+    reveal();
+  }, true);
+  viewer.addEventListener('click', e => {
+    const target = idleTouch;
+    idleTouch = null;
+    reveal();
+    // Keyboard and assistive clicks have no tap count. A swipe or pinch
+    // may have left a touch without a corresponding click.
+    if (!target || !e.detail || target === e.target) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    target.closest('.close')?.click();
+  }, true);
+  viewer.addEventListener('wheel', reveal, { passive: true });
+  viewer.addEventListener('scroll', e => {
+    if (e.target.matches('.legend p')) reveal();
+  }, true);
+  document.addEventListener('keydown', () => {
+    if (viewer.clientWidth) reveal();
+  });
+
   let copiedTimer;
   function clearCopied() {
     clearTimeout(copiedTimer);
@@ -186,6 +232,7 @@
       window.prompt('Copy this photo link', url);
       return;
     }
+    reveal();
     status.textContent = 'Link copied';
     copiedTimer = setTimeout(clearCopied, 2000);
   });
@@ -318,12 +365,6 @@
     if (fullscreen) legend.append(button('fullscreen', '<path fill="none" stroke="currentColor" stroke-width="2" d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>', 'Enter fullscreen'));
   }
 
-  let playing, interval, idle;
-  function reveal() {
-    clearTimeout(idle);
-    viewer.classList.remove('idle');
-    if (playing) idle = setTimeout(() => viewer.classList.add('idle'), 2000);
-  }
   function pause() {
     if (!playing) return;
     clearInterval(interval);
@@ -366,6 +407,7 @@
   });
   document.addEventListener('fullscreenchange', () => {
     pause();
+    reveal();
     const full = document.fullscreenElement === viewer;
     // Close navigates to a tile that is inert until fullscreen ends.
     if (!full) document.querySelector('.frame:target')?.focus();
@@ -382,7 +424,6 @@
   document.addEventListener('keydown', e => {
     if (e.target !== playing || !['Enter', ' '].includes(e.key)) pause();
   });
-  viewer.addEventListener('pointermove', () => { if (playing) reveal(); });
   viewer.addEventListener('wheel', pause, { passive: true });
   for (const event of ['pointerdown', 'click']) {
     viewer.addEventListener(event, e => {
