@@ -164,6 +164,7 @@ impl<'a> Photo<'a> {
         let next = &photos[n % count];
         let caption = text(self.data, "caption");
         let settings = text(self.data, "viewerExif");
+        let description = text(self.data, "viewerDescription");
         // Several gallery slots can share one SVG. Only its painted area
         // should intercept taps in the viewer.
         let ratio = placeholders::by_path(text(self.data, "src")).map_or(self.ratio, |tile| {
@@ -205,9 +206,13 @@ impl<'a> Photo<'a> {
                     }
                     div.legend {
                         span { (n) " / " (count) }
-                        @if !caption.is_empty() || !settings.is_empty() {
+                        @if !caption.is_empty() || !description.is_empty() || !settings.is_empty() {
                             p {
                                 (caption)
+                                @if !description.is_empty() {
+                                    @if !caption.is_empty() { br; }
+                                    (description)
+                                }
                                 @if !settings.is_empty() { span.exif { (settings) } }
                             }
                         }

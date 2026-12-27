@@ -1,15 +1,8 @@
 //! Only formatted, allowlisted fields from the primary image reach the viewer.
-use std::fs::File;
-
 use exif::{Exif, In, Tag, Value};
 
-use super::inspection;
-
-pub(super) fn settings(file: &File) -> String {
-    let Ok(inspection::Metadata {
-        exif: Some(data), ..
-    }) = inspection::extract(file)
-    else {
+pub(super) fn settings(exif: Option<&Exif>) -> String {
+    let Some(data) = exif else {
         return String::new();
     };
     let field = |tag| data.get_field(tag, In::PRIMARY).map(|f| &f.value);
@@ -23,7 +16,7 @@ pub(super) fn settings(file: &File) -> String {
             .and_then(number)
             .map(|n| format!("f/{n}")),
         field(Tag::ExposureTime).and_then(shutter),
-        iso(&data).map(|n| format!("ISO {n}")),
+        iso(data).map(|n| format!("ISO {n}")),
     ]
     .into_iter()
     .flatten()

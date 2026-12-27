@@ -171,6 +171,7 @@ impl Library {
                 fields.remove("photoId");
                 fields.remove("originalBytes");
                 fields.remove("viewerExif");
+                fields.remove("viewerDescription");
                 fields.remove("tint");
             }
             photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
@@ -179,18 +180,8 @@ impl Library {
                 ImageRoute::Local(path) => {
                     let source = &self.photos[&path];
                     source.populate(photo, &path, self.protected());
-                    if photo["alt"]
-                        .as_str()
-                        .is_none_or(|alt| alt.trim().is_empty())
-                    {
-                        let name = path.rsplit('/').next().expect("photo filename");
-                        let alt = ["description", "caption"]
-                            .into_iter()
-                            .filter_map(|key| photo[key].as_str())
-                            .find(|s| !s.trim().is_empty())
-                            .map_or_else(|| filename_alt(name, None), str::to_owned);
-                        photo["alt"] = json!(alt);
-                    }
+                    let name = path.rsplit('/').next().expect("photo filename");
+                    source.apply_text(photo, filename_alt(name, None));
                     configured.insert(path);
                     true
                 }
@@ -210,7 +201,8 @@ impl Library {
                     "src": format!("images/{}?{}", encoded(&path), photo.version_query(&path)),
                 });
                 photo.populate(&mut tile, &path, self.protected());
-                tile["alt"] = json!(filename_alt(&name, Some(&mut tile)));
+                let fallback = filename_alt(&name, Some(&mut tile));
+                photo.apply_text(&mut tile, fallback);
                 found.push(tile);
             }
             if !found.is_empty() {
@@ -259,6 +251,35 @@ impl Library {
 }
 
 impl Photo {
+    fn apply_text(&self, tile: &mut Value, fallback: String) {
+        // Even an empty authored caption or description suppresses import
+        // of that field. Keep the existing alt choice ahead of embedded text.
+        let alt = |photo: &Value| {
+            ["alt", "description", "caption"]
+                .into_iter()
+                .filter_map(|key| photo[key].as_str())
+                .find(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+        };
+        let authored = alt(tile);
+        if let Some(captions) = &self.captions {
+            if tile.get("caption").is_none()
+                && let Some(title) = &captions.title
+            {
+                tile["caption"] = json!(title);
+            }
+            if tile.get("description").is_none()
+                && let Some(description) = &captions.description
+            {
+                tile["description"] = json!(description);
+                if tile["caption"] != *description {
+                    tile["viewerDescription"] = json!(description);
+                }
+            }
+        }
+        tile["alt"] = json!(authored.or_else(|| alt(tile)).unwrap_or(fallback));
+    }
+
     fn version_query(&self, path: &str) -> String {
         format!("v={}&photo={}", &self.revision(path)[..32], self.id)
     }
@@ -569,6 +590,7 @@ mod responsive_tests {
             height: 124,
             orientation: 1,
             viewer_exif: None,
+            captions: None,
             variants: vec![],
         };
         for w in LADDER {

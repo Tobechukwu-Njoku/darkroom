@@ -186,6 +186,8 @@ pub struct Config {
     pub mark_placeholders: bool,
     /// Only an explicit `SHOW_EXIF=true` publishes camera settings.
     pub show_exif: bool,
+    /// Publish embedded titles and descriptions only on explicit opt-in.
+    pub show_photo_captions: bool,
     /// `CONTACT_TO`.
     pub contact_to: String,
     /// The mail settings.
@@ -309,6 +311,7 @@ impl Config {
             show_placeholders: env.flag("SHOW_PLACEHOLDERS", true),
             mark_placeholders: env.flag("MARK_PLACEHOLDERS", true),
             show_exif: env.exact_true_dialect("SHOW_EXIF"),
+            show_photo_captions: env.exact_true_dialect("SHOW_PHOTO_CAPTIONS"),
             contact_to: env.get_or_empty("CONTACT_TO").to_owned(),
             mail: Mail {
                 user: env.get_or_empty("GMAIL_USER").to_owned(),
@@ -546,6 +549,17 @@ mod tests {
             assert!(!config(&[("SHOW_EXIF", value)]).show_exif);
         }
         assert!(config(&[("SHOW_EXIF", "true")]).show_exif);
+    }
+
+    #[test]
+    fn captions_require_a_separate_explicit_opt_in() {
+        assert!(!config(&[("SHOW_EXIF", "true")]).show_photo_captions);
+        for value in ["", "false", "1", "TRUE", "true ", "false|true"] {
+            assert!(!config(&[("SHOW_PHOTO_CAPTIONS", value)]).show_photo_captions);
+        }
+        let enabled = config(&[("SHOW_PHOTO_CAPTIONS", "true")]);
+        assert!(enabled.show_photo_captions);
+        assert!(!enabled.show_exif);
     }
 
     #[test]

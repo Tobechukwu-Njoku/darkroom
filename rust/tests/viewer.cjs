@@ -58,7 +58,7 @@ async function checkExif(browser, javaScriptEnabled) {
       const shot = page.locator('.shot').first();
       const second = page.locator('.shot').nth(1);
       await shot.locator('.exif').waitFor();
-      assert.match(await shot.locator('.legend').textContent(), /Evening light.*ISO 400/);
+      assert.match(await shot.locator('.legend').textContent(), /Evening light.*Last light over the harbour.*ISO 400/);
       const geometry = await shot.evaluate(el => {
         const img = el.querySelector('img');
         const box = img.getBoundingClientRect();
