@@ -27,6 +27,9 @@ fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_target(false)
         .with_writer(std::io::stderr)
+        // A disconnected log reader can break stderr. Reporting that failure
+        // back to stderr with eprintln! would panic inside the photo watcher.
+        .log_internal_errors(false)
         .init();
 
     let mut args = std::env::args_os().skip(1);

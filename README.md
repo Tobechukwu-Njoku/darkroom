@@ -162,8 +162,10 @@ from this deduplication.
 
 When you remove or replace a photo or change the watermark, Darkroom cleans
 up matching files from the old manifest once it can confirm the change.
-It leaves uncertain files alone, including unlisted files, links, temporary
-files and old Node caches whose names alone cannot prove ownership.
+Cleanup skips unlisted files, links, temporary files and old Node caches
+whose names alone cannot prove ownership. If an encode finishes just before
+a crash and the manifest was never updated, retrying that encode can replace
+the unlisted file at its exact generated destination.
 
 Look for `verified photo cache usage` in the container logs at startup and
 when the encoding queue empties with changed totals. `files` and `bytes`

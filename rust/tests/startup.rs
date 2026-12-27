@@ -790,18 +790,71 @@ fn check_warns_about_invalid_icons_without_failing() {
     assert!(!out.stderr.contains("favicon.png"));
 }
 
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Server {
+    #[track_caller]
+    fn wait_for_refresh(&mut self, test: impl Fn() -> bool) {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while !test() {
+            if let Some(status) = self.0.try_wait().expect("server status") {
+                panic!("server exited before refresh: {status}");
+            }
+            assert!(Instant::now() < deadline, "watched refresh before polling");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+}
+
+#[test]
+fn closed_stderr_does_not_stop_the_photo_watcher() -> std::io::Result<()> {
+    use std::fs;
+
+    let root = tempfile::tempdir()?;
+    let photos = root.path().join("photos/featured");
+    fs::create_dir_all(&photos)?;
+    image::RgbaImage::new(401, 8)
+        .save(photos.join("first.png"))
+        .expect("synthetic photo");
+    let cache = root.path().join("cache");
+    let manifest = cache.join("manifest.json");
+    // Break the pipe before the first log, independent of which task runs first.
+    let (reader, writer) = std::io::pipe()?;
+    drop(reader);
+    let mut server = Server(
+        Command::new(env!("CARGO_BIN_EXE_darkroom"))
+            .env_clear()
+            .env("CACHE_DIR", cache)
+            .env("GALLERIES", "featured")
+            .env("PORT", "0")
+            .current_dir(root.path())
+            .stderr(writer)
+            .spawn()?,
+    );
+    // A published variant proves the watcher has started its encoder queue.
+    let listed = |name| fs::read_to_string(&manifest).is_ok_and(|s| s.contains(name));
+    server.wait_for_refresh(|| listed(".webp"));
+    fs::write(
+        photos.join("second.jpg"),
+        include_bytes!("fixtures/wide.jpeg"),
+    )?;
+    server.wait_for_refresh(|| listed("featured/second.jpg"));
+    Ok(())
+}
+
 #[test]
 fn first_health_response_covers_writes_in_every_watched_gallery() -> std::io::Result<()> {
     use std::fs;
     use std::io::Write;
-    use std::time::{Duration, Instant};
-    struct Server(std::process::Child);
-    impl Drop for Server {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
+    use std::time::Duration;
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/featured");
     fs::create_dir_all(&dir)?;
@@ -841,16 +894,9 @@ fn first_health_response_covers_writes_in_every_watched_gallery() -> std::io::Re
         file.write_all(&jpeg[..264])?;
         files.push(file);
     }
-    let wait = |test: &dyn Fn() -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(12);
-        while !test() {
-            assert!(Instant::now() < deadline, "watched refresh before polling");
-            std::thread::sleep(Duration::from_millis(30));
-        }
-    };
     std::thread::sleep(Duration::from_millis(1700));
     fs::write(dir.join("sibling.jpg"), jpeg)?;
-    wait(&|| http_get(port, "/images/featured/").contains("sibling.jpg"));
+    server.wait_for_refresh(|| http_get(port, "/images/featured/").contains("sibling.jpg"));
     let index = || fs::read_to_string(root.path().join("cache/manifest.json")).expect("manifest");
     let page = http_get(port, "/");
     let pending = index();
@@ -863,7 +909,7 @@ fn first_health_response_covers_writes_in_every_watched_gallery() -> std::io::Re
     for mut file in files {
         file.write_all(&jpeg[264..])?;
     }
-    wait(&|| {
+    server.wait_for_refresh(|| {
         let page = http_get(port, "/");
         names
             .iter()
