@@ -501,6 +501,12 @@ gallery, even from the home page.
 Use Previous, Next and Close, or tap the empty space around the photo to close.
 Swipe and arrow scrolling depend on browser support. Escape does not close the viewer.
 
+With JavaScript enabled, controls and captions fade after four seconds of
+inactivity. Tap the photo, move the pointer or use the keyboard to bring
+them back. Controls stay visible while you tab through them. With reduced
+motion enabled they disappear without fading. Without JavaScript they
+stay visible.
+
 ### Play a slideshow
 
 Open a photo in a gallery with at least two pictures and choose **Play
