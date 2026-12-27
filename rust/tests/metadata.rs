@@ -171,6 +171,116 @@ async fn page(state: &AppState, path: &str) -> String {
     String::from_utf8(body.to_vec()).expect("text")
 }
 
+fn tile_names(html: &str) -> Vec<&str> {
+    html.split(r#"class="frame""#)
+        .skip(1)
+        .map(|tile| {
+            let src = tile.split_once(" src=\"").expect("tile image").1;
+            let path = src.split_once('?').expect("versioned source").0;
+            path.rsplit_once('/').expect("filename").1
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn photo_order_keeps_curated_photos_first_and_links_stable() -> std::io::Result<()> {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("photos/film");
+    fs::create_dir_all(&dir)?;
+    for (name, seconds) in [("1", 2), ("2", 3), ("5", 1), ("10", 3), ("a", 0), ("b", 4)] {
+        let path = dir.join(format!("{name}.jpg"));
+        fs::write(&path, JPEG)?;
+        fs::File::open(path)?.set_modified(UNIX_EPOCH + Duration::from_secs(seconds))?;
+    }
+    let mut env = Env::empty();
+    env.set("GALLERIES", "film");
+    let (cfg, mut content) = startup_at(&env, tmp.path()).expect("site");
+    content.model["categories"][0]["photos"] = json!([
+        {"src":"images/film/b.jpg", "w":1, "h":1},
+        {"src":"images/film/a.jpg", "w":1, "h":1}
+    ]);
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let initial = page(&state, "/film").await;
+    let by_name = ["b.jpg", "a.jpg", "1.jpg", "2.jpg", "5.jpg", "10.jpg"];
+    let newest = ["b.jpg", "a.jpg", "2.jpg", "10.jpg", "1.jpg", "5.jpg"];
+    let oldest = ["b.jpg", "a.jpg", "5.jpg", "1.jpg", "2.jpg", "10.jpg"];
+    assert_eq!(tile_names(&initial), by_name);
+    let links = r#"class="permalink" href=""#;
+    let original = initial.split(links).nth(3).expect("link to 1.jpg");
+    let href = original.split_once('"').expect("href").0;
+    for (mode, expected, position) in [
+        ("newest", newest, 5),
+        ("oldest", oldest, 4),
+        ("unknown", by_name, 3),
+    ] {
+        env.set("PHOTO_ORDER", mode);
+        let (cfg, _) = startup_at(&env, tmp.path()).expect("site");
+        state.refresh(&cfg, content.clone(), 2026)?;
+        let html = page(&state, "/film").await;
+        assert_eq!(tile_names(&html), expected);
+        let link = html.split(links).nth(position).expect("link");
+        assert_eq!(link.split_once('"').expect("href").0, href);
+    }
+    Ok(())
+}
+
+fn dated(date: &[u8; 19]) -> Vec<u8> {
+    let mut tiff = b"II*\0\x08\0\0\0\x01\0".to_vec();
+    entry(&mut tiff, 0x8769, 4, 1, 26);
+    tiff.extend([0, 0, 0, 0, 2, 0]);
+    entry(&mut tiff, 0x8827, 3, 1, 400);
+    entry(&mut tiff, 0x9003, 2, 20, 56);
+    tiff.extend([0; 4]);
+    tiff.extend(date);
+    tiff.push(0);
+    jpeg(&tiff)
+}
+
+#[tokio::test]
+async fn photo_order_refreshes_private_capture_times() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("photos/First Roll");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("1.jpg"), dated(b"2025:02:29 12:00:00"))?;
+    fs::write(dir.join("2.jpg"), JPEG)?;
+    fs::write(dir.join("3.jpg"), dated(b"2024:03:01 24:00:00"))?;
+    fs::write(dir.join("4.jpg"), dated(b"2024:02:29 11:59:59"))?;
+    for name in ["8.jpg", "10.jpg"] {
+        fs::write(dir.join(name), dated(b"2024:02:29 12:00:00"))?;
+    }
+    let mut env = Env::empty();
+    env.set("GALLERIES", "auto");
+    let (cfg, content) = startup_at(&env, tmp.path()).expect("site");
+    let state = AppState::new(&cfg, content, 2026)?;
+    env.set("PHOTO_ORDER", "date-taken");
+    let (mut cfg, content) = startup_at(&env, tmp.path()).expect("site");
+    state.refresh(&cfg, content.clone(), 2026)?;
+    let html = page(&state, "/First-Roll").await;
+    assert_eq!(
+        tile_names(&html),
+        ["8.jpg", "10.jpg", "4.jpg", "1.jpg", "2.jpg", "3.jpg"]
+    );
+    assert!(!html.contains("ISO 400"));
+    for text in [
+        html,
+        page(&state, "/images/First%20Roll/").await,
+        fs::read_to_string(cfg.cache_dir.join("manifest.json"))?,
+    ] {
+        assert!(!text.contains("2024:02") && !text.contains("date_taken"));
+    }
+    fs::write(dir.join("2.jpg"), dated(b"2026:01:01 00:00:00"))?;
+    state.refresh(&cfg, content.clone(), 2026)?;
+    assert_eq!(tile_names(&page(&state, "/First-Roll").await)[0], "2.jpg");
+    cfg.show_exif = true;
+    state.refresh(&cfg, content, 2026)?;
+    let on = page(&state, "/First-Roll").await;
+    assert_eq!(tile_names(&on)[0], "2.jpg");
+    assert!(on.contains("ISO 400") && !on.contains("2026:01"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn embedded_text_is_opt_in_escaped_and_bound_to_the_current_photo() -> std::io::Result<()> {
     let tmp = tempfile::tempdir()?;

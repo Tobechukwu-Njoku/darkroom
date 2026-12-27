@@ -157,7 +157,7 @@ pub(super) fn visible(dir: &File, failed: impl FnMut(&str)) -> io::Result<Vec<(S
 #[serde(deny_unknown_fields)]
 pub(super) struct Stamp {
     pub size: u64,
-    mtime: (i64, i64),
+    pub(super) mtime: (i64, i64),
     ctime: (i64, i64),
     dev: u64,
     ino: u64,

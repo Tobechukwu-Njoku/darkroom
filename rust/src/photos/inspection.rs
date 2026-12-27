@@ -52,6 +52,29 @@ pub(super) fn extract(file: &File, read_captions: bool) -> Result<Metadata> {
 }
 
 impl Metadata {
+    // Compare whole seconds on the camera clock. Validate calendar and clock
+    // ranges too, since the EXIF parser checks only the field's syntax.
+    pub(super) fn date_taken(&self) -> Option<time::PrimitiveDateTime> {
+        let field = self
+            .exif
+            .as_ref()?
+            .get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY)?;
+        let exif::Value::Ascii(parts) = &field.value else {
+            return None;
+        };
+        let [raw] = parts.as_slice() else {
+            return None;
+        };
+        let date = exif::DateTime::from_ascii(raw).ok()?;
+        if raw.len() != 19 || date.year == 0 {
+            return None;
+        }
+        time::Date::from_calendar_date(i32::from(date.year), date.month.try_into().ok()?, date.day)
+            .ok()?
+            .with_hms(date.hour, date.minute, date.second)
+            .ok()
+    }
+
     fn exif(&mut self, payload: &[u8]) -> Result<()> {
         if self.exif.is_some() {
             return Err("multiple EXIF blocks");
