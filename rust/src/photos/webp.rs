@@ -155,7 +155,7 @@ pub(super) fn validate(bytes: &[u8], expected: (u32, u32), sample: bool) -> Opti
 }
 
 fn decode(bytes: &[u8], expected: (u32, u32), sample: bool) -> Option<Decoded> {
-    if frame(bytes) != Some(expected) {
+    if frame(bytes, false) != Some(expected) {
         return None;
     }
     let mut decoder = WebPDecoder::new(Cursor::new(bytes)).ok()?;
@@ -229,7 +229,10 @@ fn tint_ignores_transparency_noise_and_balanced_colour() {
     );
 }
 
-fn frame(mut data: &[u8]) -> Option<(u32, u32)> {
+// Before decoding a static image, check the coded frame dimensions separately
+// from the canvas. Staged originals may contain EXIF, derivatives never may.
+pub(super) fn frame(mut data: &[u8], allow_exif: bool) -> Option<(u32, u32)> {
+    let forbidden_flags = if allow_exif { 2 } else { 0x0a };
     let header = data.split_off(..12)?;
     let riff = u32::from_le_bytes(header[4..8].try_into().ok()?);
     if &header[..4] != b"RIFF"
@@ -250,11 +253,12 @@ fn frame(mut data: &[u8]) -> Option<(u32, u32)> {
             data.split_off_first()?;
         }
         match tag {
-            b"VP8X" if index == 0 && len == 10 && body[0] & 0x0a == 0 => (),
+            b"VP8X" if index == 0 && len == 10 && body[0] & forbidden_flags == 0 => (),
             b"VP8 " | b"VP8L" if size.is_none() => {
                 size = Some(dimensions(tag, len, body)?);
             }
-            b"EXIF" | b"eXIf" | b"VP8X" | b"VP8 " | b"VP8L" | b"ANIM" | b"ANMF" => return None,
+            b"EXIF" | b"eXIf" if !allow_exif => return None,
+            b"VP8X" | b"VP8 " | b"VP8L" | b"ANIM" | b"ANMF" => return None,
             _ if index == 0 => return None,
             _ => (),
         }

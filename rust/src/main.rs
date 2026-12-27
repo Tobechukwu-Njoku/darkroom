@@ -47,24 +47,36 @@ fn main() -> ExitCode {
 
     let preflight = command
         .as_deref()
-        .is_some_and(|arg| arg == "check-metadata");
+        .and_then(std::ffi::OsStr::to_str)
+        .filter(|arg| matches!(*arg, "check-metadata" | "check-quality"));
     if let Err(error) = runtime::drop_privileges() {
         tracing::error!("cannot set process credentials: {error}");
-        return ExitCode::from(if preflight { 2 } else { 1 });
+        return ExitCode::from(if preflight.is_some() { 2 } else { 1 });
     }
 
     // Staged originals are independent of the site, including its .env and secrets.
-    if preflight {
+    if let Some(command) = preflight {
         let Some(root) = args
             .next()
             .filter(|s| !s.is_empty() && args.next().is_none())
         else {
-            tracing::error!("usage: darkroom check-metadata DIRECTORY");
+            tracing::error!("usage: darkroom {command} DIRECTORY");
             return ExitCode::from(2);
         };
-        let Ok(status) = darkroom::photos::check_metadata(root.as_ref(), std::io::stdout().lock())
-        else {
-            tracing::error!("incomplete metadata check: cannot read directory or write report");
+        let out = std::io::stdout().lock();
+        let (kind, result) = if command == "check-quality" {
+            (
+                "quality",
+                darkroom::photos::check_quality(root.as_ref(), out).map(|report| report.status()),
+            )
+        } else {
+            (
+                "metadata",
+                darkroom::photos::check_metadata(root.as_ref(), out),
+            )
+        };
+        let Ok(status) = result else {
+            tracing::error!("incomplete {kind} check: cannot read directory or write report");
             return ExitCode::from(2);
         };
         return ExitCode::from(status);
@@ -98,7 +110,7 @@ fn run(app_root: &std::path::Path, command: Option<&std::ffi::OsStr>) -> ExitCod
         }
         Some(_) => {
             tracing::error!(
-                "unknown command. Use `content-js`, `check`, `check-metadata`, `--healthcheck` or no command"
+                "unknown command. Use `content-js`, `check`, `check-metadata`, `check-quality`, `--healthcheck` or no command"
             );
             return ExitCode::FAILURE;
         }
