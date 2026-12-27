@@ -61,6 +61,7 @@ impl Job {
 
 pub(crate) struct Pipeline {
     library: Arc<Library>,
+    reported: Option<CacheUsage>,
     pending: VecDeque<Job>,
     running: Vec<Job>,
     limit: usize,
@@ -68,11 +69,31 @@ pub(crate) struct Pipeline {
     done: mpsc::UnboundedReceiver<Job>,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct CacheUsage {
+    files: u64,
+    bytes: u64,
+}
+
+impl CacheUsage {
+    fn verified(library: &Library) -> Self {
+        let mut usage = Self::default();
+        for variant in library.photos.values().flat_map(|p| &p.variants) {
+            if let Some(stamp) = variant.stamp {
+                usage.files += 1;
+                usage.bytes = usage.bytes.saturating_add(stamp.size);
+            }
+        }
+        usage
+    }
+}
+
 impl Pipeline {
     pub(crate) fn new(limit: usize) -> Self {
         let (send, done) = mpsc::unbounded_channel();
         Self {
             library: Arc::default(),
+            reported: None,
             pending: VecDeque::new(),
             running: vec![],
             limit,
@@ -87,7 +108,11 @@ impl Pipeline {
     pub(crate) fn reconcile(&mut self, library: Arc<Library>, retry: bool) {
         // Don't mark a new source as queued until the index can accept
         // output. A busy producer or missing mount will trigger a rescan.
-        if !library.cache_ready() || (!retry && Arc::ptr_eq(&self.library, &library)) {
+        if !library.cache_ready() {
+            return;
+        }
+        if !retry && Arc::ptr_eq(&self.library, &library) {
+            self.report_usage();
             return;
         }
         if retry {
@@ -121,6 +146,23 @@ impl Pipeline {
         jobs.append(&mut self.pending);
         self.pending = jobs;
         self.library = library;
+        self.report_usage();
+    }
+
+    // One initial snapshot, then changed totals only when the queue drains.
+    fn report_usage(&mut self) {
+        if self.reported.is_some() && (!self.pending.is_empty() || !self.running.is_empty()) {
+            return;
+        }
+        let usage = CacheUsage::verified(&self.library);
+        if self.reported != Some(usage) {
+            tracing::info!(
+                files = usage.files,
+                bytes = usage.bytes,
+                "verified photo cache usage"
+            );
+            self.reported = Some(usage);
+        }
     }
 
     pub(crate) fn dispatch(&mut self) {
@@ -155,15 +197,8 @@ fn eligible(path: &str, photo: &Photo, w: u32) -> bool {
     photo.width > 0
         && photo.source.size <= 128 * 1024 * 1024
         && u64::from(photo.width) * u64::from(photo.height) <= 100_000_000
-        && if photo.watermark.is_some() {
-            LADDER
-                .into_iter()
-                .rev()
-                .find(|&n| n < w)
-                .is_none_or(|last| photo.fit(last) != photo.fit(w))
-        } else {
-            photo.fit(w) != (photo.width, photo.height)
-        }
+        && photo.first_width(w) == w
+        && (photo.watermark.is_some() || photo.fit(w) != (photo.width, photo.height))
         && path.rsplit_once('.').is_some_and(|(_, ext)| {
             ["jpg", "jpeg", "png", "webp"]
                 .iter()
@@ -484,6 +519,52 @@ mod tests {
                 assert!(p[0] >= 252, "{x}: {p:?}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn capped_portrait_queues_one_job_per_size_and_reports_verified_totals() -> io::Result<()> {
+        use std::io::Seek;
+
+        const TALL: &[u8] = include_bytes!("../../tests/fixtures/tall.png");
+        const LARGE: &[u8] = include_bytes!("../../tests/fixtures/2000.webp");
+        let mut log = tempfile::tempfile()?;
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(log.try_clone()?)
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let dir = tempfile::tempdir()?;
+        let (cfg, _) = crate::startup_at(&Env::empty(), dir.path()).expect("config");
+        fs::create_dir_all(&cfg.photos_dir)?;
+        fs::write(cfg.photos_dir.join("private.png"), TALL)?;
+        let first = Arc::new(Library::scan(&cfg, None, None)?);
+        let mut queue = Pipeline::new(1);
+        queue.reconcile(first.clone(), false);
+        for format in ["webp", "avif"] {
+            let widths: Vec<_> = queue
+                .pending
+                .iter()
+                .filter(|j| j.format == format)
+                .map(|j| j.w)
+                .collect();
+            assert_eq!(widths, [400, 800, 1200]);
+        }
+        manifest::publish(&first, "private.png", 1200, "webp", LARGE)?;
+        fs::write(cfg.cache_dir.join("unrelated.webp"), LARGE)?;
+        let next = Arc::new(Library::scan(&cfg, Some(&first), None)?);
+        queue.reconcile(next.clone(), false);
+        assert_eq!(queue.reported, Some(CacheUsage::default()));
+        queue.pending.clear();
+        queue.reconcile(next.clone(), false);
+        queue.reconcile(next, false);
+        log.rewind()?;
+        let mut text = String::new();
+        log.read_to_string(&mut text)?;
+        assert_eq!(text.matches("verified photo cache usage").count(), 2);
+        assert!(text.contains("files=0 bytes=0"));
+        assert!(text.contains(&format!("files=1 bytes={}", LARGE.len())));
+        assert!(!text.contains("private.png") && !text.contains("unrelated.webp"));
         Ok(())
     }
 

@@ -153,10 +153,25 @@ Darkroom converts supported RGB profiles to sRGB before resizing. If a detected
 profile is unsupported, Darkroom keeps the original. Tiles and the viewer can also
 use the original for detail between sizes. Only derivatives have metadata stripped.
 
-Keep `CACHE_DIR` writable, persistent and separate from `PHOTOS_DIR`. Darkroom
-resumes from `manifest.json`. On first use it removes old Node cache entries directly
-in that directory (regular files named with 32 lowercase hex digits and `.webp`).
-Use a dedicated cache for each site.
+Give each site a separate, writable, persistent `CACHE_DIR` outside `PHOTOS_DIR`.
+Darkroom resumes from `manifest.json`. When several widths fit a tall photo to
+the same dimensions, Darkroom generates that size once per format. It removes
+existing identical copies only when it has verified the first size for the
+same photo and format. Watermarked copies and protected zoom are excluded
+from this deduplication.
+
+When you remove or replace a photo or change the watermark, Darkroom cleans
+up matching files from the old manifest once it can confirm the change.
+Cleanup skips unlisted files, links, temporary files and old Node caches
+whose names alone cannot prove ownership. If an encode finishes just before
+a crash and the manifest was never updated, retrying that encode can replace
+the unlisted file at its exact generated destination.
+
+Look for `verified photo cache usage` in the container logs at startup and
+when the encoding queue empties with changed totals. `files` and `bytes`
+cover the current verified WebP and AVIF copies, including marked zoom.
+These are file lengths. The total excludes originals, the manifest, unverified
+files and filesystem overhead.
 
 ### Help people find your photos
 

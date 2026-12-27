@@ -179,8 +179,18 @@ impl Library {
         // In protected mode even an explicit original (including zoom),
         // unknown format or out-of-range width can only select a current
         // derivative. Prefer WebP for detail and for undecorated URLs.
+        // Several widths can hit the same height cap. Keep existing
+        // width and hash URLs usable after redundant copies are retired.
+        let equivalent = published
+            .filter(|p| p.watermark.is_none() && p.width > 0 && LADDER.contains(&w))
+            .map(|p| p.first_width(w))
+            .filter(|&first| first < w);
         let preferred = variants.iter().filter(|v| {
-            !original && v.w != DETAIL && v.w >= w && format.as_ref().is_none_or(|f| f == &v.format)
+            !original
+                && v.w != DETAIL
+                && (v.w >= w
+                    || (Some(v.w) == equivalent && hash.as_ref().is_none_or(|h| h == &v.hash)))
+                && format.as_ref().is_none_or(|f| f == &v.format)
         });
         let marked = self.protected() || (!original && self.watermark.is_some());
         let backup = variants
