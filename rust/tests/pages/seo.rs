@@ -143,6 +143,7 @@ async fn only_rendered_local_photos_reach_the_image_map() -> std::io::Result<()>
     fs::create_dir(root.path().join("config"))?;
     for name in [
         "café & <fox> #?%'s.jpg",
+        "cover.jpg",
         "unlisted.jpg",
         ".hidden.jpg",
         "stand-in.jpg",
@@ -201,6 +202,7 @@ async fn only_rendered_local_photos_reach_the_image_map() -> std::io::Result<()>
     );
     assert_eq!(xml.text().matches("<image:loc>").count(), 1);
     for excluded in [
+        "cover.jpg",
         "unlisted",
         "hidden",
         "stand-in",
@@ -216,6 +218,7 @@ async fn only_rendered_local_photos_reach_the_image_map() -> std::io::Result<()>
         assert!(!xml.text().contains(excluded), "{excluded}");
     }
     let html = page.text();
+    assert!(html.contains(&format!(r#"property="og:image" content="{image}""#)));
     check_curated_cards(&app, html, image).await;
     assert_eq!(html.matches("https://schema.org/ImageObject").count(), 2);
     assert!(html.contains(&format!(r#"itemprop="contentUrl" href="{image}""#)));
@@ -310,6 +313,44 @@ async fn check_shared_viewer(
             home.headers["content-security-policy"]
         );
     }
+}
+
+#[tokio::test]
+async fn named_cover_follows_published_gallery_order_and_refresh() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/City Lights");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("01-river.jpg"), JPEG)?;
+    let square = include_bytes!("../fixtures/square.jpeg");
+    fs::write(dir.join("cover.extra.jpg"), square)?;
+    let mut env = Env::empty();
+    env.set("PUBLIC_URL", "https://photos.example")
+        .set("GALLERIES", "auto");
+    let (cfg, content) = startup_at(&env, root.path()).expect("site");
+    let state = AppState::new(&cfg, content, 2026)?;
+    let app = router_with(state.clone());
+    let initial = get(&app, "/").await;
+    let river = share(initial.text(), 1);
+    fs::write(dir.join("CoVeR.JpG"), square)?;
+    fs::write(
+        dir.join("cover.png"),
+        include_bytes!("../fixtures/tall.png"),
+    )?;
+    for (expected, count) in [("CoVeR.JpG", 4), ("cover.png", 3), ("01-river.jpg", 2)] {
+        let (cfg, content) = startup_at(&env, root.path()).expect("site");
+        state.refresh(&cfg, content, 2026)?;
+        let page = get(&app, "/").await;
+        assert_eq!(share(page.text(), 1), river);
+        assert_eq!(page.text().matches(r#"class="permalink""#).count(), count);
+        let image = format!("/images/City%20Lights/{expected}");
+        assert!(page.text().contains(&format!(
+            r#"property="og:image" content="https://photos.example{image}?photo="#
+        )));
+        let map = get(&app, "/sitemap").await;
+        assert!(map.text().contains(&format!(r#"src="{image}?"#)));
+        fs::remove_file(dir.join(expected))?;
+    }
+    Ok(())
 }
 
 #[tokio::test]

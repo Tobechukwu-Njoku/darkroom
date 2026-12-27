@@ -173,6 +173,7 @@ impl Library {
                 fields.remove("viewerExif");
                 fields.remove("viewerDescription");
                 fields.remove("tint");
+                fields.remove("namedCover");
             }
             photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
                 ImageRoute::Other => true,
@@ -289,6 +290,13 @@ impl Photo {
 
     fn populate(&self, tile: &mut Value, path: &str, protected: bool) {
         tile["photoId"] = json!(self.id);
+        if std::path::Path::new(path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem.eq_ignore_ascii_case("cover"))
+        {
+            tile["namedCover"] = json!(true);
+        }
         tile["sources"] = self.sources(path);
         let (width, height) = if protected {
             // The viewer's existing memory limits apply to the marked detail,

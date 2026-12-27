@@ -132,9 +132,13 @@ photos/
 - Number photos to set their file-name order (`01-`, `02-`, …).
 - In a fixed list, real photos replace placeholders in each gallery. Set `SHOW_PLACEHOLDERS=false`
   to hide empty galleries. If all are empty, placeholders keep the site visible.
-- The site map (`/sitemap`) shows your galleries in order. Darkroom picks the landscape
-  photo that best fits a 3:2 cover, using file order to break ties. With no landscape
-  photos, it uses the first photo. Only the preview is cropped.
+- To choose a gallery cover, name a photo `cover.jpg` before uploading it.
+  Any supported image format works, including `Cover.PNG`. The first published
+  match in gallery order wins and stays in its usual place in the gallery.
+  The site map (`/sitemap`), gallery link previews and automatic colour theme
+  use the same cover. Without a match, Darkroom picks the landscape photo
+  closest to 3:2, breaking ties in gallery order, or the first photo if
+  there are no landscapes. Only the preview is cropped.
 - Add a layout flag to the file name, before the extension:
   - `--full` (Featured): give a photo its own row, sized to fit the screen
   - `--isolate` (Urban): set apart on its own with breathing room
@@ -213,7 +217,7 @@ and logs a warning for an invalid address. Visitors can always use `/sitemap`.
 ### Link previews
 
 With `PUBLIC_URL` set, sharing a gallery gives messaging apps the gallery title,
-photographer, a short description and the automatic cover from the site map.
+photographer, a short description and the cover from the site map.
 For an individual photograph, choose **Share** in the viewer. Darkroom uses
 that photograph and its description, caption or alternative text. It provides
 Open Graph and large-image card tags without contacting any sharing service.
