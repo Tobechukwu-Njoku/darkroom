@@ -249,6 +249,39 @@ again to share the new selection. A removed or replaced photo returns
 fragment still open the viewer. Without a valid public address, Darkroom
 keeps those links and omits the preview tags.
 
+### Check photo quality before publishing
+
+Optional, for a private staging folder **outside your live Photos folder**.
+Finish copying first and leave it unchanged during the check. On Unraid, open
+**Terminal** and replace the example path with your staging folder. Give the
+container user read access to files and read and execute access to folders.
+
+```bash
+docker run --rm --network none --read-only --no-healthcheck \
+  --mount "type=bind,src=/mnt/user/staged,dst=/photos,readonly" \
+  ghcr.io/tobechukwu-njoku/darkroom:latest check-quality /photos
+```
+
+On Linux you can also run `rust/target/release/darkroom check-quality ./staged`.
+Keep the report private. It lists relative filenames. The check reads no site
+settings, writes no cache and never changes files or what gets published.
+
+- **Small** means below 800 px on the **long edge**. This is advice for a sharper
+  viewer image. Keep intentional small exports or export again from the original.
+- **Unreadable or corrupt** means check permissions, finish copying or re-export.
+- **Unsupported** includes common camera raw, HEIC and TIFF files or a recognised
+  format with the wrong extension. Export a JPEG, PNG or WebP copy.
+
+Exit `0` means no findings, `1` means review the advice or problems, and `2`
+means incomplete or no photos found. The check skips hidden entries, links,
+special files and unrelated extensions. It walks up to 16 subfolder levels and
+100,000 entries, inspecting one file at a time up to 64 MiB and 50 megapixels.
+A PNG with more than 4,096 chunks exceeds the inspection limit. Try a smaller
+export or a different PNG encoder.
+It tries to decode JPEG, PNG and still WebP. GIF, AVIF and animated WebP get
+structure checks only. Some damage can go undetected. Review your photos and
+run the separate metadata check below for privacy.
+
 ### Check metadata before publishing
 
 Export copies to a private staging folder **outside the served photos directory**.

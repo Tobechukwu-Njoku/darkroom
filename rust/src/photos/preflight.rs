@@ -20,7 +20,9 @@ const MAX_ENTRIES: usize = 100_000;
 /// Returns an error if traversal or output fails.
 pub fn check_metadata(root: &Path, mut out: impl Write) -> io::Result<u8> {
     let mut report = Report::default();
-    report.walk(&files::staging_root(root)?, Path::new(""), 0, &mut out)?;
+    walk(root, |relative, entry| {
+        report.record(relative, entry, &mut out)
+    })?;
     if report.checked == 0 && report.incomplete == 0 {
         writeln!(out, "incomplete: no originals found")?;
         return Ok(2);
@@ -39,7 +41,6 @@ pub fn check_metadata(root: &Path, mut out: impl Write) -> io::Result<u8> {
 
 #[derive(Default)]
 struct Report {
-    entries: usize,
     checked: usize,
     flagged: usize,
     incomplete: usize,
@@ -50,12 +51,60 @@ impl Report {
         clippy::unnecessary_debug_formatting,
         reason = "quote untrusted filenames and escape controls"
     )]
-    fn walk(
+    fn record(
         &mut self,
+        relative: &Path,
+        entry: Entry<'_>,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        let result = match entry {
+            Entry::File(dir, name) => inspect(dir, name),
+            Entry::Special => Err("link or special file"),
+            Entry::Hidden => Err("hidden or invalid name"),
+            Entry::Incomplete(reason) => Err(reason),
+            Entry::Limit => {
+                self.incomplete += 1;
+                return writeln!(out, "incomplete: entry limit exceeded");
+            }
+        };
+        match result {
+            Ok(categories) => {
+                self.checked += 1;
+                if !categories.is_empty() {
+                    self.flagged += 1;
+                    writeln!(out, "{relative:?} flagged: {}", categories.join(", "))?;
+                }
+            }
+            Err(reason) => {
+                self.incomplete += 1;
+                writeln!(out, "{relative:?} incomplete: {reason}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Entry<'a> {
+    File(&'a File, &'a str),
+    Hidden,
+    Special,
+    Incomplete(&'static str),
+    Limit,
+}
+
+/// Only a regular file gets an openable parent/name pair. Keep the same
+/// traversal limits for both reports while letting each choose what to flag.
+pub(super) fn walk(
+    root: &Path,
+    mut visit: impl FnMut(&Path, Entry<'_>) -> io::Result<()>,
+) -> io::Result<()> {
+    fn descend(
         dir: &File,
         path: &Path,
         depth: usize,
-        out: &mut impl Write,
+        entries: &mut usize,
+        visit: &mut impl FnMut(&Path, Entry<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
         for item in Dir::read_from(dir)? {
             let item = item?;
@@ -63,48 +112,45 @@ impl Report {
             if matches!(name, b"." | b"..") {
                 continue;
             }
-            self.entries += 1;
-            if self.entries > MAX_ENTRIES {
-                writeln!(out, "incomplete: entry limit exceeded")?;
-                self.incomplete += 1;
-                return Ok(());
+            *entries += 1;
+            if *entries > MAX_ENTRIES {
+                return visit(path, Entry::Limit);
             }
             let relative = path.join(OsStr::from_bytes(name));
-            let result = match item.file_name().to_str() {
+            let entry = match item.file_name().to_str() {
                 Ok(name) if files::valid(name) => match files::relative_type(dir, name) {
-                    Ok(FileType::Directory) if depth == MAX_DEPTH => Err("depth limit"),
+                    Ok(FileType::Directory) if depth == MAX_DEPTH => {
+                        Entry::Incomplete("depth limit")
+                    }
                     Ok(FileType::Directory) => match files::open(dir, name, true) {
                         Ok(child) => {
-                            self.walk(&child, &relative, depth + 1, out)?;
-                            if self.entries > MAX_ENTRIES {
+                            descend(&child, &relative, depth + 1, entries, visit)?;
+                            if *entries > MAX_ENTRIES {
                                 return Ok(());
                             }
                             continue;
                         }
-                        Err(_) => Err("unreadable directory"),
+                        Err(_) => Entry::Incomplete("unreadable directory"),
                     },
-                    Ok(FileType::RegularFile) => inspect(dir, name),
-                    Ok(_) => Err("link or special file"),
-                    Err(_) => Err("unreadable entry"),
+                    Ok(FileType::RegularFile) => Entry::File(dir, name),
+                    Ok(_) => Entry::Special,
+                    Err(_) => Entry::Incomplete("unreadable entry"),
                 },
-                _ => Err("hidden or invalid name"),
+                _ if name.starts_with(b".") => Entry::Hidden,
+                _ => Entry::Incomplete("hidden or invalid name"),
             };
-            match result {
-                Ok(categories) => {
-                    self.checked += 1;
-                    if !categories.is_empty() {
-                        self.flagged += 1;
-                        writeln!(out, "{relative:?} flagged: {}", categories.join(", "))?;
-                    }
-                }
-                Err(reason) => {
-                    self.incomplete += 1;
-                    writeln!(out, "{relative:?} incomplete: {reason}")?;
-                }
-            }
+            visit(&relative, entry)?;
         }
         Ok(())
     }
+
+    descend(
+        &files::staging_root(root)?,
+        Path::new(""),
+        0,
+        &mut 0,
+        &mut visit,
+    )
 }
 
 fn inspect(dir: &File, name: &str) -> Result<Vec<&'static str>, &'static str> {

@@ -12,6 +12,8 @@ mod metadata;
 mod model;
 mod preflight;
 pub use preflight::check_metadata;
+mod quality;
+pub use quality::{QualityReport, check_quality};
 mod serving;
 mod viewer;
 mod watermark;

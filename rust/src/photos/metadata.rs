@@ -26,7 +26,7 @@ pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
     if head.starts_with(&[255, 216]) {
         jpeg_complete(file).unwrap_or(false)
     } else if head.starts_with(b"\x89PNG\r\n\x1a\n") {
-        tail == *b"\0\0\0\0IEND\xaeB\x60\x82" && png_complete(file, size)
+        matches!(png_status(file, size, &tail), PngStatus::Complete)
     } else if matches!(&head[..6], b"GIF87a" | b"GIF89a") {
         tail.ends_with(b";") && gif_complete(file, size).unwrap_or(false)
     } else if webp_header(&head, size) {
@@ -56,30 +56,45 @@ pub(super) fn is_webp(file: &std::fs::File, size: u64) -> bool {
     file.read_exact_at(&mut head, 0).is_ok() && webp_header(&head, size)
 }
 
-// An ancillary chunk can contain an entire IEND, including its CRC.
-fn png_complete(file: &std::fs::File, size: u64) -> bool {
+pub(super) enum PngStatus {
+    Complete,
+    Invalid,
+    ChunkLimit,
+}
+
+// An ancillary chunk can contain an entire IEND, including its CRC. Check
+// both the suffix and the chunk boundaries. Only the offline quality report
+// distinguishes a budget stop from a failed completion check.
+pub(super) fn png_status(file: &std::fs::File, size: u64, suffix: &[u8]) -> PngStatus {
+    if !suffix.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82") {
+        return PngStatus::Invalid;
+    }
     let mut offset = 8;
     let mut image = false;
     for index in 0..MAX_CHUNKS {
         let mut header = [0; 8];
         if file.read_exact_at(&mut header, offset).is_err() {
-            return false;
+            return PngStatus::Invalid;
         }
         let length = u32::from_be_bytes(header[..4].try_into().expect("chunk length"));
         offset += 12 + u64::from(length);
         if offset > size {
-            return false;
+            return PngStatus::Invalid;
         }
         match &header[4..] {
             b"IHDR" if index == 0 && length == 13 => (),
-            b"IHDR" => return false,
-            _ if index == 0 => return false,
+            b"IEND" if image && length == 0 && offset == size => return PngStatus::Complete,
+            b"IHDR" | b"IEND" => return PngStatus::Invalid,
+            _ if index == 0 => return PngStatus::Invalid,
             b"IDAT" if length > 0 => image = true,
-            b"IEND" => return image && length == 0 && offset == size,
             _ => (),
         }
     }
-    false
+    if size - offset < 12 {
+        PngStatus::Invalid
+    } else {
+        PngStatus::ChunkLimit
+    }
 }
 
 // The trailer byte is legal in palettes, extensions and compressed data.
