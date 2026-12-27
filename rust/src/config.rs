@@ -215,6 +215,8 @@ pub struct Config {
     pub show_exif: bool,
     /// Publish embedded titles and descriptions only on explicit opt-in.
     pub show_photo_captions: bool,
+    /// Only an explicit opt-in publishes gallery description files.
+    pub show_gallery_intros: bool,
     /// `CONTACT_TO`.
     pub contact_to: String,
     /// The mail settings.
@@ -340,6 +342,7 @@ impl Config {
             photo_order: PhotoOrder::parse(env.get_or_empty("PHOTO_ORDER")),
             show_exif: env.exact_true_dialect("SHOW_EXIF"),
             show_photo_captions: env.exact_true_dialect("SHOW_PHOTO_CAPTIONS"),
+            show_gallery_intros: env.exact_true_dialect("SHOW_GALLERY_INTROS"),
             contact_to: env.get_or_empty("CONTACT_TO").to_owned(),
             mail: Mail {
                 user: env.get_or_empty("GMAIL_USER").to_owned(),
@@ -588,6 +591,16 @@ mod tests {
         let enabled = config(&[("SHOW_PHOTO_CAPTIONS", "true")]);
         assert!(enabled.show_photo_captions);
         assert!(!enabled.show_exif);
+    }
+
+    #[test]
+    fn gallery_intros_require_a_separate_explicit_opt_in() {
+        assert!(!config(&[]).show_gallery_intros);
+        assert!(!config(&[("SHOW_PHOTO_CAPTIONS", "true")]).show_gallery_intros);
+        for value in ["", "false", "1", "TRUE", "true ", "false|true"] {
+            assert!(!config(&[("SHOW_GALLERY_INTROS", value)]).show_gallery_intros);
+        }
+        assert!(config(&[("SHOW_GALLERY_INTROS", "true")]).show_gallery_intros);
     }
 
     #[test]

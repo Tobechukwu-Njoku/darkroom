@@ -1171,6 +1171,146 @@ fn add_gallery(root: &Path, name: &str) -> std::io::Result<()> {
 }
 
 #[tokio::test]
+async fn gallery_intro_follows_the_discovered_folder_and_text_only_edits() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    add_gallery(root.path(), "Night Walks")?;
+    let dir = root.path().join("photos/Night Walks");
+    let file = dir.join("description.txt");
+    fs::create_dir(root.path().join("photos/Night-Walks"))?;
+    fs::write(
+        root.path().join("photos/Night-Walks/description.txt"),
+        "PRIVATE",
+    )?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "auto")
+        .set("SHOW_GALLERY_INTROS", "true")
+        .set("PUBLIC_URL", "https://photos.example");
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    let state = AppState::new(&cfg, content, 2026)?;
+    let app = router_with(state.clone());
+    let watch = tokio::spawn(state.watch(cfg)?);
+    let before = get(&app, "/Night-Walks").await;
+    assert!(!before.text().contains("PRIVATE"));
+    fs::write(&file, "\u{feff}  Café <script> & \"one\"\n")?;
+    wait_for(&app, "/", "Café &lt;script&gt;").await;
+    let page = get(&app, "/Night-Walks").await;
+    let escaped = "Café &lt;script&gt; &amp; &quot;one&quot;";
+    for prefix in [
+        r#"<p class="intro__description">"#,
+        r#"name="description" content=""#,
+        r#"property="og:description" content=""#,
+    ] {
+        assert!(page.text().contains(&format!("{prefix}{escaped}")));
+    }
+    assert!(!page.text().contains("Café <script>"));
+    assert!(
+        !get(&app, "/images/Night%20Walks/")
+            .await
+            .text()
+            .contains("Café")
+    );
+    for path in [
+        "/images/Night%20Walks/description.txt",
+        "/images/Night%20Walks/description%2Etxt?original",
+    ] {
+        assert_eq!(get(&app, path).await.code, 404);
+    }
+    fs::write(&file, "\u{feff}  Café <script> & \"two\"\n")?;
+    wait_for(&app, "/index.html", "&quot;two&quot;").await;
+    assert_ne!(page.tag(), get(&app, "/").await.tag());
+    fs::remove_file(file)?;
+    wait_for(&app, "/", "Night Walks photography").await;
+    assert_eq!(get(&app, "/Night-Walks").await.body, before.body);
+    watch.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn gallery_intro_is_optional_bounded_and_never_follows_links() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    add_gallery(root.path(), "fauna")?;
+    let dir = root.path().join("photos/fauna");
+    let file = dir.join("description.txt");
+    let limit = "é".repeat(1024);
+    fs::write(&file, &limit)?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "fauna")
+        .set("GALLERY_FAUNA_TAGLINE", "Winter light");
+    let (mut cfg, content) = startup_at(&env, root.path()).expect("config");
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let original = get(&app, "/").await;
+    assert!(!original.text().contains(&limit));
+    cfg.show_gallery_intros = true;
+    let reload = || state.refresh(&cfg, content.clone(), 2026);
+    reload()?;
+    let page = get(&app, "/").await;
+    assert!(page.text().contains(&limit));
+    assert!(page.text().contains("“Winter light”"));
+    for invalid in [b" \r\n".as_slice(), b"bad\xff", b"bad\0", &[b'x'; 2049]] {
+        fs::write(&file, invalid)?;
+        reload()?;
+        assert_eq!(get(&app, "/").await.tag(), original.tag());
+    }
+    fs::remove_file(&file)?;
+    let private = root.path().join("private");
+    fs::write(&private, "PRIVATE")?;
+    symlink(private, &file)?;
+    reload()?;
+    assert_eq!(get(&app, "/").await.tag(), original.tag());
+    fs::remove_file(&file)?;
+    fs::write(&file, "PRIVATE")?;
+    fs::remove_file(dir.join("sky.jpg"))?;
+    reload()?;
+    assert!(!get(&app, "/").await.text().contains("PRIVATE"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn gallery_intro_respects_curated_photos_and_authored_descriptions() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    for folder in ["coast", "night", "dawn", "other"] {
+        add_gallery(root.path(), folder)?;
+        fs::write(
+            root.path()
+                .join("photos")
+                .join(folder)
+                .join("description.txt"),
+            format!("Text from {folder}"),
+        )?;
+    }
+    let photo = |id: &str| json!({"src": format!("images/{id}/sky.jpg"), "w": 1, "h": 1});
+    fs::create_dir(root.path().join("config"))?;
+    fs::write(
+        root.path().join("config/content.json"),
+        json!({"autoScanFolders":false,"categories":[
+            {"id":"coast","title":"Sea","layout":"film","photos":[photo("coast")]},
+            {"id":"night","title":"Stars","layout":"film","photos":[photo("night")],
+             "description":"Authored text"},
+            {"id":"dawn","title":"Sunrise","layout":"film","photos":[photo("dawn")],
+             "description":""},
+            {"id":"other","title":"More","layout":"film","photos":[photo("coast")]}
+        ]})
+        .to_string(),
+    )?;
+    let mut env = Env::empty();
+    env.set("SHOW_GALLERY_INTROS", "true");
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    let app = router_with(AppState::new(&cfg, content, 2026)?);
+    assert!(get(&app, "/coast").await.text().contains("Text from coast"));
+    let night = get(&app, "/night").await;
+    assert!(
+        night
+            .text()
+            .contains(r#"name="description" content="Authored text""#)
+    );
+    for path in ["/night", "/dawn", "/other"] {
+        assert!(!get(&app, path).await.text().contains("Text from"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn auto_galleries_require_opt_in_and_respect_curated_content() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     for folder in ["Wildlife", "film", "featured", "urban"] {

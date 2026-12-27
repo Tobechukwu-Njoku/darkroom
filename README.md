@@ -113,6 +113,23 @@ common system folders and names starting with `.`, `_`, `@`, `#` or `$`.
 Keep `about/` for your profile photo. With original protection on, a gallery
 appears once it has a marked copy ready.
 
+### Add a gallery introduction
+
+Save a short plain-text introduction beside the photos, for example
+`photos/film/description.txt` (UTF-8, up to 2,048 bytes). **Review all existing
+`description.txt` files first.** One switch publishes them across the site,
+below each gallery's tagline and in search and link previews.
+
+Set `SHOW_GALLERY_INTROS=true` and recreate the container. In Unraid, open
+**Advanced View**, choose **true** for **Var 49: Show gallery introductions**
+and click **Apply**. After that, edit or delete the file to update the gallery
+automatically.
+
+The gallery must show a photo directly from that folder. For a custom gallery,
+use the folder matching its ID. A gallery `description` in `content.json`,
+even an empty one, keeps its existing behaviour and blocks the file.
+Darkroom ignores blank, unreadable, invalid or oversized files and symlinks.
+
 ### Built-in galleries
 
 Leave `GALLERIES` unset to use these six galleries, or list the IDs you want
@@ -518,6 +535,7 @@ fallback fonts for missing characters.
 | `MARK_PLACEHOLDERS` | `true` | Small "Placeholder" tag on stand-in photos |
 | `SHOW_EXIF` | `false` | Only the exact value `true` shows camera settings in the viewer |
 | `SHOW_PHOTO_CAPTIONS` | `false` | Only the exact value `true` publishes [embedded JPEG titles and descriptions](#use-titles-and-captions-from-lightroom) |
+| `SHOW_GALLERY_INTROS` | `false` | Only the exact value `true` publishes [gallery introductions](#add-a-gallery-introduction) from `description.txt` |
 | `CONTACT_TO` | *(empty)* | Where contact-form messages go |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | *(empty)* | The Gmail account that sends them (see below) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | `smtp.gmail.com`, `465`, `true` | Use another mail server instead of Gmail. Darkroom rejects non-integer or out-of-range ports at startup |

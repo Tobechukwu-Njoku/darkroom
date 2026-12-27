@@ -1,10 +1,41 @@
 //! Folder names are display text and exact inventory keys. Only the derived
 //! ASCII ID goes into routes, share links and favourites.
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 
 use serde_json::{Value, json};
 
-use super::{Photos, manifest::digest, natural_cmp};
+use super::{Library, Photos, files, manifest::digest, natural_cmp};
+
+impl Library {
+    pub(super) fn gallery_introduction(&self, folder: &str) -> Option<String> {
+        const NAME: &str = "description.txt";
+        const LIMIT: usize = 2048;
+        // Use the exact entry from this scan, even on case-insensitive mounts.
+        let (_, entry) = self
+            .directories
+            .get(folder)?
+            .iter()
+            .find(|(n, _)| n == NAME)?;
+        let root = files::root(&self.root).ok()?;
+        let dir = files::open(&root, folder, true).ok()?;
+        let file = files::open(&dir, NAME, false).ok()?;
+        if !entry.matches(&file).ok()? {
+            return None;
+        }
+        let mut text = String::new();
+        file.take(LIMIT as u64 + 1).read_to_string(&mut text).ok()?;
+        if text.len() > LIMIT
+            || text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        {
+            return None;
+        }
+        let text = text.trim_start_matches('\u{feff}').trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    }
+}
 
 fn eligible(name: &str) -> bool {
     let trimmed = name.trim();

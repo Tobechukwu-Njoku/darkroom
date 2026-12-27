@@ -297,6 +297,7 @@ impl<'a> Site<'a> {
     pub fn gallery(&self, index: usize, category: &Value, published: &mut PhotoIndex) -> Html {
         let title = text(category, "title");
         let tagline = text(category, "tagline");
+        let introduction = text(category, "folderIntroduction");
         let (preload, gallery) = gallery::render(category, self, index, published);
         self.page(
             text(category, "id"),
@@ -307,6 +308,7 @@ impl<'a> Site<'a> {
                     div.intro__index { (format!("{:02} / {:02}", index + 1, self.galleries.len())) }
                     h1.intro__title { (title) }
                     @if !tagline.is_empty() { p.intro__tagline { "“" (tagline) "”" } }
+                    @if !introduction.is_empty() { p.intro__description { (introduction) } }
                 }
                 (gallery)
             },

@@ -165,7 +165,12 @@ impl Library {
         Ok(())
     }
 
-    pub(crate) fn populate(&self, model: &mut Value, folders: &HashMap<String, String>) {
+    pub(crate) fn populate(
+        &self,
+        model: &mut Value,
+        folders: &HashMap<String, String>,
+        show_gallery_intros: bool,
+    ) {
         let auto = model["autoScanFolders"] == true;
         for category in model["categories"]
             .as_array_mut()
@@ -198,12 +203,14 @@ impl Library {
                     true
                 }
             });
-            if !auto {
-                continue;
-            }
             let mut found = vec![];
             let folder = folders.get(&id).unwrap_or(&id);
-            for name in self.ordered_images(folder, self.photo_order) {
+            let names = if auto {
+                self.ordered_images(folder, self.photo_order)
+            } else {
+                Vec::new()
+            };
+            for name in names {
                 let path = format!("{folder}/{name}");
                 let photo = &self.photos[&path];
                 if !self.displayable(photo) || configured.contains(&path) {
@@ -217,9 +224,24 @@ impl Library {
                 photo.apply_text(&mut tile, fallback);
                 found.push(tile);
             }
-            if !found.is_empty() {
+            let scanned = !found.is_empty();
+            if scanned {
                 photos.retain(|photo| photo["placeholder"] != true);
                 photos.extend(found);
+            }
+            // A demo tile or a curated photo from another folder does not
+            // authorise publishing text from a directory named after the ID.
+            let fields = category.as_object_mut().expect("validated category");
+            fields.remove("folderIntroduction");
+            if show_gallery_intros
+                && !fields.contains_key("description")
+                && (scanned
+                    || configured
+                        .iter()
+                        .any(|path| path.rsplit_once('/').is_some_and(|(dir, _)| dir == folder)))
+                && let Some(text) = self.gallery_introduction(folder)
+            {
+                fields.insert("folderIntroduction".into(), Value::String(text));
             }
         }
         let about = &mut model["about"];
@@ -492,7 +514,7 @@ mod tests {
                     ]}]
                 });
                 let mut rendered = source.clone();
-                library.populate(&mut rendered, &HashMap::new());
+                library.populate(&mut rendered, &HashMap::new(), false);
                 let photos = rendered["categories"][0]["photos"]
                     .as_array()
                     .expect("photos");
@@ -548,7 +570,7 @@ mod tests {
                 "full":true,"feature":true,"isolate":true,"originalBytes":1
             }]}]
         });
-        library.populate(&mut model, &HashMap::new());
+        library.populate(&mut model, &HashMap::new(), false);
         let photo = &model["categories"][0]["photos"][0];
         assert_eq!(photo["w"], 16);
         assert_eq!(photo["h"], 32);
