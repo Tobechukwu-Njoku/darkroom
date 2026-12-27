@@ -75,6 +75,31 @@ impl Galleries {
     }
 }
 
+/// Order of photos discovered inside each gallery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PhotoOrder {
+    #[default]
+    Filename,
+    Newest,
+    Oldest,
+    DateTaken,
+}
+
+impl PhotoOrder {
+    fn parse(raw: &str) -> Self {
+        match raw {
+            "newest" => Self::Newest,
+            "oldest" => Self::Oldest,
+            "date-taken" => Self::DateTaken,
+            _ => Self::Filename,
+        }
+    }
+
+    pub(crate) fn needs_date(self) -> bool {
+        self == Self::DateTaken
+    }
+}
+
 /// One gallery's `GALLERY_<ID>_TITLE` and `GALLERY_<ID>_TAGLINE`, when either is set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GalleryOverride {
@@ -184,6 +209,8 @@ pub struct Config {
     pub show_placeholders: bool,
     /// `MARK_PLACEHOLDERS`.
     pub mark_placeholders: bool,
+    /// `PHOTO_ORDER` leaves explicitly listed photos in place.
+    pub photo_order: PhotoOrder,
     /// Only an explicit `SHOW_EXIF=true` publishes camera settings.
     pub show_exif: bool,
     /// Publish embedded titles and descriptions only on explicit opt-in.
@@ -310,6 +337,7 @@ impl Config {
                 .collect(),
             show_placeholders: env.flag("SHOW_PLACEHOLDERS", true),
             mark_placeholders: env.flag("MARK_PLACEHOLDERS", true),
+            photo_order: PhotoOrder::parse(env.get_or_empty("PHOTO_ORDER")),
             show_exif: env.exact_true_dialect("SHOW_EXIF"),
             show_photo_captions: env.exact_true_dialect("SHOW_PHOTO_CAPTIONS"),
             contact_to: env.get_or_empty("CONTACT_TO").to_owned(),

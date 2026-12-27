@@ -19,7 +19,7 @@ use super::{
     files::{self, Entry, Stamp},
     inspection, is_image, metadata, webp,
 };
-use crate::Config;
+use crate::{Config, config::PhotoOrder};
 
 pub(super) const LADDER: [u32; 6] = [400, 800, 1200, 1600, 2000, 2400];
 // A separate WebP for protected zoom, outside the responsive source list.
@@ -59,6 +59,9 @@ pub(super) struct Photo {
     pub viewer_exif: Option<String>,
     #[serde(skip)]
     pub captions: Option<Captions>,
+    // Private sort key. Never copy it into a tile or the disk manifest.
+    #[serde(skip)]
+    pub date_taken: Option<time::PrimitiveDateTime>,
     pub variants: Vec<Variant>,
 }
 
@@ -176,6 +179,7 @@ pub(crate) struct Library {
     pub(super) watermark: Option<Arc<super::Watermark>>,
     pub(super) root: PathBuf,
     pub(super) locale: Option<String>,
+    pub(super) photo_order: PhotoOrder,
     pub(super) cache: PathBuf,
     pub(super) photos: Index,
     // Includes visible image files still being written or unreadable at probe time.
@@ -270,6 +274,7 @@ impl Library {
             ),
             root: cfg.photos_dir.clone(),
             locale: cfg.photo_locale.clone(),
+            photo_order: cfg.photo_order,
             cache: cfg.cache_dir.clone(),
             ..Self::default()
         };
@@ -292,6 +297,9 @@ impl Library {
         // A failed photo probe leaves the directory inventory intact. An
         // unclassified entry or unreadable directory may hide a cache alias.
         let mut complete = true;
+        // A missing date is reusable for date-taken only if we looked for it.
+        let reusable =
+            previous.filter(|p| p.photo_order.needs_date() == cfg.photo_order.needs_date());
         let incomplete = &mut library.incomplete;
         let mut pending = vec![String::new()];
         while let Some(folder) = pending.pop() {
@@ -331,7 +339,7 @@ impl Library {
                         tracing::info!(discovered = library.discovered, "scanning photo folders");
                     }
                     let mark = library.watermark.as_ref().map(|m| &m.id);
-                    let old = previous
+                    let old = reusable
                         .and_then(|p| p.photos.get(&path))
                         .filter(|p| p.watermark.as_ref() == mark);
                     match discover(&dir, name, &path, old, writes, cfg, &mut probe) {
@@ -546,7 +554,8 @@ fn discover(
     } else {
         String::new()
     };
-    let metadata = if cfg.show_exif || cfg.show_photo_captions {
+    let by_date = cfg.photo_order.needs_date();
+    let metadata = if cfg.show_exif || cfg.show_photo_captions || by_date {
         inspection::extract(&file, cfg.show_photo_captions).unwrap_or_default()
     } else {
         inspection::Metadata::default()
@@ -565,6 +574,7 @@ fn discover(
         height,
         orientation,
         viewer_exif,
+        date_taken: if by_date { metadata.date_taken() } else { None },
         captions: cfg.show_photo_captions.then_some(metadata.captions),
         variants: vec![],
     })

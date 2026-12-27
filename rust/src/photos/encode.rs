@@ -574,6 +574,7 @@ mod tests {
             height,
             orientation,
             viewer_exif: None,
+            date_taken: None,
             captions: None,
             variants: vec![],
         }

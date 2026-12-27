@@ -622,6 +622,7 @@ fn fit_inside_respects_both_limits_without_upscaling() {
             height,
             orientation: 1,
             viewer_exif: None,
+            date_taken: None,
             captions: None,
             variants: vec![],
         };

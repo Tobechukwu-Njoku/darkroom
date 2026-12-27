@@ -201,6 +201,11 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
+        name: "PHOTO_ORDER",
+        default: "filename",
+        exempt: &[],
+    },
+    Var {
         name: "GALLERY_<ID>_TITLE",
         default: "per gallery",
         exempt: GALLERY_FAMILY,

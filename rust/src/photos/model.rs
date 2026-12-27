@@ -10,7 +10,7 @@ use super::{
     manifest::{DETAIL, Photo},
     serving::ImageRoute,
 };
-use crate::{content::encode_uri_component, representation::Resource};
+use crate::{config::PhotoOrder, content::encode_uri_component, representation::Resource};
 
 pub(crate) fn encoded(path: &str) -> String {
     path.split('/')
@@ -63,26 +63,38 @@ impl Photos for Library {
     }
 
     fn images_in(&self, folder: &str) -> Vec<String> {
+        // Content defaults (in particular the About portrait) use filenames.
+        self.ordered_images(folder, PhotoOrder::Filename)
+    }
+}
+
+impl Library {
+    fn ordered_images(&self, folder: &str, order: PhotoOrder) -> Vec<String> {
         let Some(entries) = self.directories.get(folder) else {
             return vec![];
         };
         let mut names: Vec<_> = entries
             .iter()
-            .filter(|(name, _)| {
-                self.photos
-                    .get(&format!("{folder}/{name}"))
-                    .is_some_and(|photo| !self.protected() || self.displayable(photo))
+            .filter_map(|(name, _)| {
+                let photo = self.photos.get(&format!("{folder}/{name}"))?;
+                (!self.protected() || self.displayable(photo)).then_some((name, photo))
             })
-            .map(|(name, _)| name.clone())
             .collect();
-        let order = DirPhotos::with_locale(&self.root, self.locale.as_deref());
-        let collator = order.collator.as_deref().unwrap_or(&DEFAULT_COLLATOR);
-        names.sort_by(|a, b| collator.compare(a, b));
-        names
+        let locale = DirPhotos::with_locale(&self.root, self.locale.as_deref());
+        let collator = locale.collator.as_deref().unwrap_or(&DEFAULT_COLLATOR);
+        // Entries start in byte order, so even equivalent numeric names are stable.
+        names.sort_by(|(a, left), (b, right)| {
+            match order {
+                PhotoOrder::Filename => std::cmp::Ordering::Equal,
+                PhotoOrder::Newest => right.source.mtime.cmp(&left.source.mtime),
+                PhotoOrder::Oldest => left.source.mtime.cmp(&right.source.mtime),
+                PhotoOrder::DateTaken => right.date_taken.cmp(&left.date_taken),
+            }
+            .then_with(|| collator.compare(a, b))
+        });
+        names.into_iter().map(|(name, _)| name.clone()).collect()
     }
-}
 
-impl Library {
     fn displayable(&self, photo: &Photo) -> bool {
         photo.width > 0
             && (!self.protected()
@@ -191,7 +203,7 @@ impl Library {
             }
             let mut found = vec![];
             let folder = folders.get(&id).unwrap_or(&id);
-            for name in self.images_in(folder) {
+            for name in self.ordered_images(folder, self.photo_order) {
                 let path = format!("{folder}/{name}");
                 let photo = &self.photos[&path];
                 if !self.displayable(photo) || configured.contains(&path) {
@@ -593,6 +605,7 @@ mod responsive_tests {
             height: 124,
             orientation: 1,
             viewer_exif: None,
+            date_taken: None,
             captions: None,
             variants: vec![],
         };

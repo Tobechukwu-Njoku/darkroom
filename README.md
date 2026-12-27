@@ -129,7 +129,8 @@ photos/
   film/      03-roll--feature.jpg
 ```
 
-- Number photos to set their file-name order (`01-`, `02-`, …).
+- Number photos to set their default file-name order (`01-`, `02-`, …), or
+  [sort by date](#photo-order).
 - In a fixed list, real photos replace placeholders in each gallery. Set `SHOW_PLACEHOLDERS=false`
   to hide empty galleries. If all are empty, placeholders keep the site visible.
 - The site map (`/sitemap`) shows your galleries in order. Darkroom picks the landscape
@@ -187,6 +188,24 @@ skipped=2 remaining=1` means one photo still needs work.
   individual copies by size and format, including protected zoom.
 
 Larger batches report progress in steps. Unchanged scans stay quiet.
+
+### Photo order
+
+Keep `filename` for the usual order (`2.jpg` before `10.jpg`). To change it,
+choose **Var 48: Photo order** in Unraid's advanced settings or set
+`PHOTO_ORDER` in the site's environment and recreate the container.
+
+- `newest` and `oldest` use the last time each file was modified. Copying or
+  editing photos can change this time.
+- `date-taken` puts the latest shots first using the camera clock to the second
+  (EXIF `DateTimeOriginal`, without time zone conversion). Darkroom checks local
+  JPEG, PNG and still WebP photos within the [inspection limits](#check-metadata-before-publishing).
+  Photos with missing, invalid or unreadable dates come last in filename order.
+
+Ties use filename order. This sorts folder photos within each gallery.
+Explicitly listed photos stay first in their chosen order. Sorting works with
+`SHOW_EXIF` off and adds no dates to the page. Downloadable originals still
+contain their embedded metadata.
 
 ### Help people find your photos
 
@@ -492,6 +511,7 @@ fallback fonts for missing characters.
 | `SOCIAL_INSTAGRAM`, `SOCIAL_X`, `SOCIAL_FACEBOOK`, `SOCIAL_LINKEDIN`, `SOCIAL_BEHANCE`, `SOCIAL_FLICKR`, `SOCIAL_YOUTUBE`, `SOCIAL_500PX`, `SOCIAL_LINKTREE` | *(empty)* | Full `https://` URLs; each one set adds an icon. `SOCIAL_LINKTREE` takes any link-in-bio page (Linktree, Beacons, Carrd…) |
 | `SOCIAL_EMAIL` | *(empty)* | An address shown as an email icon |
 | `GALLERIES` | `featured,fauna,people,landscape,urban,film` | Built-in galleries in order, or `auto` alone for [automatic galleries](#automatic-galleries) |
+| `PHOTO_ORDER` | `filename` | [Photo order](#photo-order) inside each gallery. Choose `filename`, `newest`, `oldest` or `date-taken` |
 | `GALLERY_<ID>_TITLE` | per gallery | Rename a built-in gallery, e.g. `GALLERY_FAUNA_TITLE=Wildlife` |
 | `GALLERY_<ID>_TAGLINE` | per gallery | The quote under a built-in gallery's title |
 | `SHOW_PLACEHOLDERS` | `true` | For fixed lists, `false` hides empty galleries unless all are empty |
