@@ -236,13 +236,15 @@ fn field(value: &Value) -> String {
 impl Contact {
     pub(crate) fn new(cfg: Option<&Config>) -> Self {
         let mailer = cfg.ok_or(Failure::Unavailable).and_then(Mailer::new);
-        if let Some(cfg) = cfg {
-            if mailer.is_ok() {
-                tracing::info!("contact form emails send from {:?}", cfg.mail.user);
-            } else {
-                tracing::info!(
-                    "contact form is OFF: check CONTACT_TO, GMAIL_USER and GMAIL_APP_PASSWORD"
-                );
+        if cfg.is_some() {
+            match &mailer {
+                Ok(_) => tracing::info!("contact form is configured"),
+                Err(Failure::Unavailable) => tracing::info!(
+                    "contact form is OFF. To enable it, set CONTACT_TO, GMAIL_USER and GMAIL_APP_PASSWORD. Use a Gmail app password."
+                ),
+                Err(_) => tracing::info!(
+                    "contact form is OFF. Check the email addresses in CONTACT_TO and GMAIL_USER and the server name in SMTP_HOST."
+                ),
             }
         }
         Self {

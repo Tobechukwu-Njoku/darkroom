@@ -62,7 +62,7 @@ impl Loader {
             },
             Err(error) => error.to_string(),
         };
-        let message = format!("cannot use {}: {error}", path.display());
+        let message = format!("cannot use favicon.png in the Config folder: {error}");
         if previous.as_ref().is_none_or(|f| f.message != message) {
             tracing::warn!("{message}; keeping the last valid favicon or bundled default");
         }

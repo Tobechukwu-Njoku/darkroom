@@ -158,7 +158,7 @@ impl std::fmt::Display for StartupError {
         match self {
             Self::Mail(error) => error.fmt(f),
             Self::Appearance(error) => {
-                write!(f, "check appearance.json and appearance settings: {error}")
+                write!(f, "Appearance (Unraid Path 03: Config → /config): {error}")
             }
             Self::Content { source, .. } => source.fmt(f),
         }

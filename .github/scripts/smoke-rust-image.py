@@ -147,9 +147,9 @@ def smoke(image, arch, root):
         with serve(image, *mounts, "-v", f"{cache}:/app/.cache",
                    "-e", "CACHE_DIR=.cache", "-e", "PUID=1234") as (base, log, _):
             assert "PUID/PGID ignored" in log and "uid=99 gid=100" in log
-            assert "Camera Test" in log and "/photos" in log and "/config/content.json" in log
+            assert "Camera Test" not in log and "content.json overrides" in log
             assert "contact form is OFF" in log and "temporary cache" not in log
-            assert "/config/content.js is no longer read" in log
+            assert "content.js is no longer read" in log
             check_pages(base, photos)
             for n in range(1, 7):
                 path = f"/assets/placeholders/tile-{n}.svg"
@@ -160,8 +160,8 @@ def smoke(image, arch, root):
             assert (manifest.st_uid, manifest.st_gid) == (99, 100)
         with serve(image, *mounts, "-v", f"{cache}:/app/.cache:ro", "--user", "0:0",
                    "-e", "PUID=1234", "-e", "PGID=1235", "-e", "PORT=8090", port=8090) as (base, log, container):
-            assert "/app/.cache (uid=1234 gid=1235 owner=99:100 mode=0775)" in log
-            assert "WARN" in log and "using temporary cache /tmp/darkroom-" in log
+            assert "cache not writable (uid=1234 gid=1235 owner=99:100 mode=0775)" in log
+            assert "WARN" in log and "using temporary cache" in log and "/app/.cache" in log
             assert b"Camera Test" in fetch(base, "/")
             # Inspect the actual writer credentials in the private fallback.
             archive = subprocess.check_output(["docker", "cp", f"{container}:/tmp", "-"])

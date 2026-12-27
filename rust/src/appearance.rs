@@ -194,7 +194,11 @@ impl Appearance {
             let raw = setting(key)?;
             let value = raw.parse().ok().filter(|v| range.contains(v));
             if value.is_none() {
-                tracing::warn!("Ignoring {key}. Expected an integer in {range:?}.");
+                tracing::warn!(
+                    "Ignoring {key}. Use a whole number from {} to {}.",
+                    range.start(),
+                    range.end()
+                );
             }
             value
         };
@@ -216,7 +220,7 @@ impl Appearance {
             watermark_position: setting("WATERMARK_POSITION").and_then(|s| {
                 let position = Position::select(s);
                 if position.is_none() {
-                    tracing::warn!("Ignoring WATERMARK_POSITION. Choose a corner or center.");
+                    tracing::warn!("Ignoring WATERMARK_POSITION. Use top-left, top-right, bottom-left, bottom-right or center.");
                 }
                 position
             }),
@@ -228,8 +232,10 @@ impl Appearance {
     }
 
     pub fn load(&mut self, dir: &Path) -> io::Result<()> {
-        if let Some(bytes) = read(&dir.join("appearance.json"), MAX_JSON)? {
-            self.merge(&bytes)?;
+        if let Some(bytes) = read(&dir.join("appearance.json"), MAX_JSON).map_err(|error| {
+            io::Error::new(error.kind(), format!("cannot read appearance.json: {error}. Use a regular file the app user can read."))
+        })? {
+            self.merge(&bytes).map_err(|error| invalid(&format!("appearance.json: {error}")))?;
         }
         self.logo = logo(dir).unwrap_or_else(|error| {
             tracing::warn!("Ignoring logo.png: {error}");
@@ -251,7 +257,7 @@ impl Appearance {
                     })
                     .transpose()
             })
-            .map_err(|error| invalid(&format!("cannot use watermark.png: {error}")))?;
+            .map_err(|error| invalid(&format!("cannot use watermark.png: {error}. Supply a readable, static PNG with visible artwork (up to 4 MiB and 4096 pixels per side).")))?;
         self.watermark()?;
         Ok(())
     }
@@ -265,7 +271,9 @@ impl Appearance {
 
     pub fn watermark(&self) -> io::Result<Option<Arc<Watermark>>> {
         if self.protection()? && self.watermark.is_none() {
-            return Err(invalid("protectOriginals requires watermark.png"));
+            return Err(invalid(
+                "protectOriginals requires watermark.png. Add a visible PNG with that name to the Config folder to keep originals protected.",
+            ));
         }
         Ok(self.watermark.clone())
     }
@@ -288,18 +296,21 @@ impl Appearance {
             ))
         })?;
         if let Some(name) = file.typography {
-            self.typography.get_or_insert(
-                Typography::select(name.trim()).ok_or_else(|| invalid("unknown typography"))?,
-            );
+            self.typography
+                .get_or_insert(Typography::select(name.trim()).ok_or_else(|| {
+                    invalid("unknown typography. Use a preset such as modern or editorial.")
+                })?);
         }
         if let Some(name) = file.theme {
             self.theme
-                .get_or_insert(Theme::select(name.trim()).ok_or_else(|| invalid("unknown theme"))?);
+                .get_or_insert(Theme::select(name.trim()).ok_or_else(|| {
+                    invalid("unknown theme. Choose classic, auto, ocean, forest or ember.")
+                })?);
         }
         if let Some(name) = file.watermark_position {
             self.watermark_position.get_or_insert(
                 Position::select(name.trim())
-                    .ok_or_else(|| invalid("unknown watermarkPosition"))?,
+                    .ok_or_else(|| invalid("unknown watermarkPosition. Use top-left, top-right, bottom-left, bottom-right or center."))?,
             );
         }
         if let Some(protect) = file.protect_originals {
@@ -335,7 +346,11 @@ impl Appearance {
         ] {
             if let Some(px) = value {
                 if !range.contains(&px) {
-                    return Err(invalid(&format!("{key} must be in {range:?}")));
+                    return Err(invalid(&format!(
+                        "{key} must be from {} to {}",
+                        range.start(),
+                        range.end()
+                    )));
                 }
                 target.get_or_insert(px);
             }
