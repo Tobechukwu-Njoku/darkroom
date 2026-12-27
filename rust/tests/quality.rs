@@ -1,6 +1,6 @@
 //! Staged synthetic photos only. No site, cache, or credentials required.
 use std::fs;
-use std::io::{self, Cursor};
+use std::io::{self, Cursor, Write};
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::Command;
@@ -101,6 +101,41 @@ fn detects_bad_payloads_and_separates_unsupported_from_small() -> io::Result<()>
         }
     );
     assert_eq!(report.status(), 1);
+    Ok(())
+}
+
+#[test]
+fn valid_png_over_chunk_budget_is_incomplete_instead_of_corrupt() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let original = png(800, 2);
+    // Two unfiltered RGB rows. Only the split of this zlib stream changes.
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::none());
+    encoder.write_all(&[0; 2 * (1 + 800 * 3)])?;
+    let pixels = encoder.finish()?;
+    // IHDR and IEND take two of the 4,096 available chunks.
+    for (count, status) in [(4094, 0), (4095, 2)] {
+        let mut bytes = original[..33].to_vec();
+        let mut rest = pixels.as_slice();
+        for index in 1..=count {
+            let len = if index == count { rest.len() } else { 1 };
+            bytes.extend(u32::try_from(len).expect("small chunk").to_be_bytes());
+            let start = bytes.len();
+            bytes.extend(b"IDAT");
+            bytes.extend(&rest[..len]);
+            bytes.extend(crc32fast::hash(&bytes[start..]).to_be_bytes());
+            rest = &rest[len..];
+        }
+        bytes.extend(&original[original.len() - 12..]);
+        let decoded = image::load_from_memory(&bytes).expect("valid split PNG");
+        assert_eq!(decoded.to_rgb8(), RgbImage::new(800, 2));
+        fs::write(temp.path().join("split.png"), bytes)?;
+        let out = run(temp.path(), &["."], status);
+        assert!(out.contains("0 unreadable"), "{out}");
+        if status == 2 {
+            assert!(out.contains("incomplete: inspection limit"), "{out}");
+            assert!(out.contains("1 incomplete"), "{out}");
+        }
+    }
     Ok(())
 }
 

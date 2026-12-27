@@ -174,6 +174,16 @@ fn verify(file: &File, name: &str, bytes: &[u8]) -> Result<(u32, u32), Problem> 
     if ImageFormat::from_path(name).ok() != Some(format) {
         return Err(Problem::Unsupported);
     }
+    let size = bytes.len() as u64;
+    // The orientation probe has the same chunk budget. Check framing first
+    // so a long but valid sequence of IDAT chunks isn't mistaken for damage.
+    if format == ImageFormat::Png {
+        match metadata::png_status(file, size, bytes) {
+            metadata::PngStatus::Complete => (),
+            metadata::PngStatus::Invalid => return Err(Problem::Unreadable),
+            metadata::PngStatus::ChunkLimit => return Err(Problem::Limit),
+        }
+    }
     let (w, h, orientation) = metadata::dimensions(Cursor::new(bytes))
         .ok()
         .flatten()
@@ -182,7 +192,6 @@ fn verify(file: &File, name: &str, bytes: &[u8]) -> Result<(u32, u32), Problem> 
         return Err(Problem::Limit);
     }
     let raw = if orientation >= 5 { (h, w) } else { (w, h) };
-    let size = bytes.len() as u64;
     if format == ImageFormat::WebP {
         if bytes.get(12..16) == Some(b"VP8X") && bytes.get(20).is_some_and(|flags| flags & 2 != 0) {
             return (metadata::is_webp(file, size) && webp::confirm(file, size))
@@ -192,7 +201,7 @@ fn verify(file: &File, name: &str, bytes: &[u8]) -> Result<(u32, u32), Problem> 
         if webp::frame(bytes, true) != Some(raw) {
             return Err(Problem::Unreadable);
         }
-    } else if !metadata::complete(file, size) {
+    } else if format != ImageFormat::Png && !metadata::complete(file, size) {
         return Err(Problem::Unreadable);
     }
     if !matches!(format, ImageFormat::Gif | ImageFormat::Avif) {

@@ -253,6 +253,8 @@ Exit `0` means no findings, `1` means review the advice or problems, and `2`
 means incomplete or no photos found. The check skips hidden entries, links,
 special files and unrelated extensions. It walks up to 16 subfolder levels and
 100,000 entries, inspecting one file at a time up to 64 MiB and 50 megapixels.
+A PNG with more than 4,096 chunks exceeds the inspection limit. Try a smaller
+export or a different PNG encoder.
 It tries to decode JPEG, PNG and still WebP. GIF, AVIF and animated WebP get
 structure checks only. Some damage can go undetected. Review your photos and
 run the separate metadata check below for privacy.
