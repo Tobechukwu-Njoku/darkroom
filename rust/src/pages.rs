@@ -343,7 +343,7 @@ impl AppState {
             .as_array_mut()
             .expect("validated categories")
         {
-            crate::templates::order_photos(category, appearance);
+            crate::templates::organise_photos(category, appearance);
             photos::label_positions(category);
         }
         Ok(content)

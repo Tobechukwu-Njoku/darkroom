@@ -109,6 +109,7 @@ async function renderer(browser, json, desktop, mobile, copies, setup) {
           const link = page.locator('.cover').first();
           assert.equal(await link.getAttribute('href'), '/featured');
           assert.match(await link.locator('img').getAttribute('src'), /^\/images\/featured\/black\.png\?/);
+          assert.equal(await link.locator('img').evaluate(img => getComputedStyle(img).objectPosition), '0% 99%');
           await page.close();
         }
         return;
@@ -384,6 +385,45 @@ async function checkWatermark(browser, page, load) {
   await page.locator('#reset').click();
 }
 
+async function checkFocalPoints(page, expected) {
+  const focus = name => page.getByRole('button', { name: 'Focal point for ' + name, exact: true });
+  const target = page.locator('#focusTarget img');
+  const crop = page.locator('#crop');
+  const position = () => crop.evaluate(img => getComputedStyle(img).objectPosition);
+  const apply = page.locator('#applyPoint');
+  await focus('cover.png').tap();
+  await target.evaluate(img => img.decode());
+  assert.equal(await position(), '50% 50%');
+  assert.ok(await page.locator('#focal').evaluate(el => el.scrollWidth <= el.clientWidth));
+  const box = await target.boundingBox();
+  await target.tap({ position: { x: box.width * .8, y: box.height * .2 } });
+  const [x, y] = (await position()).split(' ').map(parseFloat);
+  assert.ok(Math.abs(x - 80) < 2 && Math.abs(y - 20) < 2);
+  assert.equal(await crop.evaluate(img => getComputedStyle(img).objectFit), 'cover');
+  const preview = await crop.boundingBox();
+  assert.ok(Math.abs(preview.width / preview.height - 1.5) < .03);
+  await page.locator('#resetPoint').tap();
+  assert.equal(await position(), '50% 50%');
+  await apply.tap();
+
+  await focus('black.png').press('Enter');
+  await page.locator('#focusX').press('Home');
+  await page.locator('#focusY').press('End');
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await position(), '0% 99%');
+  await apply.press('Enter');
+  assert.ok(await focus('black.png').evaluate(el => el === document.activeElement));
+  expected.galleries[0].focalPoints = { 'black.png': [0, 99] };
+  assert.deepEqual(JSON.parse(await download(page, null)), expected);
+  await focus('black.png').click();
+  await target.click();
+  assert.notEqual(await position(), '0% 99%');
+  await page.keyboard.press('Escape');
+  await focus('black.png').press('Enter');
+  assert.equal(await position(), '0% 99%');
+  await page.locator('#cancelPoint').press('Enter');
+}
+
 async function checkOrganiser(browser, page, load) {
   const preview = await load();
   await step(page, 'galleries');
@@ -427,6 +467,7 @@ async function checkOrganiser(browser, page, load) {
   const expected = { ...initial, useGalleryOrder: true,
     galleries: [{ id: 'featured', layout: 'film', cover: 'black.png' }, { id: 'people' }] };
   assert.deepEqual(JSON.parse(await download(page, null)), expected);
+  await checkFocalPoints(page, expected);
   const names = () => rows.locator('.cover span').allTextContents();
   const ratios = () => preview.locator('.strip .ph').evaluateAll(tiles =>
     tiles.map(tile => Number(tile.style.getPropertyValue('--r'))));
@@ -461,6 +502,10 @@ async function checkOrganiser(browser, page, load) {
   assert.match(await page.locator('#currentCover').textContent(), /black\.png/);
   assert.deepEqual(await names(), expected.galleries[0].photoOrder);
   assert.equal(await rows.locator('canvas').count(), 0);
+  await rows.nth(2).locator('.point').click();
+  assert.ok(await page.locator('#focusImages').isHidden());
+  assert.equal(await page.locator('#focusY').inputValue(), '99');
+  await page.locator('#cancelPoint').click();
   assert.deepEqual(JSON.parse(await download(page, null)), expected);
   await page.locator('#pictures').setInputFiles([photo, cover]);
   await rows.nth(1).locator('canvas').waitFor();
@@ -478,6 +523,16 @@ async function checkOrganiser(browser, page, load) {
   assert.deepEqual(second.galleries[0], expected.galleries[0]);
   await page.locator('#clearPhotoOrder').press('Space');
   assert.deepEqual(JSON.parse(await download(page, null)), expected);
+  await page.locator('#galleryList button').first().click();
+  await page.locator('#clearPhotoOrder').click();
+  delete expected.galleries[0].photoOrder;
+  assert.deepEqual(await names(), []);
+  assert.deepEqual(JSON.parse(await download(page, null)), expected);
+  await page.locator('#missingPoints button').click();
+  await page.locator('#resetPoint').click();
+  await page.locator('#applyPoint').click();
+  delete expected.galleries[0].focalPoints;
+  assert.deepEqual(JSON.parse(await download(page, null)), expected);
   for (const invalid of [
     '{"galleries":[{"id":"film","id":"urban"}]}',
     '{"galleries":[{"id":"featured","cover":"../private.jpg"}]}',
@@ -486,6 +541,14 @@ async function checkOrganiser(browser, page, load) {
     '{"galleries":[{"id":"featured","photoOrder":null}]}',
     '{"galleries":[{"id":"featured","photoOrder":[false]}]}',
     '{"galleries":[{"id":"featured","photoOrder":[".hidden.jpg"]}]}',
+    '{"galleries":[{"id":"featured","focalPoints":{"../private.jpg":[0,50]}}]}',
+    '{"galleries":[{"id":"featured","focalPoints":{"a.jpg":[0,1],"a.jpg":[2,3]}}]}',
+    '{"galleries":[{"id":"featured","focalPoints":{"a.jpg":[0,101]}}]}',
+    '{"galleries":[{"id":"featured","focalPoints":{"a.jpg":[1.1,2]}}]}',
+    '{"galleries":[{"id":"featured","focalPoints":{"a.jpg":[1]}}]}',
+    '{"galleries":[{"id":"featured","focalPoints":{"a.jpg":["0",2]}}]}',
+    '{"galleries":[{"id":"featured","focalPoints":[]}]}',
+    '{"galleries":[{"id":"featured","focalPoints":null}]}',
     '{"galleries":[{"id":"featured","layout":"other"}]}',
     '{"galleries":[{"id":"featured"},{"id":"featured"}]}',
   ]) {

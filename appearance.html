@@ -84,7 +84,7 @@
           <div id="folders"></div>
           <p>Use these exact folder names inside Photos. Preview shows the first selection unless you’re editing a gallery below.</p>
         </fieldset>
-        <h3>Menu, layouts, covers &amp; photo order · appearance.json</h3>
+        <h3>Gallery settings · appearance.json</h3>
         <details id="organiser">
           <summary>Organise galleries</summary>
           <p>Copy a gallery link from your site map, or type its ID. Add only galleries you want to change. This list can’t publish or hide anything.</p>
@@ -110,21 +110,27 @@
             </label>
             <p>Try Desktop and Mobile. The preview estimates the layout using the first three available local photos.</p>
             <h3>Photos &amp; cover</h3>
-            <p>Choose photos from this gallery. Select a thumbnail for the cover. Only filenames go into your settings. Keep the exact spelling on the site.</p>
+            <p>Choose photos from this gallery. Select a thumbnail for the cover. Photos stay in this tab. Keep the exact filenames on the site.</p>
             <div class="actions">
               <button id="chooseCovers">Choose photos</button>
               <button id="clearCover">Use default cover</button>
             </div>
             <p id="currentCover" role="status"></p>
             <p>Darkroom checks the published photos. Without a match it tries <code>cover.jpg</code>, then picks automatically.</p>
-            <h3>Photo order</h3>
+            <h3>Photo order &amp; focal points</h3>
             <p>Drag a row or use the arrows to move photos. Moving saves the whole list, including earlier choices. Other photos follow in site order. Choose the files again to see missing thumbnails.</p>
+            <p>Use <strong>Focal point</strong> to keep a subject in view on covers and mobile panorama previews. This leaves the order and full photo unchanged.</p>
             <div class="actions">
               <button id="usePhotoOrder">Use this order</button>
               <button id="clearPhotoOrder">Clear order</button>
             </div>
             <p id="orderStatus" role="status"></p>
-            <ol id="covers" aria-label="Photo order and cover"></ol>
+            <ol id="covers" aria-label="Photo order, cover and focal points"></ol>
+            <div id="missingPoints" hidden>
+              <h3>Other saved focal points</h3>
+              <p>Choose these files again to see their photos.</p>
+              <div class="actions"></div>
+            </div>
           </div>
         </details>
       </section>
@@ -220,6 +226,28 @@
       </div>
     </section>
   </main>
+
+  <dialog id="focal" aria-labelledby="focusTitle" aria-describedby="focusHelp">
+    <h2 id="focusTitle"></h2>
+    <p id="focusHelp"></p>
+    <div id="focusImages">
+      <div id="focusTarget">
+        <img alt="Full photo" draggable="false">
+        <span></span>
+      </div>
+      <div>
+        <img id="crop" alt="Cropped preview">
+        <p>3:2 crop</p>
+      </div>
+    </div>
+    <label>Horizontal <input type="range" id="focusX" min="0" max="100" autofocus><span aria-hidden="true"></span></label>
+    <label>Vertical <input type="range" id="focusY" min="0" max="100"><span aria-hidden="true"></span></label>
+    <div class="actions">
+      <button id="resetPoint">Reset to centre</button>
+      <button id="cancelPoint">Cancel</button>
+      <button id="applyPoint" class="primary">Apply</button>
+    </div>
+  </dialog>
 
   <!-- A separate viewport lets the real gallery CSS resolve media queries and viewport units. -->
   <template id="portfolio">

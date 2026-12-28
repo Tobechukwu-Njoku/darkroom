@@ -195,7 +195,8 @@ photos/
   use the same cover. Without a match, Darkroom picks the landscape photo
   closest to 3:2, breaking ties in the default gallery order, or the first
   photo if there are no landscapes. A custom photo order keeps that cover.
-  Only the preview is cropped.
+  Set a [focal point](#organise-galleries) to adjust the crop on the home
+  page and site map. The viewer keeps the whole photograph.
 - Add a layout flag to the file name, before the extension:
   - `--full` (Featured): give a photo its own row, sized to fit the screen
   - `--isolate` (Urban): set apart on its own with breathing room
@@ -267,8 +268,9 @@ screens narrower than 700 CSS pixels, set `MOBILE_PANORAMA=true` and recreate
 the container. In Unraid, open **Advanced View**, choose **true** for
 **Var 50: Mobile panorama previews** and apply the change.
 
-Photos at least 2.35 times as wide as they are tall get a centred crop in the
-gallery. In Film, these previews take a row of their own. Tap **View full
+Photos at least 2.35 times as wide as they are tall get a 3:2 crop in the
+gallery. It uses the [focal point](#organise-galleries) you set in Studio,
+or the centre by default. In Film, these previews take a row of their own. Tap **View full
 panorama** or focus the photo and press Enter to see the entire composition,
 even with JavaScript off. Landscape screens and wider galleries keep the usual layout.
 
@@ -621,8 +623,8 @@ file changes. Environment settings take priority, including an explicit `false`.
    **Apply**. For file changes alone, restart Darkroom.
 
 Studio keeps changes only in this tab. **Export before refreshing or closing.**
-Use **Import** to reopen your downloaded file, including gallery IDs and
-cover filenames and photo orders. Unraid values are separate and stay unchanged on
+Use **Import** to reopen your downloaded file, including gallery IDs,
+cover filenames, photo orders and focal points. Unraid values are separate and stay unchanged on
 import. Preview images and the trial name are never exported. Studio
 doesn't access browser storage, including settings saved by older versions.
 A failed import leaves the previous settings in place. Fix the file and import
@@ -662,12 +664,19 @@ Nothing is uploaded.
    list even if you choose only some of them. **Clear order** restores the
    site's usual order and keeps your cover. To start a shorter list, clear
    the order and choose a new selection.
-7. Check **Protect originals**, download `appearance.json`, copy it to
+7. Choose **Focal point** under a photo. Click or tap the subject in the
+   full image, or move the horizontal and vertical sliders with the arrow
+   keys. Check the 3:2 crop and choose **Apply**. This affects gallery
+   covers on the home page and site map and [mobile panorama previews](#mobile-panorama-previews).
+   The viewer, zoom and loading preview keep the full composition.
+   **Reset to centre** followed by **Apply** clears just that point.
+   Saved points survive **Clear order** and can be reset without local files.
+8. Check **Protect originals**, download `appearance.json`, copy it to
    your config folder and restart Darkroom. Leave `content.json` and your
    Unraid settings in place. Check each gallery and the covers on your site map.
 
-Only published galleries and their existing photos can match. A photo order
-skips missing names, ambiguous filenames and repeated uses of the same file.
+Only published galleries and their existing photos can match. Photo orders
+and focal points skip missing names, ambiguous filenames and repeated uses of the same file.
 Those repeated photos keep their relative order and share links. If the chosen
 photo is missing or two different photos in a curated gallery share its
 filename, Darkroom tries `cover.jpg`, then the automatic cover. This never moves,
@@ -702,6 +711,11 @@ Keep private files outside the photos folder.
 | `protectOriginals` | `PROTECT_ORIGINALS` | `false` | `false` for public originals, `true` for marked copies only, `"unmarked"` for copies without a mark |
 | `galleries` | — | `[]` | One entry per gallery ID, e.g. `[{"id":"film","layout":"urban","cover":"Dawn.jpg","photoOrder":["Sunset.jpg","Dawn.jpg"]}]`. Only `id` is required. Use each filename once in `photoOrder`, without a folder path. |
 | `useGalleryOrder` | — | `false` | `true` puts published galleries in the order listed above, followed by the rest |
+
+Inside a gallery entry, add `"focalPoints":{"Dawn.jpg":[80,25]}` to keep
+the point 80% from the left and 25% from the top in view. Use exact
+filenames without folder paths and two whole numbers from 0 to 100.
+The default is `[50,50]`. Only the dimension that gets cropped will shift.
 
 Darkroom reduces large names and logos on narrow screens. Each appearance
 environment setting overrides the matching file setting unless blank or set to

@@ -36,9 +36,9 @@ fn published_name(photo: &Value) -> Option<&str> {
     text(photo, "src").split_once('?')?.0.rsplit('/').next()
 }
 
-/// Only move unambiguous published entries. Keep repeated source IDs in their
+/// Only customise unambiguous published entries. Keep repeated source IDs in their
 /// original sequence so their numbered permalinks still identify the same shot.
-pub(crate) fn order_photos(category: &mut Value, appearance: &Appearance) {
+pub(crate) fn organise_photos(category: &mut Value, appearance: &Appearance) {
     category
         .as_object_mut()
         .expect("validated category")
@@ -46,7 +46,7 @@ pub(crate) fn order_photos(category: &mut Value, appearance: &Appearance) {
     let Some(choice) = appearance.galleries.get(text(category, "id")) else {
         return;
     };
-    if choice.photo_order.is_empty() {
+    if choice.photo_order.is_empty() && choice.focal_points.is_empty() {
         return;
     }
     let photos = items(category, "photos");
@@ -60,26 +60,36 @@ pub(crate) fn order_photos(category: &mut Value, appearance: &Appearance) {
             *ids.entry(id).or_insert(0) += 1;
         }
     }
-    let mut indices: Vec<_> = (0..photos.len()).collect();
-    indices.sort_by_cached_key(|&i| {
-        let photo = &photos[i];
-        published_name(photo)
-            .filter(|name| names[name] == 1 && ids[text(photo, "photoId")] == 1)
-            .and_then(|name| choice.photo_order.get(name))
-            .copied()
-            .unwrap_or(usize::MAX)
-    });
+    let mut points = Vec::new();
+    let mut indices = Vec::with_capacity(photos.len());
+    for (i, photo) in photos.iter().enumerate() {
+        let name = published_name(photo)
+            .filter(|name| names[name] == 1 && ids[text(photo, "photoId")] == 1);
+        if let Some(point) = name.and_then(|n| choice.focal_points.get(n)) {
+            points.push((i, *point));
+        }
+        let rank = name.and_then(|n| choice.photo_order.get(n)).copied();
+        indices.push((i, rank.unwrap_or(usize::MAX)));
+    }
+    for (i, [x, y]) in points {
+        category["photos"][i]["cropStyle"] = format!("--focus:{x}% {y}%").into();
+    }
+    if choice.photo_order.is_empty() {
+        return;
+    }
+    indices.sort_by_key(|&(_, rank)| rank);
     // Select before sorting so automatic cover ties and colours don't change.
+    let photos = items(category, "photos");
     let Some(cover) = gallery_cover(category, choice.cover.as_deref()) else {
         return;
     };
     let index = indices
         .iter()
-        .map(|&i| &photos[i])
+        .map(|&(i, _)| &photos[i])
         .position(|photo| std::ptr::eq(photo, cover))
         .expect("gallery cover");
     let photos = category["photos"].as_array_mut().expect("validated photos");
-    *photos = indices.into_iter().map(|i| photos[i].take()).collect();
+    *photos = indices.into_iter().map(|(i, _)| photos[i].take()).collect();
     category["coverIndex"] = index.into();
 }
 
@@ -580,7 +590,7 @@ impl<'a> Site<'a> {
                             @if let Some(photo) = self.cover(category) {
                                 (picture(photo, sizes, &html! {
                                     img loading="lazy" decoding="async" src=(original(photo, "src"))
-                                        alt="" width=(photo["w"]) height=(photo["h"]);
+                                        alt="" width=(photo["w"]) height=(photo["h"]) style=[photo["cropStyle"].as_str()];
                                 }))
                                 @if self.model["markPlaceholders"] == true && photo["placeholder"] == true {
                                     span.ph__tag { "Placeholder" }
@@ -692,7 +702,8 @@ mod tests {
         let dir = tempfile::tempdir()?;
         std::fs::write(
             dir.path().join("appearance.json"),
-            r#"{"galleries":[{"id":"film","photoOrder":["x.jpg","y.jpg","z.jpg","a.jpg","b.jpg"]}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":["x.jpg","y.jpg","z.jpg","a.jpg","b.jpg"],
+                "focalPoints":{"x.jpg":[0,1],"y.jpg":[2,3],"z.jpg":[4,5],"a.jpg":[6,7],"b.jpg":[0,100]}}]}"#,
         )?;
         let mut appearance = Appearance::default();
         appearance.load(dir.path())?;
@@ -708,7 +719,8 @@ mod tests {
         ]});
         let mut expected = gallery["photos"].clone();
         expected.as_array_mut().expect("photos").rotate_right(1);
-        order_photos(&mut gallery, &appearance);
+        expected[0]["cropStyle"] = json!("--focus:0% 100%");
+        organise_photos(&mut gallery, &appearance);
         assert_eq!(gallery["photos"], expected);
         assert_eq!(gallery_cover(&gallery, None), Some(&expected[1]));
         Ok(())

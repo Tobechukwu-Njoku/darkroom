@@ -150,7 +150,84 @@ useOrder.onclick = () => {
   clearOrder.focus();
 };
 
+const focal = byId('focal');
+const target = byId('focusTarget');
+const horizontal = byId('focusX');
+const vertical = byId('focusY');
+const missing = byId('missingPoints');
+
+function previewPoint() {
+  for (const [axis, input] of [['x', horizontal], ['y', vertical]]) {
+    const value = input.value + '%';
+    focal.style.setProperty('--' + axis, value);
+    input.nextElementSibling.textContent = value;
+    input.setAttribute('aria-valuetext', value + (axis === 'x' ? ' from left' : ' from top'));
+  }
+}
+
+function setPoint(x, y) {
+  horizontal.value = x;
+  vertical.value = y;
+  previewPoint();
+}
+
+horizontal.oninput = vertical.oninput = previewPoint;
+target.onclick = event => {
+  const box = target.getBoundingClientRect();
+  setPoint(Math.round(100 * (event.clientX - box.left) / box.width),
+    Math.round(100 * (event.clientY - box.top) / box.height));
+};
+byId('resetPoint').onclick = () => setPoint(50, 50);
+byId('cancelPoint').onclick = () => focal.close();
+focal.onclose = () => {
+  if (focal.open) return;
+  byId('applyPoint').onclick = null;
+  for (const img of focal.querySelectorAll('img')) img.removeAttribute('src');
+};
+
+function pointButton(photo, label, index) {
+  const { name, src } = photo;
+  const button = document.createElement('button');
+  const point = activeGallery.focalPoints?.[name];
+  button.className = point ? 'point saved' : 'point';
+  button.textContent = label + (point ? ' · ' + point.join('%, ') + '%' : '');
+  button.setAttribute('aria-label', 'Focal point for ' + name);
+  button.setAttribute('aria-haspopup', 'dialog');
+  button.onclick = () => {
+    byId('focusTitle').textContent = 'Focal point · ' + name;
+    byId('focusHelp').textContent = src
+      ? 'Tap or click the subject, or use the sliders with the arrow keys.'
+      : 'Choose this photo again to preview it. Percentages start at the top left.';
+    byId('focusImages').hidden = !src;
+    if (src) {
+      target.style.setProperty('--ratio', photo.ratio);
+      for (const img of focal.querySelectorAll('img')) img.src = src;
+    }
+    setPoint(...(point ?? [50, 50]));
+    focal.showModal();
+    byId('applyPoint').onclick = () => {
+      const x = horizontal.valueAsNumber;
+      const y = vertical.valueAsNumber;
+      if (x === 50 && y === 50) {
+        delete activeGallery.focalPoints?.[name];
+        if (!Object.keys(activeGallery.focalPoints ?? {}).length) delete activeGallery.focalPoints;
+      } else {
+        (activeGallery.focalPoints ??= {})[name] = [x, y];
+      }
+      focal.close();
+      showCovers();
+      save();
+      const next = index === undefined ? missing.querySelector('button') :
+        covers.children[index].querySelector('.point');
+      (next ?? byId('chooseCovers')).focus();
+    };
+  };
+  return button;
+}
+
 function showCovers() {
+  // A pending file selection or import may finish while the dialog is open.
+  focal.close();
   covers.replaceChildren();
   if (!activeGallery) return photos;
   const chosen = activeGallery.cover;
@@ -224,8 +301,14 @@ function showCovers() {
       control.onclick = () => movePhoto(index, target);
       row.append(control);
     }
+    row.append(pointButton(photo, 'Focal point', index));
     covers.append(row);
   }
+  // Never fold names from focal points into an explicit photo order.
+  const listed = new Set(sequence.map(photo => photo.name));
+  const others = Object.keys(activeGallery.focalPoints ?? {}).filter(name => !listed.has(name));
+  missing.hidden = !others.length;
+  missing.querySelector('.actions').replaceChildren(...others.map(name => pointButton({ name }, name)));
   updatePalette();
   return photos === samples ? samples : sequence.filter(photo => photo.src).slice(0, 3);
 }
