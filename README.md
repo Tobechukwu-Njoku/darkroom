@@ -845,6 +845,12 @@ gallery, even from the home page.
 Use Previous, Next and Close, or tap the empty space around the photo to close.
 Swipe and arrow scrolling depend on browser support. Escape does not close the viewer.
 
+With JavaScript enabled, the viewer can show a temporary preview while the
+larger photo loads. It uses the matching gallery tile already in the browser,
+including any watermark and the full width of a cropped panorama. The preview
+adds no download and disappears when you leave the photo or loading fails.
+With reduced motion enabled, the larger photo replaces it without a fade.
+
 With JavaScript enabled, controls and captions fade after four seconds of
 inactivity. Tap the photo, move the pointer or use the keyboard to bring
 them back. Controls stay visible while you tab through them. With reduced

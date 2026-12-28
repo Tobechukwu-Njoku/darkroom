@@ -32,7 +32,8 @@ async function check(page, gallery) {
   }
 
   const first = page.locator('#tile-1');
-  await first.tap();
+  const { x, y, width, height } = await first.boundingBox();
+  await page.touchscreen.tap(x + width / 2, y + height / 2);
   for (const [n, width] of [[1, 470], [2, 600]]) {
     const shot = page.locator('.shot:target:has(> #shot-' + n + ')');
     await shot.locator('.close').waitFor();

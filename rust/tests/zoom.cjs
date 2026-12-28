@@ -163,10 +163,11 @@ async function checkSlowFit(browser) {
       const img = page.locator(image);
       await page.locator(zoom).waitFor();
       assert(await page.locator(zoom).isDisabled(), 'no magnifier activation before dimensions');
-      // Give the pending response its fitted dimensions, as when the image
-      // header has arrived but the rest of the pixels are still in flight.
-      await img.evaluate(el => { el.style.height = '504px'; });
+      // The gallery snapshot reserves the fit even before the header arrives.
+      const preview = page.locator(first + ' canvas');
+      await preview.waitFor();
       const fit = await img.boundingBox();
+      assert.deepEqual(await preview.boundingBox(), fit);
       assert.equal(fit.width, 756);
       assert.equal(fit.height, 504);
       await page.keyboard.press('+');
@@ -174,6 +175,7 @@ async function checkSlowFit(browser) {
       await page.waitForTimeout(250);
       assert.equal(await img.evaluate(el => el.complete), false);
       assert.equal(Math.round((await img.boundingBox()).width), 1512, '2x before ' + action);
+      assert.deepEqual(await preview.boundingBox(), await img.boundingBox());
       assert.equal(requests.length, 0);
       if (action === 'reset') await page.keyboard.press('0');
       if (action === 'next' || action === 'close') {
@@ -184,6 +186,7 @@ async function checkSlowFit(browser) {
       if (action === 'next') await page.locator('.shot:target .prev').click();
       if (action === 'close') await page.locator('#tile-1').click();
       await page.locator(zoom + ':enabled').waitFor();
+      await preview.waitFor({ state: 'detached' });
       await page.waitForTimeout(300);
       assert.equal(requests.length, action === 'stay' ? 1 : 0, 'original requests after ' + action);
       if (action === 'stay') await page.locator('.detail img').waitFor();

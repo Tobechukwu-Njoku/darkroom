@@ -518,7 +518,7 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
 .shot .backdrop { position: absolute; inset: 0; z-index: -1; }
 /* Keep responsive sources in the same row as the photo. Fit the image
    box to its pixels so the empty margins reach the link behind it. */
-.shot picture, .shot .detail {
+.shot picture, .shot .preview, .shot .detail {
   grid-area: 2 / 1;
   overflow: clip;
   container-type: size;
@@ -527,20 +527,23 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   justify-content: center;
   pointer-events: none;
 }
-.shot img {
+.shot :is(img, canvas) {
   width: min(100%, 100cqh * var(--r));
   max-height: 100%;
   object-fit: contain;
-  pointer-events: auto;
 }
+.shot img { pointer-events: auto; }
+/* Use the same fit before and after decode. Rounding the dimensions of
+   a responsive copy can change its intrinsic ratio slightly. */
+.shot source ~ img, .shot canvas { aspect-ratio: var(--r); }
 /* Follow the rendered layout, including gallery overrides. */
-.gallery:has(> .book) + .viewer:not(:fullscreen) .shot:not(.magnified) img {
+.gallery:has(> .book) + .viewer:not(:fullscreen) .shot:not(.magnified) :is(img, canvas) {
   border-radius: min(8px, var(--corner-radius, 8px));
   corner-shape: squircle;
 }
 /* Both images share the same viewport. The fitted picture keeps handling
    gestures while a decoded original is painted over it. */
-.shot.magnified img {
+.shot.magnified :is(img, canvas) {
   transform: var(--zoom);
   cursor: grab;
   touch-action: pinch-zoom;
