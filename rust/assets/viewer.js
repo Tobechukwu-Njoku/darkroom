@@ -18,11 +18,9 @@
     preview.layer.remove();
     preview = null;
   }
-  function paintPreview() {
-    const { tile, img, layer } = preview;
-    if (img.complete || !tile.naturalWidth || tile.currentSrc === tile.src) return;
+  function copyPixels(tile, limit) {
     const canvas = document.createElement('canvas');
-    const scale = Math.min(1, 640 / Math.max(tile.naturalWidth, tile.naturalHeight));
+    const scale = Math.min(1, limit / Math.max(tile.naturalWidth, tile.naturalHeight));
     canvas.width = Math.max(1, Math.round(tile.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(tile.naturalHeight * scale));
     try {
@@ -30,6 +28,13 @@
     } catch {
       return;
     }
+    return canvas;
+  }
+  function paintPreview() {
+    const { tile, img, layer } = preview;
+    if (img.complete || !tile.naturalWidth || tile.currentSrc === tile.src) return;
+    const canvas = copyPixels(tile, 640);
+    if (!canvas) return;
     layer.className = 'preview';
     layer.setAttribute('aria-hidden', 'true');
     layer.append(canvas);
@@ -262,6 +267,20 @@
     if (visible() === view.shot && needsDetail(view)) view.shot.append(layer);
   }
 
+  // Detail depends on the fitted width and zoom scale, never the pan offset.
+  function refreshDetail(view) {
+    clearTimeout(view.timer);
+    if (view.layer) {
+      if (!needsDetail(view)) view.layer.remove();
+      else if (!view.layer.isConnected) view.shot.append(view.layer);
+    } else if (!view.original && view.img.dataset.zoom) {
+      view.timer = setTimeout(() => {
+        view.timer = null;
+        upgrade(view);
+      }, 120);
+    }
+  }
+
   function fitPhoto() {
     if (!active) return;
     const { shot, layer, timer } = active;
@@ -318,17 +337,7 @@
     }
     if (scale !== active.scale) {
       active.scale = scale;
-      clearTimeout(active.timer);
-      if (active.layer) {
-        if (!needsDetail(active)) active.layer.remove();
-        else if (!active.layer.isConnected) shot.append(active.layer);
-      } else if (!active.original && active.img.dataset.zoom) {
-        const view = active;
-        view.timer = setTimeout(() => {
-          view.timer = null;
-          upgrade(view);
-        }, 120);
-      }
+      refreshDetail(active);
     }
   }
 
@@ -344,7 +353,7 @@
     viewer.classList.remove('idle');
     idle = setTimeout(() => {
       if (!viewer.clientWidth) return;
-      if (!playing && viewer.querySelector('.close:focus-visible, .controls :focus-visible')) return;
+      if (!playing && viewer.querySelector('.close:focus-visible, .controls :focus-visible, .filmstrip :focus-visible')) return;
       viewer.classList.add('idle');
     }, playing ? 2000 : 4000);
   }
@@ -541,7 +550,118 @@
   for (const legend of viewer.querySelectorAll('.legend')) {
     legend.append(button('play', '<path d="M6 3v18l14-9Z"/><path d="M5 4h5v16H5zm9 0h5v16h-5z"/>', 'Play slideshow'));
     if (fullscreen) legend.append(button('fullscreen', '<path fill="none" stroke="currentColor" stroke-width="2" d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>', 'Enter fullscreen'));
+    const thumbnails = button('thumbnails', '<path fill="none" stroke="currentColor" stroke-width="1.7" d="M1 6h5v12H1zM9.5 6h5v12h-5zM18 6h5v12h-5z"/>', 'Show thumbnails');
+    thumbnails.setAttribute('aria-expanded', 'false');
+    legend.append(thumbnails);
   }
+
+  // One strip follows the visible slide. Never build a second gallery of
+  // images or request the viewer's fallback (which can be an original).
+  const strip = document.createElement('nav');
+  strip.className = 'filmstrip';
+  strip.setAttribute('aria-label', 'Nearby photographs');
+  function thumbnail(shot, index) {
+    const link = document.createElement('a');
+    link.href = '#' + shot.id;
+    link.textContent = index + 1;
+    const tile = document.getElementById(shot.querySelector('.close').hash.slice(1));
+    link.setAttribute('aria-label', tile.getAttribute('aria-label'));
+    const img = tile.querySelector('img');
+    const loaded = img.naturalWidth ? img : shot.querySelector('picture img');
+    if (loaded.naturalWidth) {
+      const canvas = copyPixels(loaded, 160);
+      if (canvas) link.replaceChildren(canvas);
+    } else {
+      // The server lists each format's encoded sizes in ascending order.
+      const source = tile.querySelector('source[type="image/webp"]') || tile.querySelector('source');
+      if (source) {
+        const thumb = new Image();
+        thumb.alt = '';
+        thumb.fetchPriority = 'low';
+        thumb.hidden = true;
+        thumb.addEventListener('load', () => {
+          thumb.hidden = false;
+          link.replaceChildren(thumb);
+        });
+        link.append(thumb);
+        thumb.src = source.srcset.split(' ')[0];
+      }
+    }
+    return link;
+  }
+  function centreCurrent() {
+    const current = strip.querySelector('[aria-current]');
+    if (current) strip.scrollLeft = current.offsetLeft + (current.offsetWidth - strip.clientWidth) / 2;
+  }
+  function moveStrip(shot) {
+    const old = strip.parentElement;
+    if (old === shot) return;
+    if (old) {
+      const toggle = old.querySelector('.thumbnails');
+      toggle.setAttribute('aria-expanded', 'false');
+      setLabel(toggle, 'Show thumbnails');
+      strip.remove();
+    }
+    const links = new Map(Array.from(strip.children, link => [link.hash, link]));
+    strip.replaceChildren();
+    const count = viewer.childElementCount;
+    const index = shot && Math.round(viewer.scrollLeft / viewer.clientWidth);
+    const start = Math.max(0, Math.min(index - 3, count - 7));
+    for (let i = start; shot && i < Math.min(start + 7, count); i++) {
+      const target = viewer.children[i];
+      const link = links.get('#' + target.id) || thumbnail(target, i);
+      links.delete(link.hash);
+      if (target === shot) link.setAttribute('aria-current', 'true');
+      else link.removeAttribute('aria-current');
+      strip.append(link);
+    }
+    for (const link of links.values()) link.querySelector('img')?.removeAttribute('src');
+    if (!shot) return;
+    const toggle = shot.querySelector('.thumbnails');
+    toggle.setAttribute('aria-expanded', 'true');
+    setLabel(toggle, 'Hide thumbnails');
+    shot.append(strip);
+    centreCurrent();
+  }
+  function followStrip() {
+    if (strip.isConnected) moveStrip(visible());
+  }
+  viewer.addEventListener('scroll', followStrip);
+  window.addEventListener('resize', centreCurrent);
+  window.addEventListener('hashchange', followStrip);
+  window.addEventListener('pagehide', () => moveStrip(null));
+  viewer.addEventListener('click', e => {
+    if (!e.target.closest('.thumbnails')) return;
+    const shot = visible();
+    if (!shot) return;
+    moveStrip(strip.isConnected ? null : shot);
+    // Adding or removing the row changes the fitted bounds for zoom and pan.
+    if (active) {
+      const previousWidth = active.fit.width;
+      shot.classList.remove('magnified');
+      active.fit = active.img.getBoundingClientRect();
+      active.frame = active.img.parentElement.getBoundingClientRect();
+      if (scale() > 1) {
+        shot.classList.add('magnified');
+        change(active.scale);
+        if (active.fit.width !== previousWidth) refreshDetail(active);
+      }
+    }
+    if (!e.detail) strip.querySelector('[aria-current]')?.focus({ preventScroll: true });
+  });
+  strip.addEventListener('keydown', e => {
+    if (modified(e)) return;
+    if (e.key === 'Escape') {
+      const toggle = strip.parentElement.querySelector('.thumbnails');
+      toggle.click();
+      toggle.focus({ preventScroll: true });
+      e.preventDefault();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const link = e.key === 'ArrowLeft' ? e.target.previousElementSibling : e.target.nextElementSibling;
+      link?.focus();
+      e.preventDefault();
+    }
+  });
 
   function pause() {
     if (!playing) return;

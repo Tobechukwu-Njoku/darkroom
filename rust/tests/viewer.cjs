@@ -100,7 +100,15 @@ async function checkExif(browser, javaScriptEnabled) {
         JSON.stringify(geometry));
       await shot.locator('img').tap();
       assert.equal(await shot.locator('.zoom').count(), Number(javaScriptEnabled));
+      assert.equal(await shot.locator('.thumbnails').count(), Number(javaScriptEnabled));
       if (javaScriptEnabled) {
+        await shot.locator('.thumbnails').tap();
+        const strip = await shot.locator('.filmstrip').boundingBox();
+        const caption = await shot.locator('.legend p').boundingBox();
+        const photo = await shot.locator('picture img').boundingBox();
+        assert(photo.height > 0 && photo.y + photo.height <= caption.y &&
+          caption.y + caption.height <= strip.y && strip.y + strip.height <= height);
+        await shot.locator('.thumbnails').tap();
         await shot.locator('.zoom').tap();
         await shot.locator('.zoom[aria-label="Reset photo zoom"]').waitFor();
         await shot.locator('.zoom').tap();
@@ -164,6 +172,7 @@ async function checkSwipe(browser, action) {
     await page.goto(new URL('/urban', process.argv[2]).href);
     await page.locator('#tile-1').tap();
     await page.locator(shot(1) + ' .close').waitFor();
+    if (action === 'share') await page.locator(shot(1) + ' .thumbnails').tap();
     if (action === 'slideshow') {
       await page.locator(shot(1) + ' .play').tap();
       await page.clock.fastForward(3000);
@@ -234,6 +243,8 @@ async function checkSwipe(browser, action) {
     }
     const shared = new URL(permalink(new URL(expected).hash), start).href;
     if (action === 'share') {
+      const current = page.locator(shot(2) + ' .filmstrip [aria-current]');
+      assert.equal(await current.getAttribute('href'), new URL(expected).hash);
       await page.evaluate(() => {
         navigator.share = async data => { window.shared = data; };
       });
