@@ -185,9 +185,10 @@ focal.onclose = () => {
   for (const img of focal.querySelectorAll('img')) img.removeAttribute('src');
 };
 
-function pointButton(photo, label, index) {
+function pointButton(photo, list, index) {
   const { name, src } = photo;
   const button = document.createElement('button');
+  const label = list === covers ? 'Focal point' : name;
   const point = activeGallery.focalPoints?.[name];
   button.className = point ? 'point saved' : 'point';
   button.textContent = label + (point ? ' · ' + point.join('%, ') + '%' : '');
@@ -217,9 +218,9 @@ function pointButton(photo, label, index) {
       focal.close();
       showCovers();
       save();
-      const next = index === undefined ? missing.querySelector('button') :
-        covers.children[index].querySelector('.point');
-      (next ?? byId('chooseCovers')).focus();
+      // Reset can remove an imported point. Prefer its next neighbour, then the previous one.
+      const controls = list.querySelectorAll('.point');
+      (controls[index] ?? controls[index - 1] ?? byId('chooseCovers')).focus();
     };
   };
   return button;
@@ -301,14 +302,15 @@ function showCovers() {
       control.onclick = () => movePhoto(index, target);
       row.append(control);
     }
-    row.append(pointButton(photo, 'Focal point', index));
+    row.append(pointButton(photo, covers, index));
     covers.append(row);
   }
   // Never fold names from focal points into an explicit photo order.
   const listed = new Set(sequence.map(photo => photo.name));
   const others = Object.keys(activeGallery.focalPoints ?? {}).filter(name => !listed.has(name));
   missing.hidden = !others.length;
-  missing.querySelector('.actions').replaceChildren(...others.map(name => pointButton({ name }, name)));
+  missing.querySelector('.actions').replaceChildren(
+    ...others.map((name, index) => pointButton({ name }, missing, index)));
   updatePalette();
   return photos === samples ? samples : sequence.filter(photo => photo.src).slice(0, 3);
 }

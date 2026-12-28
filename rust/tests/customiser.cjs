@@ -424,6 +424,30 @@ async function checkFocalPoints(page, expected) {
   await page.locator('#cancelPoint').press('Enter');
 }
 
+async function checkImportedPoints(page, load) {
+  await load();
+  await step(page, 'galleries');
+  const focalPoints = { 'first.jpg': [12, 34], 'second.jpg': [56, 78] };
+  const expected = { protectOriginals: 'unmarked', galleries: [{ id: 'film', focalPoints }] };
+  await importSettings(page, expected);
+  await page.getByText(/Imported appearance/).waitFor();
+  const buttons = page.locator('#missingPoints button');
+  const second = buttons.nth(1);
+  await second.press('Enter');
+  await page.locator('#focusX').press('ArrowRight');
+  await page.locator('#applyPoint').press('Enter');
+  assert.ok(await second.evaluate(el => el === document.activeElement));
+  focalPoints['second.jpg'] = [57, 78];
+  assert.deepEqual(JSON.parse(await download(page, null)), expected);
+
+  for (const fallback of [buttons.first(), page.locator('#chooseCovers')]) {
+    await buttons.last().press('Enter');
+    await page.locator('#resetPoint').press('Enter');
+    await page.locator('#applyPoint').press('Enter');
+    assert.ok(await fallback.evaluate(el => el === document.activeElement));
+  }
+}
+
 async function checkOrganiser(browser, page, load) {
   const preview = await load();
   await step(page, 'galleries');
@@ -770,6 +794,7 @@ async function check(browser, screenshots) {
   const setup = await checkStudio(page, load);
   await renderer(browser, exported, desktop, mobile, null, setup);
   await checkWatermark(browser, page, load);
+  await checkImportedPoints(page, load);
   await checkOrganiser(browser, page, load);
   await page.addInitScript(() => Object.defineProperty(window, 'localStorage', {
     get() { throw new DOMException('denied', 'SecurityError'); },
