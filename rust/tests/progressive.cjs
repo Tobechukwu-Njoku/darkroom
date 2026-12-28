@@ -1,6 +1,7 @@
 // cargo test --locked --lib protected_viewer_preview_browsers -- --ignored
 const assert = require('node:assert/strict');
 const { chromium, firefox, webkit } = require('playwright');
+const filmstrip = require('./filmstrip.cjs');
 const url = new URL('/urban', process.argv[2]).href;
 
 async function checkPreview(page, n) {
@@ -82,6 +83,7 @@ async function check(browser, reducedMotion, success = true) {
   for (const engine of [chromium, firefox, webkit]) {
     const browser = await engine.launch();
     try {
+      await filmstrip(browser, url);
       for (const motion of ['no-preference', 'reduce']) await check(browser, motion);
       await check(browser, 'no-preference', false);
     } catch (cause) {

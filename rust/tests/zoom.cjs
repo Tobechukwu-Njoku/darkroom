@@ -80,6 +80,40 @@ async function checkMouse(browser) {
   await page.close();
 }
 
+async function checkFilmstrip(browser) {
+  const { page, requests } = await open(browser, { width: 1100, height: 420 }, { deviceScaleFactor: 1 });
+  const img = page.locator(image);
+  const strip = page.locator(first + ' .thumbnails');
+  const detail = page.locator(first + ' .detail img');
+  try {
+    assert.match(await img.evaluate(e => e.currentSrc), /w=800/);
+    await page.clock.install();
+    await strip.click();
+    await page.locator(zoom).click();
+    // Let the first zoom check finish before changing only the fitted size.
+    await page.clock.fastForward(250);
+    const small = (await img.boundingBox()).width;
+    assert(small < 800);
+    assert.equal(requests.length, 0);
+    await strip.click();
+    const large = (await img.boundingBox()).width;
+    assert(large > 800);
+    await page.clock.fastForward(250);
+    await detail.waitFor();
+    assert.equal(await detail.evaluate(e => e.src), await img.evaluate(e => e.src));
+    await strip.click();
+    await detail.waitFor({ state: 'detached' });
+    assert.equal((await img.boundingBox()).width, small);
+    assert.equal(await img.evaluate(e => getComputedStyle(e).opacity), '1');
+    await strip.click();
+    await detail.waitFor();
+    assert.equal((await img.boundingBox()).width, large);
+    assert.equal(requests.length, 1, 'reuse the decoded detail across filmstrip toggles');
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkKeyboard(browser) {
   const { page } = await open(browser, { width: 1100, height: 320 });
   const button = page.locator(zoom);
@@ -282,7 +316,7 @@ async function checkTouch(browser) {
   for (const engine of [chromium, firefox, webkit]) {
     const browser = await engine.launch();
     try {
-      for (const check of [checkMouse, checkKeyboard, checkLoading, checkSlowFit, ...(engine === chromium ? [checkTouch] : [])]) {
+      for (const check of [checkFilmstrip, checkMouse, checkKeyboard, checkLoading, checkSlowFit, ...(engine === chromium ? [checkTouch] : [])]) {
         try {
           await check(browser);
         } catch (error) {

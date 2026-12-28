@@ -556,7 +556,7 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   justify-content: center;
   pointer-events: none;
 }
-.shot :is(img, canvas) {
+.shot > :is(picture, .preview, .detail) :is(img, canvas) {
   width: min(100%, 100cqh * var(--r));
   max-height: 100%;
   object-fit: contain;
@@ -564,7 +564,7 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
 .shot img { pointer-events: auto; }
 /* Use the same fit before and after decode. Rounding the dimensions of
    a responsive copy can change its intrinsic ratio slightly. */
-.shot source ~ img, .shot canvas { aspect-ratio: var(--r); }
+.shot source ~ img, .preview canvas { aspect-ratio: var(--r); }
 /* Follow the rendered layout, including gallery overrides. */
 .gallery:has(> .book) + .viewer:not(:fullscreen) .shot:not(.magnified) :is(img, canvas) {
   border-radius: min(8px, var(--corner-radius, 8px));
@@ -572,7 +572,7 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
 }
 /* Both images share the same viewport. The fitted picture keeps handling
    gestures while a decoded original is painted over it. */
-.shot.magnified :is(img, canvas) {
+.shot.magnified > :is(picture, .preview, .detail) :is(img, canvas) {
   transform: var(--zoom);
   cursor: grab;
   touch-action: pinch-zoom;
@@ -609,6 +609,53 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
 /* The next slide's scroll timeline may still be hiding its controls
    when fragment navigation hands keyboard focus to Pause. */
 .play[aria-label="Pause slideshow"] { visibility: visible; }
+/* The strip occupies its own grid row, outside the photo's zoom frame. */
+.thumbnails[aria-expanded="true"] { background: #30303a; color: var(--text); }
+.filmstrip {
+  position: relative;
+  display: flex;
+  justify-self: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  gap: 10px;
+  padding: 8px;
+  scroll-padding: 8px;
+  scrollbar-width: thin;
+}
+.filmstrip a {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: clamp(48px, 10vw, 76px);
+  height: clamp(44px, 7dvh, 60px);
+  background: #16161c;
+  border-radius: 5px;
+  border: 2px solid transparent;
+  opacity: .7;
+}
+.filmstrip a:is(:hover, :focus-visible, [aria-current]) { opacity: 1; }
+.filmstrip [aria-current] { border-color: white; }
+.filmstrip a :is(canvas, img) {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  /* Keep the whole composition, including corner watermarks. */
+  object-fit: contain;
+  border-radius: 3px;
+  pointer-events: none;
+}
+@media (width <= 420px) {
+  .legend:has(.thumbnails) button { margin-left: 0; }
+  .legend:has(.thumbnails) > span { flex-basis: 100%; }
+}
+@media (height <= 380px) {
+  .shot:has(.filmstrip) { grid-template-rows: 54px minmax(0,1fr) auto auto; padding-bottom: 0; }
+  .shot:has(.filmstrip) .legend p { max-height: 12dvh; }
+  .shot:has(.filmstrip) .controls { padding-top: 4px; }
+}
 /* Opacity on Close would raise its full-slide backdrop above the photo
    and intercept zoom gestures. Fade only the rim, fill and X strokes. */
 .viewer.idle .close {
@@ -618,11 +665,11 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   transition: color .2s, background-color .2s, border-color .2s;
 }
 /* Leave the slide geometry and keyboard Pause in place. */
-.viewer.idle :is(.controls > a, .photo-actions, .legend > :not(.play), .play:not(:focus-visible)) {
+.viewer.idle :is(.controls > a, .photo-actions, .legend > :not(.play), .play:not(:focus-visible), .filmstrip) {
   opacity: 0;
   transition: opacity .2s;
 }
-.viewer.idle :is(.controls > a, .photo-actions > *, .legend > :not(:focus-visible)) { pointer-events: none; }
+.viewer.idle :is(.controls > a, .photo-actions > *, .legend > :not(:focus-visible), .filmstrip a) { pointer-events: none; }
 /* Fragment links work everywhere. Only allow manual scrolling when the
    visible shot can also select the controls in the keyboard focus order.
    Keep the shot itself focusable so repeated arrow presses still scroll. */

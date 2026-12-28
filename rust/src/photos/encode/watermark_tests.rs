@@ -88,7 +88,7 @@ fn check_unmarked(bytes: &[u8], size: (u32, u32)) {
 async fn protected_viewer_preview_browsers() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let mut env = Env::empty();
-    env.set("GALLERIES", "urban")
+    env.set("GALLERIES", "urban,film,fauna")
         .set("PROTECT_ORIGINALS", "true")
         .set("WATERMARK_POSITION", "center")
         .set("WATERMARK_OPACITY", "100");
@@ -106,7 +106,19 @@ async fn protected_viewer_preview_browsers() -> io::Result<()> {
     for (path, color) in photos {
         fs::write(cfg.photos_dir.join(path), solid(1000, 800, color))?;
     }
+    // Exercise the filmstrip window and the single-photo exception.
+    let blue = solid(440, 330, [0, 0, 255, 255]);
+    for (gallery, count) in [("film", 12), ("fauna", 1)] {
+        let folder = cfg.photos_dir.join(gallery);
+        fs::create_dir_all(&folder)?;
+        for n in 1..=count {
+            fs::write(folder.join(format!("{n}.png")), &blue)?;
+        }
+    }
     let library = Library::scan(&cfg, None, None)?;
+    for path in library.photos.keys().filter(|p| !p.starts_with("urban/")) {
+        job(&library, path, 400, "webp").run(&library)?;
+    }
     for (path, _) in photos {
         for width in [400, 800] {
             job(&library, path, width, "webp").run(&library)?;

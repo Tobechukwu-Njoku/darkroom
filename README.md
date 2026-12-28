@@ -965,6 +965,24 @@ them back. Controls stay visible while you tab through them. With reduced
 motion enabled they disappear without fading. Without JavaScript they
 stay visible.
 
+### Browse nearby photos
+
+With JavaScript enabled, choose **Show thumbnails** in a gallery with at
+least two photos. A strip below the controls shows up to seven photos.
+The white border marks the current one. Swipe along the strip on a narrow
+screen and tap a thumbnail to jump to that photo.
+
+To use the keyboard, Tab to **Show thumbnails** and press Enter or Space.
+Focus starts on the current photo. Use Left and Right to move between
+thumbnails and Enter to open one. Press Escape while focused on a thumbnail
+or choose **Hide thumbnails** to collapse the strip. It also closes when
+you leave the viewer.
+
+The strip starts closed and loads nothing until you open it. It reuses
+photos already in the browser or a small published copy with the same
+watermark settings. A number keeps the link usable when no preview is
+available.
+
 ### Play a slideshow
 
 Open a photo in a gallery with at least two pictures and choose **Play
