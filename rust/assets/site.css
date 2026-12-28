@@ -395,6 +395,21 @@ body:has(:popover-open) { overflow: hidden; }
   :root { --header-h: 8px; }
 }
 
+.resume {
+  position: fixed;
+  z-index: 2;
+  right: var(--gutter);
+  bottom: max(16px, env(safe-area-inset-bottom));
+  padding: 10px 16px;
+  line-height: 22px;
+  font-size: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-2);
+}
+.resume:hover, .resume:focus-visible { text-decoration: underline; }
+body:has(:popover-open) .resume { visibility: hidden; }
+
 .ph { position: relative; min-width: 0; margin: 0; }
 .frame { display: block; position: relative; }
 .frame:focus-visible { border-radius: 0; outline-offset: -4px; box-shadow: 0 0 0 3px #060608; z-index: 1; }

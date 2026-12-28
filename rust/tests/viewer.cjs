@@ -5,6 +5,7 @@
 // Exercise the fallback with scripting disabled as well as normal pages.
 const assert = require('node:assert/strict');
 const favourites = require('./favourites.cjs');
+const position = require('./position.cjs');
 const slideshow = require('./slideshow.cjs');
 const { chromium, firefox, webkit } = require('playwright');
 const shot = n => '.shot:has(> #shot-' + n + ')';
@@ -216,6 +217,9 @@ async function checkSwipe(browser, action) {
       await zoom.tap();
       await page.locator(shot(2) + ' .close').tap();
       await page.locator('#tile-2:focus').waitFor();
+      await page.goto(new URL('/about', start).href);
+      await page.goto(new URL('/urban', start).href);
+      assert.equal(await page.locator('.resume').getAttribute('href'), new URL(expected).hash);
       await page.locator('#show-favourites').tap();
       assert.equal(await page.locator('#favourites li a').getAttribute('href'), '/urban' + new URL(expected).hash);
       return;
@@ -608,7 +612,10 @@ async function check(page, width) {
       await checkShare(browser);
       await slideshow(browser, process.argv[2]);
       await favourites(browser, process.argv[2], process.argv.includes('--exif'), checkIcon);
-      if (previews) await checkShared(browser);
+      if (previews) {
+        await checkShared(browser);
+        await position(browser, process.argv[2]);
+      }
       if (engine !== firefox) await checkLetterbox(browser);
       for (const width of [390, 1440]) {
         const page = await browser.newPage({
