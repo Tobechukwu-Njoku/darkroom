@@ -1,0 +1,167 @@
+//! Exercise the real offline command with synthetic private inputs.
+use std::fs;
+use std::io;
+use std::os::unix::fs::symlink;
+use std::path::Path;
+use std::process::Command;
+
+fn photo(width: u32, tagged: bool) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, width, 1);
+    if tagged {
+        encoder
+            .add_text_chunk("Comment".into(), "PRIVATE".into())
+            .expect("text");
+    }
+    let mut writer = encoder.write_header().expect("header");
+    writer
+        .write_image_data(&vec![128; width as usize])
+        .expect("pixels");
+    writer.finish().expect("end");
+    bytes
+}
+
+fn site() -> io::Result<tempfile::TempDir> {
+    let dir = tempfile::tempdir()?;
+    fs::create_dir_all(dir.path().join("photos/PRIVATE album"))?;
+    fs::create_dir(dir.path().join("config"))?;
+    fs::write(
+        dir.path().join(".env"),
+        "SITE_NAME=PRIVATE\nABOUT_BIO=PRIVATE\nGALLERIES=auto\n",
+    )?;
+    Ok(dir)
+}
+
+fn command(root: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_darkroom"));
+    cmd.env_clear()
+        .arg("--app-root")
+        .arg(root)
+        .arg("check-publication");
+    cmd
+}
+
+fn run(root: &Path, cmd: &mut Command, status: i32) -> String {
+    let output = cmd.output().expect("check");
+    let stdout = String::from_utf8(output.stdout).expect("summary");
+    let stderr = String::from_utf8(output.stderr).expect("diagnostics");
+    for stream in [&stdout, &stderr] {
+        assert!(!stream.contains("PRIVATE"));
+        assert!(!stream.contains(root.to_str().expect("scratch folder")));
+        assert!(!stream.contains('@'));
+    }
+    assert_eq!(output.status.code(), Some(status), "{stdout} {stderr}");
+    assert!(stderr.is_empty() || stderr.contains("usage:"), "{stderr}");
+    assert!(!root.join(".cache").exists());
+    stdout
+}
+
+#[test]
+fn optional_contact_and_startup_protection_are_reported_offline() -> io::Result<()> {
+    let dir = site()?;
+    let root = dir.path();
+    let bytes = photo(800, false);
+    let file = root.join("photos/PRIVATE album/PRIVATE.png");
+    fs::write(&file, &bytes)?;
+    let out = run(root, &mut command(root), 0);
+    let public = "At startup these settings would make originals and their metadata public.";
+    let protected = "At startup these settings would protect originals.";
+    let caveat = "This check cannot verify protection on a running site. Restart Darkroom after changing protection settings.";
+    assert!(out.contains("Contact off (optional)") && out.contains(public));
+    assert!(out.contains(caveat) && !out.contains(protected));
+    assert!(out.contains("Site settings accepted") && out.contains("0 flagged"));
+
+    fs::write(root.join("config/watermark.png"), photo(4, false))?;
+    fs::write(
+        root.join("config/appearance.json"),
+        r#"{"protectOriginals":true}"#,
+    )?;
+    let mut cmd = command(root);
+    cmd.env("GMAIL_USER", "PRIVATE@example.invalid");
+    assert!(run(root, &mut cmd, 1).contains("GMAIL_APP_PASSWORD"));
+    cmd.env("GMAIL_APP_PASSWORD", root)
+        .env("CONTACT_TO", "PRIVATE")
+        .env("SMTP_HOST", "PRIVATE.invalid");
+    assert!(run(root, &mut cmd, 1).contains("Contact off"));
+    cmd.env("CONTACT_TO", "PRIVATE@example.invalid");
+    let out = run(root, &mut cmd, 0);
+    assert!(out.contains("Delivery not tested") && out.contains(protected));
+    assert!(out.contains(caveat) && !out.contains(public));
+    assert!(!out.contains("Original protection enabled"));
+    cmd.env("PROTECT_ORIGINALS", "false")
+        .env("SMTP_SECURE", "false");
+    let out = run(root, &mut cmd, 1);
+    assert!(out.contains(public) && out.contains("SMTP_SECURE"));
+    assert!(out.contains(caveat) && !out.contains(protected));
+    assert_eq!(fs::read(file)?, bytes);
+    Ok(())
+}
+
+#[test]
+fn advice_and_flags_survive_broken_and_incomplete_entries() -> io::Result<()> {
+    let dir = site()?;
+    let root = dir.path();
+    let folder = root.join("photos/PRIVATE album");
+    let photo_path = folder.join("PRIVATE\n.png");
+    fs::write(&photo_path, photo(799, false))?;
+    let out = run(root, &mut command(root), 1);
+    assert!(out.contains("Advice for small photos (1)") && !out.contains("incomplete"));
+    let tagged = photo(800, true);
+    fs::write(&photo_path, &tagged)?;
+    let out = run(root, &mut command(root), 1);
+    assert!(out.contains("1 flagged") && !out.contains("small"));
+
+    fs::write(folder.join("PRIVATE.jpg"), b"PRIVATE")?;
+    fs::write(folder.join("PRIVATE.heic"), b"PRIVATE")?;
+    symlink(&photo_path, folder.join("PRIVATE-link.png"))?;
+    let out = run(root, &mut command(root), 2);
+    assert!(out.contains("1 flagged") && out.contains("skipped entries separately (3)"));
+    assert!(out.contains("1 unreadable or corrupt") && out.contains("1 unsupported"));
+    assert!(!out.contains("No photos found"));
+    assert_eq!(fs::read(photo_path)?, tagged);
+    Ok(())
+}
+
+#[test]
+fn distinguish_empty_misplaced_missing_and_limited_photos() -> io::Result<()> {
+    let dir = site()?;
+    let root = dir.path();
+    assert!(run(root, &mut command(root), 2).contains("No photos found"));
+    let other = root.join("PRIVATE");
+    let mut cmd = command(root);
+    cmd.env("PHOTOS_DIR", &other);
+    assert!(run(root, &mut cmd, 2).contains("folder permissions"));
+    fs::create_dir(&other)?;
+    let path = other.join("PRIVATE.png");
+    fs::write(&path, photo(800, false))?;
+    assert!(run(root, &mut cmd, 1).contains("Galleries look empty"));
+    fs::File::create(path)?.set_len(64 * 1024 * 1024 + 1)?;
+    let out = run(root, &mut cmd, 2);
+    assert!(out.contains("1 incomplete") && !out.contains("No photos found"));
+    assert!(!out.contains("unreadable or corrupt"));
+    Ok(())
+}
+
+#[test]
+fn invalid_settings_and_arguments_never_echo_private_input() -> io::Result<()> {
+    let dir = site()?;
+    let root = dir.path();
+    fs::write(
+        root.join("photos/PRIVATE album/PRIVATE.png"),
+        photo(800, true),
+    )?;
+    let mut cmd = command(root);
+    assert_eq!(run(root, cmd.arg("PRIVATE"), 2), "");
+    let out = run(root, command(root).env("SMTP_PORT", "PRIVATE"), 2);
+    assert!(out.contains("SMTP_PORT") && out.contains("1 flagged"));
+    let out = run(root, command(root).env("PUBLIC_URL", "PRIVATE"), 1);
+    assert!(out.contains("Settings warning"));
+    fs::write(root.join("config/appearance.json"), r#"{"PRIVATE":true}"#)?;
+    assert!(run(root, &mut command(root), 2).contains("appearance.json"));
+    fs::write(root.join("config/content.json"), "PRIVATE")?;
+    assert!(run(root, &mut command(root), 2).contains("content.json"));
+    fs::remove_file(root.join(".env"))?;
+    fs::create_dir(root.join(".env"))?;
+    assert!(run(root, &mut command(root), 2).contains("Settings incomplete"));
+    Ok(())
+}
