@@ -232,6 +232,17 @@ cover the current verified WebP and AVIF copies, including protected zoom.
 These are file lengths. The total excludes originals, the manifest, unverified
 files and filesystem overhead.
 
+To limit background encoding on a shared server, set `RESOURCE_PROFILE=low-power`
+for one worker. The default `balanced` uses two workers. Choose `performance`
+for four if you have CPU and memory to spare. These settings leave photo
+quality and image safety limits unchanged.
+
+In Unraid, choose **Var 52: Resource profile** and apply the change. If you
+already have a number in **Var 30: Encode Concurrency** under **Advanced View**,
+even the previous default of `2`, it overrides the profile. Select `profile`
+there to use Var 52. In Compose, remove the numeric `ENCODE_CONCURRENCY`
+override or set it to `profile` and recreate the container.
+
 In the container logs, look for `scanning photo folders` and then
 `photo processing`. Each update describes the current scan, including
 copies verified from an earlier run. For example, `discovered=10 processed=7
@@ -816,7 +827,8 @@ fallback fonts for missing characters.
 | `EARLY_HINTS` | `false` | May send a font-only 103 on the first HTML response of a fresh HTTP/1.1 connection |
 | `TRUST_PROXY_HOPS` | `1` | Entries to skip from the right of `X-Forwarded-For`. Integers clamp to 1–32, invalid input falls back to 1 |
 | `TRUSTED_PROXIES` | loopback, RFC 1918, `fc00::/7` | Comma-separated CIDRs for the immediate proxy. An empty or invalid list trusts no peers |
-| `ENCODE_CONCURRENCY` | `2` | Background image workers. Integers clamp to 1–8, invalid input falls back to 2 |
+| `RESOURCE_PROFILE` | `balanced` | Background encoding workers. `balanced` (2), `low-power` (1), `performance` (4). Unknown profiles use 2 |
+| `ENCODE_CONCURRENCY` | `profile` | Blank or `profile` uses `RESOURCE_PROFILE`. Integers override it and clamp to 1–8. Invalid input uses 2 |
 | `PUID`, `PGID` | *(unset)* | User and group for privilege dropping on a root start only (defaults to 99:100) |
 
 Use exactly `true` to enable `HSTS_ENABLED`, `EARLY_HINTS` or `TRUST_PROXY`.

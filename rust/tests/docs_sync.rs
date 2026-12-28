@@ -105,7 +105,8 @@ fn unraid_choices(target: &str) -> String {
         | "SHOW_PHOTO_CAPTIONS"
         | "MOBILE_PANORAMA"
         | "SHOW_GALLERY_INTROS" => "false|true".into(),
-        "ENCODE_CONCURRENCY" => format!("2|1|{}", numbers(3, 8)),
+        "RESOURCE_PROFILE" => "balanced|low-power|performance".into(),
+        "ENCODE_CONCURRENCY" => format!("profile|{}", numbers(1, 8)),
         "PHOTO_ORDER" => "filename|newest|oldest|date-taken".into(),
         "HOME_PAGE" => "gallery|covers".into(),
         "TRUST_PROXY_HOPS" => numbers(1, 32),
@@ -196,6 +197,22 @@ fn unraid_selects_the_first_choice_and_passes_only_that_value() {
     assert_eq!(selected.http.hsts_enabled, defaults.http.hsts_enabled);
     assert_eq!(selected.http.early_hints, defaults.http.early_hints);
     assert_eq!(selected.encode_concurrency, defaults.encode_concurrency);
+}
+
+#[test]
+fn unraid_profile_controls_workers_until_a_number_is_selected() {
+    let mut env = unraid_env();
+    let workers = |env: &Env| {
+        darkroom::config::Config::from_env(env, &["featured"])
+            .expect("valid config")
+            .encode_concurrency
+    };
+    for (profile, expected) in [("balanced", 2), ("low-power", 1), ("performance", 4)] {
+        env.set("RESOURCE_PROFILE", profile);
+        assert_eq!(workers(&env), expected);
+    }
+    env.set("ENCODE_CONCURRENCY", "2");
+    assert_eq!(workers(&env), 2);
 }
 
 async fn check_unraid_heading(env: &Env, root: &Path, heading: &str) -> std::io::Result<()> {
@@ -350,6 +367,7 @@ fn container_and_proxy_settings_are_documented() {
     for name in [
         "HSTS_ENABLED",
         "EARLY_HINTS",
+        "RESOURCE_PROFILE",
         "ENCODE_CONCURRENCY",
         "TRUST_PROXY_HOPS",
         "TRUSTED_PROXIES",

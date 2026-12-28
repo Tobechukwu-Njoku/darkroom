@@ -294,12 +294,14 @@ impl Config {
             photo_locale: env.process_locale().map(str::to_owned),
             config_dir: resolve_dir(env.get_or_empty("CONFIG_DIR"), app_root, "config"),
             cache_dir: resolve_dir(env.get_or_empty("CACHE_DIR"), app_root, ".cache"),
-            encode_concurrency: env
-                .get("ENCODE_CONCURRENCY", "2")
-                .parse::<isize>()
-                .unwrap_or(2)
-                .clamp(1, 8)
-                .unsigned_abs(),
+            encode_concurrency: match env.get("ENCODE_CONCURRENCY", "profile") {
+                "profile" => match env.get("RESOURCE_PROFILE", "balanced") {
+                    "low-power" => 1,
+                    "performance" => 4,
+                    _ => 2,
+                },
+                value => value.parse::<isize>().unwrap_or(2).clamp(1, 8).unsigned_abs(),
+            },
             site_name: env.get("SITE_NAME", "[Your Name]").to_owned(),
             public_url: match env.get_or_empty("PUBLIC_URL") {
                 "" => PublicUrl::default(),
@@ -612,6 +614,35 @@ mod tests {
             assert!(!config(&[("SHOW_GALLERY_INTROS", value)]).show_gallery_intros);
         }
         assert!(config(&[("SHOW_GALLERY_INTROS", "true")]).show_gallery_intros);
+    }
+
+    #[test]
+    fn resource_profiles_and_worker_overrides() {
+        for (profile, workers) in [
+            ("balanced", 2),
+            ("low-power", 1),
+            ("performance", 4),
+            ("unknown", 2),
+            ("", 2),
+        ] {
+            let setting = ("RESOURCE_PROFILE", profile);
+            assert_eq!(config(&[setting]).encode_concurrency, workers);
+            for (value, expected) in [
+                ("profile", workers),
+                (" ", workers),
+                ("2", 2),
+                (" 5 ", 5),
+                ("0", 1),
+                ("9", 8),
+                ("many", 2),
+            ] {
+                assert_eq!(
+                    config(&[setting, ("ENCODE_CONCURRENCY", value)]).encode_concurrency,
+                    expected,
+                    "profile={profile}, override={value}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -319,8 +319,13 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
+        name: "RESOURCE_PROFILE",
+        default: "balanced",
+        exempt: &[],
+    },
+    Var {
         name: "ENCODE_CONCURRENCY",
-        default: "2",
+        default: "profile",
         exempt: &[],
     },
     Var {
