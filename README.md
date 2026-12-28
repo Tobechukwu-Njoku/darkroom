@@ -135,6 +135,19 @@ common system folders and names starting with `.`, `_`, `@`, `#` or `$`.
 Keep `about/` for your profile photo. With original protection on, a gallery
 appears once it has a display copy ready.
 
+### Choose the home page
+
+By default, visitors land in your first gallery. To let them choose from a
+grid of photographs, set `HOME_PAGE=covers` and recreate the container.
+In Unraid, open **Advanced View**, select **covers** under **Var 51: Home page**
+and click **Apply**. Choose **gallery** to switch back.
+
+The grid uses the same [gallery order and covers](#organise-galleries) as
+the site map. Select a cover to open that gallery or the site name to return
+home. With just one gallery, Darkroom opens it directly. An empty curated
+gallery shows “No photos yet”. The usual placeholder and folder discovery
+settings still apply.
+
 ### Add a gallery introduction
 
 Save a short plain-text introduction beside the photos, for example
@@ -278,7 +291,9 @@ even behind a proxy and ignores incoming host and forwarding headers for these l
 
 With this setting, `/robots.txt` points to `/sitemap.xml`, which lists each gallery
 once, up to 1,000 distinct published photos per gallery, About and the HTML site
-map. The first gallery uses `/` as its canonical address. Contact forms, confirmation
+map. The first gallery uses `/` as its canonical address unless the cover grid
+is showing. Then the grid has its own entry at `/` and every gallery uses its
+named path, including the first. Contact forms, confirmation
 pages, placeholders and profile pictures aren't listed as photos. Keep private
 files outside the photos folder. A sitemap doesn't control access.
 
@@ -290,6 +305,7 @@ and logs a warning for an invalid address. Visitors can always use `/sitemap`.
 
 With `PUBLIC_URL` set, sharing a gallery gives messaging apps the gallery title,
 photographer, a short description and the cover from the site map.
+Sharing the cover grid uses the first available published cover.
 For an individual photograph, choose **Share** in the viewer. Darkroom uses
 that photograph and its description, caption or alternative text. It provides
 Open Graph and large-image card tags without contacting any sharing service.
@@ -780,6 +796,7 @@ fallback fonts for missing characters.
 | `SOCIAL_INSTAGRAM`, `SOCIAL_X`, `SOCIAL_FACEBOOK`, `SOCIAL_LINKEDIN`, `SOCIAL_BEHANCE`, `SOCIAL_FLICKR`, `SOCIAL_YOUTUBE`, `SOCIAL_500PX`, `SOCIAL_LINKTREE` | *(empty)* | Full `https://` URLs; each one set adds an icon. `SOCIAL_LINKTREE` takes any link-in-bio page (Linktree, Beacons, Carrd…) |
 | `SOCIAL_EMAIL` | *(empty)* | An address shown as an email icon |
 | `GALLERIES` | `featured,fauna,people,landscape,urban,film` | Built-in galleries in order, or `auto` alone for [automatic galleries](#automatic-galleries) |
+| `HOME_PAGE` | `gallery` | Open the first gallery or choose `covers` for a [grid of gallery covers](#choose-the-home-page) |
 | `PHOTO_ORDER` | `filename` | [Photo order](#photo-order) inside each gallery. Choose `filename`, `newest`, `oldest` or `date-taken` |
 | `GALLERY_<ID>_TITLE` | per gallery | Rename a built-in gallery, e.g. `GALLERY_FAUNA_TITLE=Wildlife` |
 | `GALLERY_<ID>_TAGLINE` | per gallery | The quote under a built-in gallery's title |
@@ -875,8 +892,8 @@ in `/config` replaces the built-in icon.
 ### Links and viewer controls
 
 Replace `/#fauna` with `/fauna` and `/#about` with `/about`. Browsers never send
-fragments to the server, so old hash links open the first gallery. Both `/` and
-`/index.html` serve that gallery. Each enabled gallery has its own path, as do
+fragments to the server, so old hash links open the configured home page.
+Both `/` and `/index.html` serve it. Each enabled gallery has its own path, as do
 `/contact`, `/thanks` and `/sitemap`. Image links under `/images/` still accept
 `?w=` but use available sizes or, without protection, the original.
 

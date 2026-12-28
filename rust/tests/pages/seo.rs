@@ -136,6 +136,140 @@ async fn check_crawler_routes(app: &axum::Router) {
 }
 
 #[tokio::test]
+async fn covers_home_keeps_gallery_and_photo_addresses_across_refresh() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    for gallery in ["film", "urban"] {
+        let folder = root.path().join("photos").join(gallery);
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("river.jpg"), JPEG)?;
+    }
+    fs::write(root.path().join("photos/film/cover.jpg"), JPEG)?;
+    fs::create_dir(root.path().join("config"))?;
+    fs::write(
+        root.path().join("config/appearance.json"),
+        r#"{"useGalleryOrder":true,"galleries":[{"id":"film","cover":"river.jpg"}]}"#,
+    )?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "urban,film,film")
+        .set("SHOW_PLACEHOLDERS", "false")
+        .set("GALLERY_FILM_TITLE", "Light & shade")
+        .set("PUBLIC_URL", "https://photos.example");
+    let (cfg, content) = startup_at(&env, root.path()).expect("site");
+    let state = AppState::new(&cfg, content, 2026)?;
+    let app = router_with(state.clone());
+    let mut refresh = |setting| {
+        env.set("HOME_PAGE", setting);
+        let (cfg, content) = startup_at(&env, root.path()).expect("site");
+        state.refresh(&cfg, content, 2026)
+    };
+    let original = get(&app, "/film").await;
+    let (path, _) = share(original.text(), 1);
+    for setting in ["gallery", "unknown"] {
+        refresh(setting)?;
+        assert_eq!(get(&app, "/").await.body, original.body);
+    }
+    refresh("covers")?;
+    let home = get(&app, "/").await;
+    home.check_scripts("/", false);
+    assert_eq!(get(&app, "/index.html").await.body, home.body);
+    let film = get(&app, "/film").await;
+    assert_ne!(home.body, film.body);
+    for (page, suffix) in [(&home, "/"), (&film, "/film")] {
+        let url = format!("https://photos.example{suffix}");
+        assert!(
+            page.text()
+                .contains(&format!(r#"rel="canonical" href="{url}""#))
+        );
+        assert!(
+            page.text()
+                .contains(&format!(r#"property="og:url" content="{url}""#))
+        );
+        assert!(
+            page.text()
+                .contains("https://photos.example/images/film/river.jpg?photo=")
+        );
+    }
+    let covers = cover_grid(&home);
+    assert_eq!(covers, cover_grid(&get(&app, "/sitemap").await));
+    assert_eq!(covers.matches(r#"class="cover""#).count(), 2);
+    assert!(covers.find("/film").expect("film") < covers.find("/urban").expect("urban"));
+    assert!(covers.contains("Light &amp; shade"));
+    assert!(!covers.contains("cover.jpg"));
+    let xml = get(&app, "/sitemap.xml").await;
+    assert!(
+        xml.text()
+            .contains("<url><loc>https://photos.example/</loc></url>")
+    );
+    assert_eq!(
+        xml.text()
+            .matches("<loc>https://photos.example/film</loc>")
+            .count(),
+        1
+    );
+    assert_eq!(xml.text().matches("<image:loc>").count(), 3);
+    assert_eq!(share(film.text(), 1).0, path);
+    check_shared_viewer(&app, path, &get(&app, path).await, &film).await;
+
+    fs::remove_file(root.path().join("photos/urban/river.jpg"))?;
+    refresh("covers")?;
+    let single = get(&app, "/").await;
+    assert_eq!(single.body, get(&app, "/film").await.body);
+    assert!(
+        single
+            .text()
+            .contains(r#"rel="canonical" href="https://photos.example/""#)
+    );
+    assert!(
+        !get(&app, "/sitemap.xml")
+            .await
+            .text()
+            .contains("/film</loc>")
+    );
+    Ok(())
+}
+
+fn cover_grid(page: &super::Reply) -> &str {
+    page.text()
+        .split_once(r#"<ul class="covers"#)
+        .expect("covers")
+        .1
+        .split_once("</ul>")
+        .expect("end")
+        .0
+}
+
+#[tokio::test]
+async fn empty_covers_have_names_and_no_image_requests() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    fs::create_dir(root.path().join("config"))?;
+    fs::write(
+        root.path().join("config/content.json"),
+        r#"{"categories":[
+            {"id":"coast","title":"  ","layout":"film","photos":[]},
+            {"id":"forest","title":"Forest","layout":"film","photos":[]}
+        ]}"#,
+    )?;
+    let mut env = Env::empty();
+    env.set("HOME_PAGE", "covers");
+    let (cfg, content) = startup_at(&env, root.path()).expect("site");
+    let app = router_with(AppState::new(&cfg, content, 2026)?);
+    let home = get(&app, "/").await;
+    let covers = cover_grid(&home);
+    assert_eq!(covers.matches("No photos yet").count(), 2);
+    assert!(!covers.contains("<img"));
+    assert!(covers.contains("<span>coast</span>"));
+    assert!(get(&app, "/coast").await.text().contains("No photos yet"));
+    assert!(!home.text().contains("og:image"));
+    assert!(
+        get(&app, "/forest")
+            .await
+            .text()
+            .contains(r#"rel="canonical" href="/forest""#)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn only_rendered_local_photos_reach_the_image_map() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/film");

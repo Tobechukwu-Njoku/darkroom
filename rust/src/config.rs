@@ -199,6 +199,8 @@ pub struct Config {
     pub about_photo: String,
     /// `GALLERIES`, either discovery or a filtered list in the requested order.
     pub galleries: Galleries,
+    /// `HOME_PAGE=covers` opens a choice of galleries when there are several.
+    pub home_covers: bool,
     /// Trimmed `GALLERIES` for callers inspecting the diagnostic. Omit it from logs.
     pub galleries_raw: String,
     /// Per-gallery title and tagline overrides, keyed by gallery id.
@@ -318,6 +320,7 @@ impl Config {
             } else {
                 Galleries::Selected(requested)
             },
+            home_covers: env.get_or_empty("HOME_PAGE") == "covers",
             galleries_raw,
             gallery_overrides,
             socials: SOCIAL_TYPES
