@@ -241,6 +241,11 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
+        name: "MOBILE_PANORAMA",
+        default: "false",
+        exempt: &[],
+    },
+    Var {
         name: "CONTACT_TO",
         default: "",
         exempt: &[],

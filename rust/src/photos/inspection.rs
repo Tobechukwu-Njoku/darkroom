@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::Cursor;
 use std::os::unix::fs::FileExt;
 
-use super::{captions, files::Stamp, metadata, webp};
+use super::{captions, files::Stamp, metadata, quality, webp};
 
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 const INVALID: &str = "malformed or incomplete image";
@@ -19,7 +19,13 @@ pub(super) struct Metadata {
     pub captions: captions::Captions,
 }
 
-pub(super) fn extract(file: &File, read_captions: bool) -> Result<Metadata> {
+#[derive(Clone, Copy)]
+pub(super) enum Source {
+    Gallery { read_captions: bool },
+    Staged,
+}
+
+pub(super) fn extract(file: &File, source: Source) -> Result<Metadata> {
     let stamp = Stamp::read(file).map_err(|_| "unreadable file")?;
     if stamp.size > MAX_FILE {
         return Err(LIMIT);
@@ -29,15 +35,23 @@ pub(super) fn extract(file: &File, read_captions: bool) -> Result<Metadata> {
         .map_err(|_| "unreadable file")?;
     let mut result = Metadata::default();
     if let Some(body) = bytes.strip_prefix(b"\xff\xd8") {
+        let read_captions = match source {
+            Source::Gallery { read_captions } => read_captions,
+            Source::Staged => false,
+        };
         result.jpeg(body, read_captions)?;
     } else if let Some(body) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") {
         if !metadata::complete(file, stamp.size) {
             return Err(INVALID);
         }
         result.chunks(body, true)?;
-    } else if metadata::is_webp(file, stamp.size) && webp::confirm(file, stamp.size) {
-        // Staged files are stable. Confirm ambiguous zero tails instead of
-        // deferring them for a later upload notification that will never come.
+    } else if metadata::is_webp(file, stamp.size) {
+        if !webp::confirm(file, stamp.size) {
+            if !matches!(source, Source::Staged) {
+                return Err(INVALID);
+            }
+            confirm_large_vp8(&bytes)?;
+        }
         result.chunks(&bytes[12..], false)?;
     } else {
         return Err("unsupported or malformed image");
@@ -49,6 +63,29 @@ pub(super) fn extract(file: &File, read_captions: bool) -> Result<Metadata> {
         return Err("file changed");
     }
     Ok(result)
+}
+
+// Only offline reports can spend the quality check's single-frame budget.
+// Recheck the entire container and the coded dimensions before decoding.
+fn confirm_large_vp8(bytes: &[u8]) -> Result<()> {
+    let frame = webp::still(bytes, true).ok_or(INVALID)?;
+    let vp8 = frame.vp8.ok_or(INVALID)?;
+    let pixels = u64::from(frame.size.0) * u64::from(frame.size.1);
+    if pixels > quality::MAX_PIXELS || vp8.len() > webp::CONFIRM_BYTES as usize {
+        return Err(LIMIT);
+    }
+    if pixels <= webp::CONFIRM_PIXELS || !vp8.ends_with(&[0; 3]) {
+        return Err(INVALID);
+    }
+    // A zero-filled token partition can decode even in a preallocated file.
+    let tokens = &vp8[webp::token_offset(vp8) as usize..];
+    if tokens.iter().all(|&b| b == 0) {
+        return Err(INVALID);
+    }
+    quality::decode(bytes, image::ImageFormat::WebP, frame.size).map_err(|error| match error {
+        quality::Problem::Limit => LIMIT,
+        _ => INVALID,
+    })
 }
 
 impl Metadata {

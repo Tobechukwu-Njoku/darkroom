@@ -475,6 +475,44 @@ async fn named_cover_follows_published_gallery_order_and_refresh() -> std::io::R
 }
 
 #[tokio::test]
+async fn panorama_labels_keep_camera_positions_and_named_photos() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("photos/urban");
+    fs::create_dir_all(&dir)?;
+    for (name, width) in [("01-IMG_1234", 470), ("02-pier", 600), ("03-bridge", 469)] {
+        image::RgbImage::new(width, 200)
+            .save(dir.join(format!("{name}.png")))
+            .expect("png");
+    }
+    for setting in ["false", "true"] {
+        let mut env = Env::empty();
+        env.set("MOBILE_PANORAMA", setting)
+            .set("GALLERIES", "urban")
+            .set("GALLERY_URBAN_TITLE", "City & Sky");
+        let (cfg, content) = startup_at(&env, tmp.path()).expect("gallery");
+        let app = router_with(AppState::new(&cfg, content, 2026)?);
+        let response = get(&app, "/urban").await;
+        let html = response.text();
+        let labels = if setting == "true" {
+            [
+                "View full panorama, Photo 1 of 3 in City &amp; Sky",
+                "View full panorama 2, Pier",
+            ]
+        } else {
+            ["View Photo 1 of 3 in City &amp; Sky", "View photo 2, Pier"]
+        };
+        for label in labels.into_iter().chain(["View photo 3, Bridge"]) {
+            assert!(
+                html.contains(&format!(r#"aria-label="{label}""#)),
+                "{label}"
+            );
+        }
+        assert!(html.contains(r#"role="group" aria-label="Photo 1 of 3 in City &amp; Sky""#));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn camera_labels_follow_published_order_and_keep_share_links() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/urban");

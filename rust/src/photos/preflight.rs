@@ -167,7 +167,7 @@ fn inspect(dir: &File, name: &str) -> Result<Vec<&'static str>, &'static str> {
         return Err("unsupported file");
     }
     let file = files::open(dir, name, false).map_err(|_| "unreadable file")?;
-    let mut metadata = inspection::extract(&file, false)?;
+    let mut metadata = inspection::extract(&file, inspection::Source::Staged)?;
     if let Some(exif) = metadata.exif {
         for field in exif.fields() {
             // Named tags include their directory. Exporters can put the same

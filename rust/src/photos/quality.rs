@@ -16,7 +16,7 @@ use super::{
 
 const SMALL_BELOW: u32 = 800;
 const MAX_FILE: u64 = 64 * 1024 * 1024;
-const MAX_PIXELS: u64 = 50_000_000;
+pub(super) const MAX_PIXELS: u64 = 50_000_000;
 
 /// Aggregate counts only. Small photos are a subset of inspected photos.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -148,7 +148,7 @@ fn photo_extension(name: &str) -> bool {
         .is_some_and(|(_, ext)| OTHER.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
-enum Problem {
+pub(super) enum Problem {
     Unreadable,
     Unsupported,
     Limit,
@@ -216,7 +216,7 @@ fn verify(file: &File, name: &str, bytes: &[u8]) -> Result<(u32, u32), Problem> 
     Ok((w, h))
 }
 
-fn decode(bytes: &[u8], format: ImageFormat, raw: (u32, u32)) -> Result<(), Problem> {
+pub(super) fn decode(bytes: &[u8], format: ImageFormat, raw: (u32, u32)) -> Result<(), Problem> {
     let failure = |error| match error {
         image::ImageError::Limits(_) => Problem::Limit,
         _ => Problem::Unreadable,

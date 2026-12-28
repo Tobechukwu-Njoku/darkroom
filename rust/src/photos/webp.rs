@@ -3,6 +3,14 @@
 use image_webp::{WebPDecoder, vp8::Vp8Decoder};
 use std::{fs::File, io::Cursor, os::unix::fs::FileExt};
 
+pub(super) const CONFIRM_PIXELS: u64 = 24_000_000;
+pub(super) const CONFIRM_BYTES: u32 = 32 * 1024 * 1024;
+
+pub(super) fn token_offset(prefix: &[u8]) -> u32 {
+    let tag = u32::from_le_bytes([prefix[0], prefix[1], prefix[2], 0]);
+    10 + (tag >> 5)
+}
+
 fn dimensions(tag: &[u8], len: u32, body: &[u8]) -> Option<(u32, u32)> {
     match tag {
         b"VP8L" if len > 5 && body[0] == 0x2f && body[4] >> 5 == 0 => {
@@ -11,11 +19,10 @@ fn dimensions(tag: &[u8], len: u32, body: &[u8]) -> Option<(u32, u32)> {
         }
         // Key frame, supported version (0..=3), show_frame, sync code.
         b"VP8 " if len > 10 && body[0] & 0x19 == 0x10 && body[3..6] == [0x9d, 1, 0x2a] => {
-            let tag = u32::from_le_bytes([body[0], body[1], body[2], 0]);
-            let partition = tag >> 5;
+            let offset = token_offset(body);
             let w = u16::from_le_bytes(body[6..8].try_into().ok()?) & 0x3fff;
             let h = u16::from_le_bytes(body[8..10].try_into().ok()?) & 0x3fff;
-            (w != 0 && h != 0 && partition > 0 && partition < len - 10)
+            (w != 0 && h != 0 && offset > 10 && offset < len)
                 .then_some((u32::from(w), u32::from(h)))
         }
         _ => None,
@@ -79,8 +86,7 @@ fn chunks(
                 let (data, window) = if tag == b"VP8L" {
                     (5, 2)
                 } else {
-                    let bits = u32::from_le_bytes([prefix[0], prefix[1], prefix[2], 0]);
-                    (10 + (bits >> 5), 3)
+                    (token_offset(&prefix), 3)
                 };
                 let count = (len - data).min(window);
                 let mut tail = [0; 3];
@@ -93,7 +99,7 @@ fn chunks(
                 let small_lossless =
                     tag == b"VP8L" && len <= 64 * 1024 && size.0 <= 256 && size.1 <= 256;
                 if outer && (ambiguous || small_lossless) {
-                    if len > 32 * 1024 * 1024 || u64::from(size.0) * u64::from(size.1) > 24_000_000
+                    if len > CONFIRM_BYTES || u64::from(size.0) * u64::from(size.1) > CONFIRM_PIXELS
                     {
                         return None;
                     }
@@ -231,7 +237,16 @@ fn tint_ignores_transparency_noise_and_balanced_colour() {
 
 // Before decoding a static image, check the coded frame dimensions separately
 // from the canvas. Staged originals may contain EXIF, derivatives never may.
-pub(super) fn frame(mut data: &[u8], allow_exif: bool) -> Option<(u32, u32)> {
+pub(super) fn frame(data: &[u8], allow_exif: bool) -> Option<(u32, u32)> {
+    Some(still(data, allow_exif)?.size)
+}
+
+pub(super) struct Still<'a> {
+    pub size: (u32, u32),
+    pub vp8: Option<&'a [u8]>,
+}
+
+pub(super) fn still(mut data: &[u8], allow_exif: bool) -> Option<Still<'_>> {
     let forbidden_flags = if allow_exif { 2 } else { 0x0a };
     let header = data.split_off(..12)?;
     let riff = u32::from_le_bytes(header[4..8].try_into().ok()?);
@@ -241,10 +256,10 @@ pub(super) fn frame(mut data: &[u8], allow_exif: bool) -> Option<(u32, u32)> {
     {
         return None;
     }
-    let mut size = None;
+    let mut frame = None;
     for index in 0..super::metadata::MAX_CHUNKS {
         if data.is_empty() {
-            return size;
+            return frame;
         }
         let tag = data.split_off(..4)?;
         let len = u32::from_le_bytes(data.split_off(..4)?.try_into().ok()?);
@@ -254,8 +269,11 @@ pub(super) fn frame(mut data: &[u8], allow_exif: bool) -> Option<(u32, u32)> {
         }
         match tag {
             b"VP8X" if index == 0 && len == 10 && body[0] & forbidden_flags == 0 => (),
-            b"VP8 " | b"VP8L" if size.is_none() => {
-                size = Some(dimensions(tag, len, body)?);
+            b"VP8 " | b"VP8L" if frame.is_none() => {
+                frame = Some(Still {
+                    size: dimensions(tag, len, body)?,
+                    vp8: (tag == b"VP8 ").then_some(body),
+                });
             }
             b"EXIF" | b"eXIf" if !allow_exif => return None,
             b"VP8X" | b"VP8 " | b"VP8L" | b"ANIM" | b"ANMF" => return None,
@@ -263,5 +281,5 @@ pub(super) fn frame(mut data: &[u8], allow_exif: bool) -> Option<(u32, u32)> {
             _ => (),
         }
     }
-    if data.is_empty() { size } else { None }
+    if data.is_empty() { frame } else { None }
 }
