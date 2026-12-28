@@ -57,14 +57,18 @@ fn run(root: &Path, cmd: &mut Command, status: i32) -> String {
 }
 
 #[test]
-fn optional_contact_and_effective_protection_are_reported_offline() -> io::Result<()> {
+fn optional_contact_and_startup_protection_are_reported_offline() -> io::Result<()> {
     let dir = site()?;
     let root = dir.path();
     let bytes = photo(800, false);
     let file = root.join("photos/PRIVATE album/PRIVATE.png");
     fs::write(&file, &bytes)?;
     let out = run(root, &mut command(root), 0);
-    assert!(out.contains("Contact off (optional)") && out.contains("Originals are public"));
+    let public = "At startup these settings would make originals and their metadata public.";
+    let protected = "At startup these settings would protect originals.";
+    let caveat = "This check cannot verify protection on a running site. Restart Darkroom after changing protection settings.";
+    assert!(out.contains("Contact off (optional)") && out.contains(public));
+    assert!(out.contains(caveat) && !out.contains(protected));
     assert!(out.contains("Site settings accepted") && out.contains("0 flagged"));
 
     fs::write(root.join("config/watermark.png"), photo(4, false))?;
@@ -81,12 +85,14 @@ fn optional_contact_and_effective_protection_are_reported_offline() -> io::Resul
     assert!(run(root, &mut cmd, 1).contains("Contact off"));
     cmd.env("CONTACT_TO", "PRIVATE@example.invalid");
     let out = run(root, &mut cmd, 0);
-    assert!(out.contains("Delivery not tested") && out.contains("Original protection enabled"));
-    assert!(!out.contains("Originals are public"));
+    assert!(out.contains("Delivery not tested") && out.contains(protected));
+    assert!(out.contains(caveat) && !out.contains(public));
+    assert!(!out.contains("Original protection enabled"));
     cmd.env("PROTECT_ORIGINALS", "false")
         .env("SMTP_SECURE", "false");
     let out = run(root, &mut cmd, 1);
-    assert!(out.contains("Originals are public") && out.contains("SMTP_SECURE"));
+    assert!(out.contains(public) && out.contains("SMTP_SECURE"));
+    assert!(out.contains(caveat) && !out.contains(protected));
     assert_eq!(fs::read(file)?, bytes);
     Ok(())
 }

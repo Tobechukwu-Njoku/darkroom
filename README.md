@@ -260,8 +260,14 @@ command with your container name in place of `Darkroom`.
 docker exec Darkroom /darkroom check-publication
 ```
 
-This uses the running container’s settings and mounts. **Files in a live
-Photos folder may already be public.** To check privately first, use an
+This reads the container’s environment and mounted files as Darkroom would
+at startup. **It cannot verify original protection on the running site.**
+For example, editing `appearance.json` changes the next check immediately,
+but the server keeps its previous settings. Restart Darkroom after changing
+protection settings. If you changed container variables, apply the changes
+in Unraid to recreate the container.
+
+**Files in a live Photos folder may already be public.** To check privately first, use an
 unpublished container with your intended settings and staged photos. On
 Linux you can also run `rust/target/release/darkroom check-publication`
 from your site folder. Use the same `--app-root` before the command if
@@ -294,8 +300,10 @@ verify curated links, test cache access or confirm that derivatives are
 ready. For details run `/darkroom check` privately for settings or use the
 [quality](#check-photo-quality-before-publishing) and
 [metadata](#check-metadata-before-publishing) commands below for individual
-files. Their inspection limits apply here too. For example, a text sidecar,
-hidden entry or unsupported format can make the privacy check incomplete.
+files. Their inspection limits apply here too. The quality and metadata
+passes each inspect up to 100,000 entries. The preliminary gallery discovery
+at startup has no such entry limit. A text sidecar, hidden entry or unsupported
+format can make the privacy check incomplete.
 
 ### Check photo quality before publishing
 

@@ -129,14 +129,18 @@ fn settings(
     if cfg.appearance.watermark()?.is_some_and(|mark| mark.protect) {
         writeln!(
             out,
-            "Original protection enabled. Visitors can still copy displayed photos."
+            "At startup these settings would protect originals. Visitors can still copy displayed photos."
         )?;
     } else {
         writeln!(
             out,
-            "Originals are public with these settings, including metadata. Keep private files out of Photos."
+            "At startup these settings would make originals and their metadata public. Keep private files out of Photos."
         )?;
     }
+    writeln!(
+        out,
+        "This check cannot verify protection on a running site. Restart Darkroom after changing protection settings."
+    )?;
     if cfg.show_exif || cfg.show_photo_captions {
         writeln!(
             out,
