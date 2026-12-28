@@ -105,6 +105,15 @@ fn main() -> ExitCode {
 }
 
 fn run(app_root: &std::path::Path, command: Option<&std::ffi::OsStr>) -> ExitCode {
+    if command.is_none() {
+        let build = option_env!("DARKROOM_BUILD_INFO")
+            .filter(|info| !info.is_empty())
+            .unwrap_or("version=local revision=unknown build-date=unknown");
+        tracing::info!("Darkroom {build}");
+        tracing::info!(
+            "Supports gallery layouts, photo captions, watermarks and publication checks"
+        );
+    }
     let env = match darkroom::environment_at(app_root) {
         Ok(env) => env,
         Err(error) => {

@@ -125,7 +125,7 @@ def check_pages(base, photos):
         print(path, page.text["title"], heading, len(expected))
 
 
-def smoke(image, arch, root):
+def smoke(image, arch, root, expected_build):
     inspect_image(image, arch, root)
     photos, config, cache = (root / key for key in ["photos", "config", "cache"])
     config.mkdir()
@@ -146,6 +146,8 @@ def smoke(image, arch, root):
         docker(*helper, "sh", "-ec", "chown 99:100 /cache && chmod 775 /cache")
         with serve(image, *mounts, "-v", f"{cache}:/app/.cache",
                    "-e", "CACHE_DIR=.cache", "-e", "PUID=1234") as (base, log, _):
+            assert expected_build and log.count(f"Darkroom {expected_build}") == 1
+            assert "Supports gallery layouts, photo captions, watermarks and publication checks" in log
             assert "PUID/PGID ignored" in log and "uid=99 gid=100" in log
             assert "Camera Test" not in log and "content.json overrides" in log
             assert "contact form is OFF" in log and "temporary cache" not in log
@@ -186,4 +188,5 @@ def smoke(image, arch, root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
-        smoke(sys.argv[1], sys.argv[2], Path(directory))
+        expected = sys.argv[3] if len(sys.argv) > 3 else "version=local revision=unknown build-date=unknown"
+        smoke(sys.argv[1], sys.argv[2], Path(directory), expected)

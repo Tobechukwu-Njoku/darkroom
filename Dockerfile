@@ -19,6 +19,8 @@ COPY assets/placeholders /src/assets/placeholders
 COPY rust/Cargo.toml rust/Cargo.lock ./
 COPY rust/assets assets
 COPY rust/src src
+ARG CARGO_BUILD_JOBS
+ARG DARKROOM_BUILD_INFO
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     set -eu; \
     target="$(cat /target-triple)"; \
