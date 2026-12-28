@@ -191,9 +191,12 @@ module.exports = async function slideshow(browser, base) {
           return control.hidden || control.title === 'Exit fullscreen';
         });
         if (await full.isVisible()) {
+          const radius = () => shot.locator('picture img').evaluate(img => getComputedStyle(img).borderRadius);
           assert.equal(await full.getAttribute('aria-label'), 'Exit fullscreen');
+          assert.equal(await radius(), '0px');
           await full.click();
           await shot.locator('.fullscreen[aria-label="Enter fullscreen"]').waitFor();
+          assert.equal(await radius(), '8px');
           await full.click();
           await shot.locator('.fullscreen[aria-label="Exit fullscreen"]').waitFor();
         }

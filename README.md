@@ -537,7 +537,7 @@ Keep private files outside the photos folder.
 |---|---|---|---|
 | `typography` | `TYPOGRAPHY` | `modern` | Any [font pair below](#choosing-fonts) |
 | `theme` | `THEME` | `classic` | Classic dark, automatic colour from each gallery cover (`auto`), or fixed blue (`ocean`), green (`forest`) or warm (`ember`) accents |
-| `cornerRadius` | `CORNER_RADIUS` | 10–18 by layout | 0–32 pixels, with 0 for square. Film and the viewer always stay square |
+| `cornerRadius` | `CORNER_RADIUS` | 10–18 by layout, 8 in the viewer | 0–32 pixels, with 0 for square. The viewer caps rounding at 8 pixels. Film, zoomed photos and fullscreen slideshows stay square |
 | `gallerySpacing` | `GALLERY_SPACING` | Varies by layout | 4–32 pixels between tiles. Isolated photos keep extra breathing room |
 | `nameSize` | `NAME_SIZE` | Responsive | 16–36 pixels for your name in the header |
 | `logoSize` | `LOGO_SIZE` | 48 | 24–80 pixels for the logo box. The image keeps its proportions |
