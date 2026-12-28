@@ -213,6 +213,18 @@ skipped=2 remaining=1` means one photo still needs work.
 
 Larger batches report progress in steps. Unchanged scans stay quiet.
 
+### Mobile panorama previews
+
+By default galleries show the entire photograph. For taller previews on portrait
+screens narrower than 700 CSS pixels, set `MOBILE_PANORAMA=true` and recreate
+the container. In Unraid, open **Advanced View**, choose **true** for
+**Var 50: Mobile panorama previews** and apply the change.
+
+Photos at least 2.35 times as wide as they are tall get a centred crop in the
+gallery. In Film, these previews take a row of their own. Tap **View full
+panorama** or focus the photo and press Enter to see the entire composition,
+even with JavaScript off. Landscape screens and wider galleries keep the usual layout.
+
 ### Photo order
 
 Keep `filename` for the usual order (`2.jpg` before `10.jpg`). To change it,
@@ -666,6 +678,7 @@ fallback fonts for missing characters.
 | `SHOW_EXIF` | `false` | Only the exact value `true` shows camera settings in the viewer |
 | `SHOW_PHOTO_CAPTIONS` | `false` | Only the exact value `true` publishes [embedded JPEG titles and descriptions](#use-titles-and-captions-from-lightroom) |
 | `SHOW_GALLERY_INTROS` | `false` | Only the exact value `true` publishes [gallery introductions](#add-a-gallery-introduction) from `description.txt` |
+| `MOBILE_PANORAMA` | `false` | Set to `true` for taller [mobile panorama previews](#mobile-panorama-previews) |
 | `CONTACT_TO` | *(empty)* | Where contact-form messages go |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | *(empty)* | The Gmail account that sends them (see below) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | `smtp.gmail.com`, `465`, `true` | Use another mail server instead of Gmail. Darkroom rejects non-integer or out-of-range ports at startup |

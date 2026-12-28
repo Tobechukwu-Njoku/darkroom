@@ -462,6 +462,24 @@ figcaption { font-size: 13px; text-align: center; margin: 14px auto 0; color: va
 }
 @media (width < 350px) { .strip { --n: 1; } }
 
+/* Keep the crop inside the existing link. The viewer uses the original ratio. */
+@media (width < 700px) and (orientation: portrait) {
+  .strip .panorama { flex-basis: 100%; }
+  .panorama .frame img { aspect-ratio: 3 / 2; object-fit: cover; }
+  .panorama .frame::after {
+    content: "View full panorama";
+    position: absolute;
+    inset: auto 0 8%;
+    width: fit-content;
+    margin-inline: auto;
+    padding: 5px 10px;
+    border-radius: 1em;
+    background: #060608d9;
+    color: white;
+    font-size: 13px;
+  }
+}
+
 /* A fragment focuses its shot. Keep the close link first in the tab order. */
 .viewer { display: none; }
 /* On a share URL, autofocus also opens the right slide if a messaging

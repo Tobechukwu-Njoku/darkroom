@@ -75,6 +75,7 @@ struct Photo<'a> {
     ratio: f64,
     src: String,
     marked: bool,
+    panorama: bool,
     share: bool,
     metadata: Option<Html>,
     sizes: OnceCell<Sizes>,
@@ -107,6 +108,7 @@ impl<'a> Photo<'a> {
             src: original(data, "src"),
             sizes: OnceCell::new(),
             marked: site.model["markPlaceholders"] == true && data["placeholder"] == true,
+            panorama: site.model["mobilePanorama"] == true && ratio >= 2.35,
             share: site.public_url.configured() && metadata.is_some(),
             metadata,
         }
@@ -116,18 +118,30 @@ impl<'a> Photo<'a> {
         // WebKit can fetch a preloaded lazy image twice.
         let hinted = self.n == 1;
         let loading = if hinted { "eager" } else { "lazy" };
+        // Cover scales the whole source to the crop height. Account for the
+        // invisible sides in both the picture and the first tile's preload.
+        let sizes = if self.panorama {
+            fixed(&format!(
+                "(width < 700px) and (orientation: portrait) {:.4}vw, {}",
+                94. * self.ratio / 1.5,
+                sizes_attr(&sizes)
+            ))
+        } else {
+            sizes
+        };
         let attr = sizes_attr(&sizes);
         self.sizes.set(sizes).expect("one tile per photo");
         let alt = text(self.data, "alt");
         let caption = text(self.data, "caption");
         let image = self.metadata.is_some();
         html! {
-            figure.ph style={"--r:" (self.ratio) ";" (style)}
+            figure.ph.panorama[self.panorama] style={"--r:" (self.ratio) ";" (style)}
                 itemprop=[image.then_some("image")] itemscope[image]
                 itemtype=[image.then_some("https://schema.org/ImageObject")] {
                 @if let Some(metadata) = &self.metadata { (metadata) }
                 a.frame id={"tile-" (self.n)} href={"#" (&self.id)}
-                    aria-label={"View photo " (self.n) @if !alt.is_empty() { ", " (alt) }} {
+                    aria-label={@if self.panorama { "View full panorama " } @else { "View photo " }
+                        (self.n) @if !alt.is_empty() { ", " (alt) }} {
                     (picture(self.data, &attr, &html! {
                         img loading=(loading) src=(&self.src) alt=(alt) width=(self.data["w"]) height=(self.data["h"]);
                     }))

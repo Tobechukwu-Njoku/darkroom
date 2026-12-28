@@ -217,6 +217,8 @@ pub struct Config {
     pub show_photo_captions: bool,
     /// Only an explicit opt-in publishes gallery description files.
     pub show_gallery_intros: bool,
+    /// Center-crop wide gallery previews on portrait phones.
+    pub mobile_panorama: bool,
     /// `CONTACT_TO`.
     pub contact_to: String,
     /// The mail settings.
@@ -265,16 +267,7 @@ impl Config {
 
         let gallery_overrides = known_galleries
             .iter()
-            .map(|id| {
-                let key = id.to_uppercase();
-                (
-                    (*id).to_owned(),
-                    GalleryOverride {
-                        title: non_empty(env.get_or_empty(&format!("GALLERY_{key}_TITLE"))),
-                        tagline: non_empty(env.get_or_empty(&format!("GALLERY_{key}_TAGLINE"))),
-                    },
-                )
-            })
+            .map(|id| ((*id).to_owned(), GalleryOverride::from_env(env, id)))
             .collect();
 
         let about_location = {
@@ -343,6 +336,7 @@ impl Config {
             show_exif: env.exact_true_dialect("SHOW_EXIF"),
             show_photo_captions: env.exact_true_dialect("SHOW_PHOTO_CAPTIONS"),
             show_gallery_intros: env.exact_true_dialect("SHOW_GALLERY_INTROS"),
+            mobile_panorama: env.exact_true_dialect("MOBILE_PANORAMA"),
             contact_to: env.get_or_empty("CONTACT_TO").to_owned(),
             mail: Mail {
                 user: env.get_or_empty("GMAIL_USER").to_owned(),
@@ -430,6 +424,16 @@ fn smtp_port(value: &str) -> Result<u16, InvalidSmtpPort> {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let port = number as u16;
     Ok(port)
+}
+
+impl GalleryOverride {
+    fn from_env(env: &Env, id: &str) -> Self {
+        let key = id.to_uppercase();
+        Self {
+            title: non_empty(env.get_or_empty(&format!("GALLERY_{key}_TITLE"))),
+            tagline: non_empty(env.get_or_empty(&format!("GALLERY_{key}_TAGLINE"))),
+        }
+    }
 }
 
 fn non_empty(s: &str) -> Option<String> {

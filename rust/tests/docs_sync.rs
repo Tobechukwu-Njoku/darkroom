@@ -103,6 +103,7 @@ fn unraid_choices(target: &str) -> String {
         | "EARLY_HINTS"
         | "SHOW_EXIF"
         | "SHOW_PHOTO_CAPTIONS"
+        | "MOBILE_PANORAMA"
         | "SHOW_GALLERY_INTROS" => "false|true".into(),
         "ENCODE_CONCURRENCY" => format!("2|1|{}", numbers(3, 8)),
         "PHOTO_ORDER" => "filename|newest|oldest|date-taken".into(),
@@ -187,6 +188,7 @@ fn unraid_selects_the_first_choice_and_passes_only_that_value() {
     assert_eq!(selected.show_exif, defaults.show_exif);
     assert!(!selected.show_photo_captions);
     assert!(!selected.show_gallery_intros);
+    assert!(!selected.mobile_panorama);
     assert_eq!(selected.mail.secure, defaults.mail.secure);
     assert_eq!(selected.trust_proxy, defaults.trust_proxy);
     assert_eq!(selected.http.hsts_enabled, defaults.http.hsts_enabled);
