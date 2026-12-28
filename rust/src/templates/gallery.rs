@@ -164,15 +164,15 @@ impl<'a> Photo<'a> {
         Some(key)
     }
 
-    fn shot(&self, category: &Value, photos: &[Self], enquiry: Option<&str>) -> Html {
-        let gallery = text(category, "id");
+    fn shot(&self, gallery: &str, photos: &[Self], enquiry: Option<&str>) -> Html {
         let count = photos.len();
         let n = self.n;
         let position = format!("Photo {n} of {count}");
-        // Favourites already prefix the viewer image alt with the gallery title.
+        // Focus lands on the group. Keep its position on the image for
+        // favourites, but announce the contextual label only on the group.
         let contextual = self.data["contextualAlt"] == true;
         let (group, alt) = if contextual {
-            (text(category, "title"), position.as_str())
+            (text(self.data, "alt"), position.as_str())
         } else {
             (position.as_str(), text(self.data, "alt"))
         };
@@ -214,7 +214,8 @@ impl<'a> Photo<'a> {
                     span.backdrop {}
                 }
                 (picture(self.data, &viewer, &html! {
-                    img loading="lazy" fetchpriority="low" style=[detail] data-zoom=[zoom] src=(&self.src) alt=(alt);
+                    img loading="lazy" fetchpriority="low" style=[detail] data-zoom=[zoom] src=(&self.src) alt=(alt)
+                        aria-hidden=[contextual.then_some("true")];
                 }))
                 div.controls {
                     @if count > 1 {
@@ -308,7 +309,7 @@ pub(super) fn render(
             @if !photos.is_empty() {
                 div.viewer role="region" aria-label="Photo viewer" {
                     @for photo in &photos {
-                        (photo.shot(category, &photos, photo.publish(id, gallery, published).as_deref()))
+                        (photo.shot(id, &photos, photo.publish(id, gallery, published).as_deref()))
                     }
                 }
                 script { (Html::from_already_escaped_const(include_str!("../../assets/viewer.js"))) }

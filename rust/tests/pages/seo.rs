@@ -501,11 +501,22 @@ async fn camera_labels_follow_published_order_and_keep_share_links() -> std::io:
         r#"aria-label="View photo 1, Arch &amp; river""#,
         r#"aria-label="View Photo 2 of 3 in Stone &amp; Sky""#,
         r#"alt="Photo 2 of 3 in Stone &amp; Sky""#,
-        r#"role="group" aria-label="Stone &amp; Sky""#,
-        r#"alt="Photo 2 of 3""#,
+        r#"role="group" aria-label="Photo 1 of 3""#,
         r#"alt="Photo 3 of 3 in Stone &amp; Sky""#,
     ] {
         assert!(html.contains(fragment), "{fragment}");
+    }
+    for n in [2, 3] {
+        let (_, id) = share(html, n);
+        let shot = html
+            .split_once(&format!(r#"class="shot" id="{id}" "#))
+            .expect("viewer target")
+            .1;
+        assert!(shot.starts_with(&format!(
+            r#"tabindex="-1" role="group" aria-label="Photo {n} of 3 in Stone &amp; Sky""#
+        )));
+        let (image, _) = shot.split_once("</picture>").expect("viewer picture");
+        assert!(image.contains(&format!(r#"alt="Photo {n} of 3" aria-hidden="true""#)));
     }
     let (path, fragment) = share(html, 2);
     let shared = get(&app, path).await;
