@@ -9,6 +9,73 @@
     return width && viewer.children[Math.round(viewer.scrollLeft / width)];
   }
 
+  // Only copy pixels the gallery already has. drawImage reads the whole
+  // selected source, including the sides of a cropped panorama.
+  let preview;
+  function clearPreview() {
+    if (!preview) return;
+    preview.tile.removeEventListener('load', paintPreview);
+    preview.layer.remove();
+    preview = null;
+  }
+  function paintPreview() {
+    const { tile, img, layer } = preview;
+    if (img.complete || !tile.naturalWidth || tile.currentSrc === tile.src) return;
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 640 / Math.max(tile.naturalWidth, tile.naturalHeight));
+    canvas.width = Math.max(1, Math.round(tile.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(tile.naturalHeight * scale));
+    try {
+      canvas.getContext('2d').drawImage(tile, 0, 0, canvas.width, canvas.height);
+    } catch {
+      return;
+    }
+    layer.className = 'preview';
+    layer.setAttribute('aria-hidden', 'true');
+    layer.append(canvas);
+    img.parentElement.after(layer);
+  }
+  function previewVisible() {
+    const shot = visible();
+    if (preview && preview.shot === shot) return;
+    clearPreview();
+    if (!shot) return;
+    const img = shot.querySelector('picture img');
+    if (img.complete) return;
+    // The return link identifies the exact occurrence, even after a swipe
+    // leaves the fragment pointing at a different photo.
+    const link = document.getElementById(shot.querySelector('.close').hash.slice(1));
+    const tile = link?.querySelector('img');
+    if (!tile || link.hash !== '#' + shot.id || tile.src !== img.src) return;
+    preview = { shot, tile, img, layer: document.createElement('div') };
+    if (tile.complete) paintPreview();
+    else tile.addEventListener('load', paintPreview, { once: true });
+  }
+  viewer.addEventListener('load', async event => {
+    const view = preview;
+    if (view?.img !== event.target) return;
+    try {
+      await view.img.decode();
+      if (preview === view && view.layer.isConnected && !view.shot.matches('.magnified') &&
+          matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+        await view.layer.animate({ opacity: [1, 0] }, 120).finished;
+      }
+    } catch {
+      // Source selection can change during decode.
+    } finally {
+      if (preview === view) clearPreview();
+    }
+  }, true);
+  viewer.addEventListener('error', event => {
+    if (preview?.img === event.target) clearPreview();
+  }, true);
+  viewer.addEventListener('scroll', previewVisible);
+  viewer.addEventListener('focusin', previewVisible);
+  window.addEventListener('hashchange', previewVisible);
+  window.addEventListener('pageshow', previewVisible);
+  window.addEventListener('resize', previewVisible);
+  window.addEventListener('pagehide', clearPreview);
+
   let active, drag, gesture, tap;
   const failed = new Set();
   const label = button => {

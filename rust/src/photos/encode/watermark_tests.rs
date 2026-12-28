@@ -84,6 +84,50 @@ fn check_unmarked(bytes: &[u8], size: (u32, u32)) {
 }
 
 #[tokio::test]
+#[ignore = "requires Node, Playwright and its browsers"]
+async fn protected_viewer_preview_browsers() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "urban")
+        .set("PROTECT_ORIGINALS", "true")
+        .set("WATERMARK_POSITION", "center")
+        .set("WATERMARK_OPACITY", "100");
+    fs::create_dir(dir.path().join("config"))?;
+    fs::write(
+        dir.path().join("config/watermark.png"),
+        solid(32, 12, [255, 0, 0, 255]),
+    )?;
+    let (cfg, content) = startup_at(&env, dir.path()).expect("config");
+    fs::create_dir_all(cfg.photos_dir.join("urban"))?;
+    let photos = [
+        ("urban/1.png", [0, 0, 255, 255]),
+        ("urban/2.png", [0, 255, 0, 255]),
+    ];
+    for (path, color) in photos {
+        fs::write(cfg.photos_dir.join(path), solid(1000, 800, color))?;
+    }
+    let library = Library::scan(&cfg, None, None)?;
+    for (path, _) in photos {
+        for width in [400, 800] {
+            job(&library, path, width, "webp").run(&library)?;
+        }
+    }
+    let app = router_with(AppState::new(&cfg, content, 2026)?);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node")
+            .args(["tests/progressive.cjs", &url])
+            .status()
+    })
+    .await?;
+    server.abort();
+    assert!(status?.success());
+    Ok(())
+}
+
+#[tokio::test]
 async fn protected_gallery_previews_and_zoom_only_serve_marked_pixels() -> io::Result<()> {
     protected_routes("true").await
 }
