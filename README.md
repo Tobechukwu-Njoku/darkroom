@@ -84,6 +84,20 @@ healthcheck:
   test: ["CMD", "/darkroom", "--app-root", "/site", "--healthcheck"]
 ```
 
+In Unraid, open the container's **Logs** to check which build started. For example,
+
+```text
+Darkroom version=1.2.3 revision=0123456789ab build-date=2026-01-02
+Supports gallery layouts, photo captions, watermarks and publication checks
+```
+
+Release builds show the version from the Git tag. Other published builds show
+their `sha-xxxxxxx` tag, even when pulled as `latest`. The revision identifies
+the source commit. The reproducible build date is that commit's UTC date,
+so rebuilding later keeps the same date. Local builds without image metadata
+show `version=local revision=unknown build-date=unknown`. The capabilities
+describe what the binary supports. Check your settings to see what's enabled.
+
 ## Photos
 
 ### Automatic galleries

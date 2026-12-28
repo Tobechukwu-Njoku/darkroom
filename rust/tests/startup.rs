@@ -731,6 +731,17 @@ fn server_command(root: &Path, configured: bool) -> Command {
 }
 
 fn check_startup_log(log: &str, root: &Path, configured: bool) {
+    let expected = option_env!("DARKROOM_BUILD_INFO")
+        .filter(|info| !info.is_empty())
+        .unwrap_or("version=local revision=unknown build-date=unknown");
+    assert_eq!(
+        log.matches(&format!("Darkroom {expected}")).count(),
+        1,
+        "{log}"
+    );
+    assert!(
+        log.contains("Supports gallery layouts, photo captions, watermarks and publication checks")
+    );
     assert!(!log.contains("private-"));
     assert!(!log.contains(&root.display().to_string()));
     if configured {
@@ -759,6 +770,7 @@ fn check_served_page(early: bool, preset: &str, fonts: &[&str]) {
 
     // Exercise both clean startup and recoverable warnings with the existing listeners.
     let mut child = server_command(dir.path(), early)
+        .env("DARKROOM_BUILD_INFO", "private-runtime-override")
         .env("EARLY_HINTS", early.to_string())
         .env("TYPOGRAPHY", preset)
         // Port 0 lets the kernel pick, and the startup line reports which.
@@ -774,7 +786,7 @@ fn check_served_page(early: bool, preset: &str, fonts: &[&str]) {
         let stderr = child.stderr.take().expect("stderr");
         let mut reader = BufReader::new(stderr);
         let mut port = None;
-        for _ in 0..10 {
+        for _ in 0..12 {
             let mut line = String::new();
             if reader.read_line(&mut line).unwrap_or(0) == 0 {
                 break;
@@ -818,6 +830,7 @@ fn check_served_page(early: bool, preset: &str, fonts: &[&str]) {
     let _ = child.wait();
     check_startup_log(&log, dir.path(), early);
     assert!(from_file.status.success(), "{from_file:?}");
+    assert!(from_file.stderr.is_empty(), "{from_file:?}");
     assert!(inherited.status.success(), "{inherited:?}");
     assert!(retired.starts_with("HTTP/1.1 404 "));
     let response = if early {
