@@ -327,6 +327,17 @@ names, addresses or setting values. It starts no server, makes no network
 requests, sends no mail and changes neither the photos nor the cache.
 It does not control what gets published.
 
+Read the **portfolio health report** from the top. Check what visitors could
+download, fix confirmed problems and finish any incomplete checks. Then review
+the remaining findings. A metadata flag can be as ordinary as a date or a
+credit. Check GPS tags for private locations before sharing.
+
+The screen reader check counts potential gallery entries that would get only
+a position and gallery name. It uses inspected local photos, skips placeholders
+and considers your own text and enabled JPEG captions. It cannot judge whether
+the words describe the picture. [Describe the subject](#describe-a-photo-for-screen-readers)
+in a new export’s name or add alternative text without changing an existing link.
+
 | Exit | What to do |
 |---|---|
 | `0` | No findings in these checks. Preview the site and confirm you want to share everything in Photos. |
@@ -338,9 +349,10 @@ The check looks for missing settings and address errors. It cannot verify
 passwords or delivery. Test the form yourself before relying on it.
 
 **Without original protection, visitors can download originals with their
-metadata**, even when display copies have a watermark. Protection still
-allows people to copy displayed images. Review any public captions and
-camera details too.
+metadata**, even when display copies have a watermark. With [watermarked
+or unmarked protection](#watermarks-and-original-protection), visitors can
+save the display copies. Neither mode shows GIF or AVIF originals. Export
+these as JPEG, PNG or WebP. Review public captions and camera details too.
 
 The gallery check looks for potential photos. It does not render pages,
 verify curated links, test cache access or confirm that derivatives are

@@ -22,7 +22,7 @@ pub(super) struct Metadata {
 #[derive(Clone, Copy)]
 pub(super) enum Source {
     Gallery { read_captions: bool },
-    Staged,
+    Staged { read_captions: bool },
 }
 
 pub(super) fn extract(file: &File, source: Source) -> Result<Metadata> {
@@ -36,8 +36,7 @@ pub(super) fn extract(file: &File, source: Source) -> Result<Metadata> {
     let mut result = Metadata::default();
     if let Some(body) = bytes.strip_prefix(b"\xff\xd8") {
         let read_captions = match source {
-            Source::Gallery { read_captions } => read_captions,
-            Source::Staged => false,
+            Source::Gallery { read_captions } | Source::Staged { read_captions } => read_captions,
         };
         result.jpeg(body, read_captions)?;
     } else if let Some(body) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") {
@@ -47,7 +46,7 @@ pub(super) fn extract(file: &File, source: Source) -> Result<Metadata> {
         result.chunks(body, true)?;
     } else if metadata::is_webp(file, stamp.size) {
         if !webp::confirm(file, stamp.size) {
-            if !matches!(source, Source::Staged) {
+            if !matches!(source, Source::Staged { .. }) {
                 return Err(INVALID);
             }
             confirm_large_vp8(&bytes)?;

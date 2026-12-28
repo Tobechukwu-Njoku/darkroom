@@ -47,6 +47,7 @@ fn run(root: &Path, cmd: &mut Command, status: i32) -> String {
     let stderr = String::from_utf8(output.stderr).expect("diagnostics");
     for stream in [&stdout, &stderr] {
         assert!(!stream.contains("PRIVATE"));
+        assert!(!stream.contains("1234"));
         assert!(!stream.contains(root.to_str().expect("scratch folder")));
         assert!(!stream.contains('@'));
     }
@@ -54,6 +55,100 @@ fn run(root: &Path, cmd: &mut Command, status: i32) -> String {
     assert!(stderr.is_empty() || stderr.contains("usage:"), "{stderr}");
     assert!(!root.join(".cache").exists());
     stdout
+}
+
+#[test]
+fn position_labels_are_advice_for_selected_gallery_entries_only() -> io::Result<()> {
+    let dir = site()?;
+    let root = dir.path();
+    let photos = root.join("photos");
+    let folder = photos.join("PRIVATE album");
+    let bytes = photo(800, false);
+    for name in [
+        "01-IMG_1234--feature.png",
+        "DSCF1234-heron.png",
+        "02-Blue-Moon.png",
+    ] {
+        fs::write(folder.join(name), &bytes)?;
+    }
+    fs::create_dir(photos.join("about"))?;
+    fs::write(photos.join("about/IMG_1234.png"), &bytes)?;
+    fs::write(photos.join("DSC_1234.png"), &bytes)?;
+    let out = run(root, &mut command(root), 1);
+    assert!(out.contains("Photo quality — 5 inspected"));
+    assert!(
+        out.contains("gallery entries checked: 3. Position labels only: 1."),
+        "{out}"
+    );
+    assert!(out.contains("add alt text") && !out.contains("Fix confirmed problems"));
+    assert!(!out.contains("heron"));
+
+    fs::create_dir(photos.join("fauna"))?;
+    fs::write(photos.join("fauna/heron.png"), &bytes)?;
+    let out = run(root, command(root).env("GALLERIES", "fauna"), 0);
+    assert!(out.contains("gallery entries checked: 1. Position labels only: 0."));
+    Ok(())
+}
+
+#[test]
+fn curated_text_and_placeholders_follow_the_gallery_merge() -> io::Result<()> {
+    let dir = site()?;
+    let root = dir.path();
+    let folder = root.join("photos/fauna");
+    fs::create_dir(&folder)?;
+    for n in 1..=6 {
+        fs::write(folder.join(format!("IMG_1234{n}.png")), photo(800, false))?;
+    }
+    let mut model = serde_json::json!({
+        "categories":[{"id":"fauna","title":"PRIVATE","layout":"featured","photos":[
+            {"src":"images/fauna/IMG_12341.png","w":800,"h":1,"alt":"PRIVATE"},
+            {"src":"/images/fauna/IMG_12342.png?test#PRIVATE","w":800,"h":1,"caption":"PRIVATE"},
+            {"src":"images/fauna/IMG%5F12343.png","w":800,"h":1,"description":"PRIVATE"},
+            {"src":"images/fauna/IMG_12344.png","w":800,"h":1,"placeholder":true},
+            {"src":"images/fauna/IMG_12345.png","w":800,"h":1,"alt":" "},
+            {"src":"images/fauna/IMG_12347.png","w":800,"h":1}
+        ]}]
+    });
+    let config = root.join("config/content.json");
+    fs::write(&config, model.to_string())?;
+    let out = run(root, &mut command(root), 1);
+    assert!(
+        out.contains("gallery entries checked: 5. Position labels only: 2."),
+        "{out}"
+    );
+    model["autoScanFolders"] = false.into();
+    fs::write(&config, model.to_string())?;
+    let out = run(root, &mut command(root), 1);
+    assert!(out.contains("gallery entries checked: 4. Position labels only: 1."));
+    Ok(())
+}
+
+#[test]
+fn original_only_formats_require_conversion_in_both_protected_modes() -> io::Result<()> {
+    let dir = site()?;
+    let root = dir.path();
+    let folder = root.join("photos/PRIVATE album");
+    fs::write(
+        folder.join("PRIVATE.GIF"),
+        include_bytes!("fixtures/wide.gif"),
+    )?;
+    fs::write(
+        folder.join("PRIVATE.avif"),
+        include_bytes!("fixtures/wide.avif"),
+    )?;
+    fs::write(root.join("config/watermark.png"), photo(4, false))?;
+    let out = run(root, &mut command(root), 2);
+    assert!(out.contains("watermark alone") && !out.contains("cannot be displayed"));
+    for mode in ["true", "unmarked"] {
+        let out = run(root, command(root).env("PROTECT_ORIGINALS", mode), 2);
+        assert!(
+            out.contains("2 GIF or AVIF files cannot be displayed"),
+            "{out}"
+        );
+        assert!(out.contains("gallery entries checked: 0."));
+        assert!(out.contains("without embedded metadata"));
+    }
+    Ok(())
 }
 
 #[test]
@@ -196,10 +291,21 @@ fn advice_and_flags_survive_broken_and_incomplete_entries() -> io::Result<()> {
 
     fs::write(folder.join("PRIVATE.jpg"), b"PRIVATE")?;
     fs::write(folder.join("PRIVATE.heic"), b"PRIVATE")?;
+    fs::write(folder.join("IMG_1234.png"), photo(799, false))?;
     symlink(&photo_path, folder.join("PRIVATE-link.png"))?;
     let out = run(root, &mut command(root), 2);
     assert!(out.contains("1 flagged") && out.contains("skipped entries separately (3)"));
     assert!(out.contains("1 unreadable or corrupt") && out.contains("1 unsupported"));
+    let headings = [
+        "Fix confirmed problems",
+        "Finish incomplete checks",
+        "Review before sharing",
+        "\nAdvice\n",
+    ];
+    let positions = headings.map(|h| out.find(h).expect("action section"));
+    assert!(positions.is_sorted(), "{out}");
+    assert!(out.contains("check-quality") && out.contains("check-metadata"));
+    assert!(out.contains("add alt text") && out.contains("800 px"));
     assert!(!out.contains("No photos found"));
     assert_eq!(fs::read(photo_path)?, tagged);
     Ok(())

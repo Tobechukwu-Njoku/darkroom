@@ -46,7 +46,7 @@ impl QualityReport {
 /// # Errors
 /// Returns an error if the directory cannot be traversed or the report cannot be written.
 pub fn check_quality(root: &Path, mut out: impl Write) -> io::Result<QualityReport> {
-    let mut report = quality_report(root, &mut out)?;
+    let mut report = quality_report(root, &mut out, |_| {})?;
     if report == QualityReport::default() {
         report.incomplete += 1;
         writeln!(
@@ -67,7 +67,11 @@ pub fn check_quality(root: &Path, mut out: impl Write) -> io::Result<QualityRepo
     clippy::unnecessary_debug_formatting,
     reason = "escape untrusted filenames"
 )]
-pub(crate) fn quality_report(root: &Path, mut out: impl Write) -> io::Result<QualityReport> {
+pub(crate) fn quality_report(
+    root: &Path,
+    mut out: impl Write,
+    mut inspected: impl FnMut(&Path),
+) -> io::Result<QualityReport> {
     if root.as_os_str().is_empty() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -94,6 +98,7 @@ pub(crate) fn quality_report(root: &Path, mut out: impl Write) -> io::Result<Qua
         };
         match result {
             Ok((w, h)) => {
+                inspected(path);
                 report.inspected += 1;
                 if w.max(h) < SMALL_BELOW {
                     report.small += 1;

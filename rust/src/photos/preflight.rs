@@ -1,9 +1,10 @@
 //! Offline only. Nothing here loads site settings, publishes or starts workers.
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use exif::{Context, Tag};
 use rustix::fs::{Dir, FileType};
@@ -19,7 +20,7 @@ const MAX_ENTRIES: usize = 100_000;
 /// # Errors
 /// Returns an error if traversal or output fails.
 pub fn check_metadata(root: &Path, mut out: impl Write) -> io::Result<u8> {
-    let report = metadata_report(root, &mut out)?;
+    let report = metadata_report(root, &mut out, None)?;
     if report.checked == 0 && report.incomplete == 0 {
         writeln!(out, "incomplete: no originals found")?;
         return Ok(2);
@@ -36,10 +37,23 @@ pub fn check_metadata(root: &Path, mut out: impl Write) -> io::Result<u8> {
     })
 }
 
-pub(crate) fn metadata_report(root: &Path, mut out: impl Write) -> io::Result<MetadataReport> {
+// Only the publication check with caption import enabled needs this. Never
+// retain any actual text or read an original a third time for descriptions.
+pub(crate) struct CaptionFields {
+    pub title: bool,
+    pub description: bool,
+}
+
+pub(crate) type CaptionIndex = HashMap<PathBuf, CaptionFields>;
+
+pub(crate) fn metadata_report(
+    root: &Path,
+    mut out: impl Write,
+    mut captions: Option<&mut CaptionIndex>,
+) -> io::Result<MetadataReport> {
     let mut report = MetadataReport::default();
     walk(root, |relative, entry| {
-        report.record(relative, entry, &mut out)
+        report.record(relative, entry, &mut out, captions.as_deref_mut())
     })?;
     Ok(report)
 }
@@ -48,6 +62,7 @@ pub(crate) fn metadata_report(root: &Path, mut out: impl Write) -> io::Result<Me
 pub(crate) struct MetadataReport {
     pub checked: usize,
     pub flagged: usize,
+    pub gps: usize,
     pub incomplete: usize,
 }
 
@@ -61,9 +76,13 @@ impl MetadataReport {
         relative: &Path,
         entry: Entry<'_>,
         out: &mut impl Write,
+        captions: Option<&mut CaptionIndex>,
     ) -> io::Result<()> {
         let result = match entry {
-            Entry::File(dir, name) => inspect(dir, name),
+            Entry::File(dir, name) => {
+                let read_captions = captions.is_some() && !super::has_subject(name);
+                inspect(dir, name, read_captions)
+            }
             Entry::Special => Err("link or special file"),
             Entry::Hidden => Err("hidden or invalid name"),
             Entry::Incomplete(reason) => Err(reason),
@@ -73,8 +92,14 @@ impl MetadataReport {
             }
         };
         match result {
-            Ok(categories) => {
+            Ok((categories, fields)) => {
+                if let Some(index) = captions
+                    && (fields.title || fields.description)
+                {
+                    index.insert(relative.to_owned(), fields);
+                }
                 self.checked += 1;
+                self.gps += usize::from(categories.contains(&"GPS"));
                 if !categories.is_empty() {
                     self.flagged += 1;
                     writeln!(out, "{relative:?} flagged: {}", categories.join(", "))?;
@@ -158,7 +183,11 @@ pub(super) fn walk(
     )
 }
 
-fn inspect(dir: &File, name: &str) -> Result<Vec<&'static str>, &'static str> {
+fn inspect(
+    dir: &File,
+    name: &str,
+    read_captions: bool,
+) -> Result<(Vec<&'static str>, CaptionFields), &'static str> {
     let extension = name.rsplit_once('.').ok_or("unsupported file")?.1;
     if !["jpg", "jpeg", "png", "webp"]
         .iter()
@@ -167,7 +196,7 @@ fn inspect(dir: &File, name: &str) -> Result<Vec<&'static str>, &'static str> {
         return Err("unsupported file");
     }
     let file = files::open(dir, name, false).map_err(|_| "unreadable file")?;
-    let mut metadata = inspection::extract(&file, inspection::Source::Staged)?;
+    let mut metadata = inspection::extract(&file, inspection::Source::Staged { read_captions })?;
     if let Some(exif) = metadata.exif {
         for field in exif.fields() {
             // Named tags include their directory. Exporters can put the same
@@ -181,7 +210,11 @@ fn inspect(dir: &File, name: &str) -> Result<Vec<&'static str>, &'static str> {
             metadata.blocks.extend(finding);
         }
     }
-    Ok(metadata.blocks.into_iter().collect())
+    let fields = CaptionFields {
+        title: metadata.captions.title.is_some(),
+        description: metadata.captions.description.is_some(),
+    };
+    Ok((metadata.blocks.into_iter().collect(), fields))
 }
 
 fn category(tag: Tag) -> Option<&'static str> {

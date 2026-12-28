@@ -12,7 +12,7 @@ mod metadata;
 mod model;
 mod preflight;
 pub use preflight::check_metadata;
-pub(crate) use preflight::metadata_report;
+pub(crate) use preflight::{CaptionFields, CaptionIndex, metadata_report};
 mod quality;
 pub(crate) use quality::quality_report;
 pub use quality::{QualityReport, check_quality};
@@ -23,7 +23,7 @@ pub(crate) use watermark::{Position, Watermark};
 mod webp;
 mod writes;
 pub(crate) use manifest::Library;
-pub(crate) use model::{encoded, photo_id};
+pub(crate) use model::{encoded, has_subject, local_path, photo_id, photo_text};
 pub(crate) use serving::image_route;
 pub(crate) use writes::Writes;
 

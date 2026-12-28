@@ -31,7 +31,7 @@ pub(crate) fn photo_id(tile: &Value) -> String {
     )
 }
 
-fn local_path(src: &str) -> ImageRoute {
+pub(crate) fn local_path(src: &str) -> ImageRoute {
     // Resolve dot segments exactly as the browser does for the root-relative
     // path emitted by the template. Never accept a new scheme or authority.
     let path = src.trim_start_matches('/');
@@ -292,14 +292,7 @@ impl Photo {
     fn apply_text(&self, tile: &mut Value, fallback: String) {
         // Even an empty authored caption or description suppresses import
         // of that field. Keep the existing alt choice ahead of embedded text.
-        let alt = |photo: &Value| {
-            ["alt", "description", "caption"]
-                .into_iter()
-                .filter_map(|key| photo[key].as_str())
-                .find(|s| !s.trim().is_empty())
-                .map(str::to_owned)
-        };
-        let authored = alt(tile);
+        let authored = photo_text(tile).map(str::to_owned);
         if let Some(captions) = &self.captions {
             if tile.get("caption").is_none()
                 && let Some(title) = &captions.title
@@ -318,9 +311,9 @@ impl Photo {
                 tile["viewerDescription"] = json!(description);
             }
         }
-        if let Some(text) = authored.or_else(|| alt(tile)) {
+        if let Some(text) = authored.or_else(|| photo_text(tile).map(str::to_owned)) {
             tile["alt"] = Value::String(text);
-        } else if !fallback.chars().any(char::is_alphanumeric) || camera_name(&fallback) {
+        } else if needs_position(&fallback) {
             tile["contextualAlt"] = json!(true);
         } else {
             tile["alt"] = Value::String(fallback);
@@ -441,6 +434,21 @@ fn label_positions(category: &mut Value) {
             photo["alt"] = Value::String(label);
         }
     }
+}
+
+pub(crate) fn photo_text(photo: &Value) -> Option<&str> {
+    ["alt", "description", "caption"]
+        .into_iter()
+        .filter_map(|key| photo[key].as_str())
+        .find(|s| !s.trim().is_empty())
+}
+
+fn needs_position(subject: &str) -> bool {
+    !subject.chars().any(char::is_alphanumeric) || camera_name(subject)
+}
+
+pub(crate) fn has_subject(name: &str) -> bool {
+    !needs_position(&filename_alt(name, None))
 }
 
 // Match a complete camera counter with optional numeric export suffixes.
