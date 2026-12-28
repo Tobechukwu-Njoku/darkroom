@@ -99,7 +99,12 @@ async function renderer(browser, json, desktop, mobile, copies, setup) {
         if (copies.cover) {
           const page = await browser.newPage({ javaScriptEnabled: false });
           await page.goto(base);
-          assert.equal(await page.locator('.roll .ph').count(), 2);
+          const tiles = page.locator('.roll .ph img');
+          assert.equal(await tiles.count(), 2);
+          for (const selector of ['.roll .ph img', '.shot picture img']) {
+            assert.deepEqual(await page.locator(selector).evaluateAll(images =>
+              images.map(image => new URL(image.src).pathname.split('/').pop())), ['cover.png', 'black.png']);
+          }
           await page.goto(base + '/sitemap');
           const link = page.locator('.cover').first();
           assert.equal(await link.getAttribute('href'), '/featured');
@@ -199,6 +204,7 @@ async function checkAutomatic(browser, page, preview) {
   assert.equal(await download(page), auto);
   await pictures.setInputFiles(await photo('gray', 16, 32));
   await preview.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(6, 6, 8)');
+  await page.locator('#mobile').click();
   const mobile = await inspect(preview);
   assert.equal(mobile.accent, 'rgb(224, 224, 229)');
   await page.locator('#desktop').click();
@@ -359,6 +365,7 @@ async function checkWatermark(browser, page, load) {
   await dismissWarning(page, () => protection.selectOption('false'));
   assert.equal(await protection.inputValue(), 'unmarked');
   await page.locator('#reset').click();
+  assert.deepEqual(JSON.parse(await download(page, null)), unmarked);
   const reloaded = await load();
   await step(page, 'protect');
   await importSettings(page, JSON.parse(downloadUnmarked));
@@ -399,10 +406,12 @@ async function checkOrganiser(browser, page, load) {
   const create = makePhoto(page);
   const photo = await create('black', 600, 400);
   const cover = { ...await create('red', 300, 400), name: 'cover.png' };
-  await page.locator('#pictures').setInputFiles([photo, cover, await create('blue', 300, 200)]);
-  await page.locator('#covers button').last().waitFor();
+  const files = [photo, cover, await create('blue', 300, 200), await create('green', 240, 200)];
+  await page.locator('#pictures').setInputFiles(files);
+  const rows = page.locator('#covers li');
+  await rows.nth(3).locator('canvas').waitFor();
   assert.equal((await inspect(preview)).background, 'rgb(24, 8, 8)');
-  await page.locator('#covers button').first().press('Space');
+  await page.locator('#covers .cover').first().press('Space');
   assert.equal((await inspect(preview)).background, 'rgb(6, 6, 8)');
   for (const name of ['featured', 'people', 'landscape', 'fauna', 'urban', 'film']) {
     await page.locator('#layout').selectOption(name);
@@ -415,9 +424,32 @@ async function checkOrganiser(browser, page, load) {
   assert.equal(await preview.evaluate(() => innerWidth), 390);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.ok(await preview.locator('.strip .watermark').first().isVisible());
-  const json = await download(page, null);
   const expected = { ...initial, useGalleryOrder: true,
     galleries: [{ id: 'featured', layout: 'film', cover: 'black.png' }, { id: 'people' }] };
+  assert.deepEqual(JSON.parse(await download(page, null)), expected);
+  const names = () => rows.locator('.cover span').allTextContents();
+  const ratios = () => preview.locator('.strip .ph').evaluateAll(tiles =>
+    tiles.map(tile => Number(tile.style.getPropertyValue('--r'))));
+  const move = label => page.getByRole('button', { name: 'Move ' + label, exact: true });
+  assert.ok(await move('black.png up').isDisabled());
+  await move('cover.png up').press('Enter');
+  assert.ok(await move('cover.png down').evaluate(button => button === document.activeElement));
+  assert.match(await page.locator('#orderStatus').textContent(), /cover.png · 1 of 4/);
+  await move('green.png up').tap();
+  assert.deepEqual(await ratios(), [.75, 1.5, 1.2]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator('#desktop').click();
+  if (browser.browserType() === chromium) {
+    await rows.nth(1).evaluate(row => row.scrollIntoView({ block: 'center' }));
+    await rows.nth(2).dragTo(rows.first());
+  } else {
+    await move('green.png up').press('Space');
+    await move('green.png up').press('Space');
+  }
+  assert.deepEqual(await ratios(), [1.2, .75, 1.5]);
+  expected.galleries[0].photoOrder = ['green.png', 'cover.png', 'black.png', 'blue.png'];
+  assert.deepEqual(await names(), expected.galleries[0].photoOrder);
+  const json = await download(page, null);
   assert.deepEqual(JSON.parse(json), expected);
   assert.equal(await page.evaluate(() => localStorage.length), 0);
   await renderer(browser, json, null, null, { photo, cover, png: await create('rgba(255,255,255,0.5)', 80, 40) });
@@ -427,10 +459,33 @@ async function checkOrganiser(browser, page, load) {
   await page.getByText(/Imported appearance/).waitFor();
   assert.equal(await page.locator('#layout').inputValue(), 'film');
   assert.match(await page.locator('#currentCover').textContent(), /black\.png/);
-  assert.equal(await page.locator('#covers button').count(), 0);
+  assert.deepEqual(await names(), expected.galleries[0].photoOrder);
+  assert.equal(await rows.locator('canvas').count(), 0);
+  assert.deepEqual(JSON.parse(await download(page, null)), expected);
+  await page.locator('#pictures').setInputFiles([photo, cover]);
+  await rows.nth(1).locator('canvas').waitFor();
+  assert.deepEqual(await ratios(), [.75, 1.5]);
+  await page.locator('#pictures').setInputFiles([photo, photo]);
+  await page.getByText(/distinct, visible filenames/).waitFor();
+  assert.deepEqual(await ratios(), [.75, 1.5]);
+  await page.locator('#galleryList button').last().click();
+  assert.deepEqual(await names(), []);
+  await page.locator('#pictures').setInputFiles([cover]);
+  await rows.first().locator('canvas').waitFor();
+  await page.locator('#usePhotoOrder').press('Enter');
+  const second = JSON.parse(await download(page, null));
+  assert.deepEqual(second.galleries[1], { id: 'people', photoOrder: ['cover.png'] });
+  assert.deepEqual(second.galleries[0], expected.galleries[0]);
+  await page.locator('#clearPhotoOrder').press('Space');
+  assert.deepEqual(JSON.parse(await download(page, null)), expected);
   for (const invalid of [
     '{"galleries":[{"id":"film","id":"urban"}]}',
     '{"galleries":[{"id":"featured","cover":"../private.jpg"}]}',
+    '{"galleries":[{"id":"featured","photoOrder":["../private.jpg"]}]}',
+    '{"galleries":[{"id":"featured","photoOrder":["a.jpg","a.jpg"]}]}',
+    '{"galleries":[{"id":"featured","photoOrder":null}]}',
+    '{"galleries":[{"id":"featured","photoOrder":[false]}]}',
+    '{"galleries":[{"id":"featured","photoOrder":[".hidden.jpg"]}]}',
     '{"galleries":[{"id":"featured","layout":"other"}]}',
     '{"galleries":[{"id":"featured"},{"id":"featured"}]}',
   ]) {
@@ -513,6 +568,7 @@ async function checkStudio(page, load) {
   await page.locator('#reset').press('Enter');
   assert.deepEqual(await values(), {});
   assert.equal(await page.locator('#protectOriginals').inputValue(), 'unmarked');
+  assert.deepEqual(JSON.parse(await download(page, null)), { protectOriginals: 'unmarked' });
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
   await load();
   await step(page, 'export');
@@ -525,7 +581,7 @@ async function checkStudio(page, load) {
 }
 
 async function check(browser, screenshots) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, hasTouch: true });
   page.setDefaultTimeout(30000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));

@@ -23,7 +23,7 @@ pub(crate) use watermark::{Position, Watermark};
 mod webp;
 mod writes;
 pub(crate) use manifest::Library;
-pub(crate) use model::{encoded, has_subject, local_path, photo_id, photo_text};
+pub(crate) use model::{encoded, has_subject, label_positions, local_path, photo_id, photo_text};
 pub(crate) use serving::image_route;
 pub(crate) use writes::Writes;
 

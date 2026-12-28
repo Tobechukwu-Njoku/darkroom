@@ -121,9 +121,9 @@ function previewCover() {
 
 function coverPalette(cover) {
   const canvas = document.createElement('canvas');
-  const scale = Math.min(1, 400 / cover.naturalWidth, 2400 / cover.naturalHeight);
-  const w = canvas.width = Math.max(1, Math.round(cover.naturalWidth * scale));
-  const h = canvas.height = Math.max(1, Math.round(cover.naturalHeight * scale));
+  const scale = Math.min(1, 400 / cover.width, 2400 / cover.height);
+  const w = canvas.width = Math.max(1, Math.round(cover.width * scale));
+  const h = canvas.height = Math.max(1, Math.round(cover.height * scale));
   const ctx = canvas.getContext('2d');
   if (!ctx) return themes.auto;
   ctx.drawImage(cover, 0, 0, w, h);
@@ -175,7 +175,7 @@ function previewLayout() {
 
 function showImages() {
   if (!preview) return;
-  showCovers();
+  const visible = showCovers();
   const layout = previewLayout();
   const entries = settings.galleries ?? [];
   const selected = selectedFolders();
@@ -205,7 +205,7 @@ function showImages() {
   const book = preview.querySelector('#tiles');
   book.className = layout === 'film' ? 'roll' : 'book ' + layout;
   book.replaceChildren();
-  const tiles = photos.map(({ src, ratio, alt }) => {
+  const tiles = visible.map(({ src, ratio, alt }) => {
     const tile = preview.createElement('figure');
     tile.className = 'ph';
     tile.style.setProperty('--r', ratio);
@@ -223,13 +223,13 @@ function showImages() {
     return tile;
   });
 
-  arrange(book, tiles, layout);
+  arrange(book, tiles, layout, visible.map(photo => photo.ratio));
   render();
 }
 
 // Try the possible groupings of our one to three photos using book.rs's
 // aspect ratio targets. The site can also consider later photos and captions.
-function arrange(book, tiles, layout) {
+function arrange(book, tiles, layout, ratios) {
   if (layout === 'film') {
     book.style.setProperty('--desk', 2);
     book.style.setProperty('--tab', 2);
@@ -251,7 +251,6 @@ function arrange(book, tiles, layout) {
     book.append(strip);
     return;
   }
-  const ratios = photos.map(photo => photo.ratio);
   const sum = row => row.reduce((total, r) => total + r, 0);
   const target = { featured: 2.6, fauna: 3.55, people: 1.9, landscape: 1.6, urban: 2.2 }[layout];
   function plan(start) {
@@ -412,6 +411,17 @@ function hasInk(image) {
   return false;
 }
 
+// Keep a small still thumbnail for each row. Only the three visible preview
+// tiles need to display the original blobs, even for a large selection.
+function thumbnail(image) {
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1, 200 / Math.max(image.naturalWidth, image.naturalHeight));
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
 for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWatermark', 'watermark']]) {
   byId(button).onclick = () => byId(id).click();
   byId(id).onchange = async event => {
@@ -422,8 +432,12 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
     const loaded = [];
     const isWatermark = id === 'watermark';
     const pngOnly = id !== 'pictures';
+    const organising = !pngOnly && activeGallery;
     try {
-      if (files.length > (pngOnly ? 1 : 3)) throw new Error();
+      if (organising) {
+        const names = files.map(file => file.name);
+        if (!names.every(photoName) || new Set(names).size !== names.length) throw new Error();
+      } else if (files.length > (pngOnly ? 1 : 3)) throw new Error();
       for (const file of files) {
         if (!byId(id).accept.split(',').includes(file.type)) throw new Error();
         if (pngOnly) await checkPng(file, isWatermark);
@@ -433,6 +447,12 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
         await image.decode();
         if (attempt !== revision[id]) return;
         if (pngOnly && image.naturalWidth * image.naturalHeight > 4194304) throw new Error();
+        if (!pngOnly) {
+          loaded[loaded.length - 1] = {
+            image: organising ? thumbnail(image) : image, name: file.name,
+            src: image.src, ratio: image.naturalWidth / image.naturalHeight, alt: 'Local preview photo',
+          };
+        }
       }
       if (isWatermark) {
         if (!hasInk(loaded[0])) throw new Error();
@@ -444,10 +464,7 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
         byId('sampleLogo').parentElement.hidden = true;
       } else {
         release(photos);
-        photos = loaded.map((image, index) => ({
-          image, name: files[index].name,
-          src: image.src, ratio: image.naturalWidth / image.naturalHeight, alt: 'Local preview photo',
-        }));
+        photos = loaded.splice(0);
         updatePalette();
       }
       loaded.length = 0;
@@ -460,6 +477,8 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
         ? 'Choose a visible, still PNG watermark up to 4 MiB and 4096 pixels per side. The previous preview is unchanged.'
         : pngOnly
         ? 'Choose a smaller PNG logo, up to 4 MiB and 4096 pixels per side. A transparent square works well.'
+        : organising
+        ? 'Choose photos with distinct, visible filenames this browser can open as JPEG, PNG, WebP, AVIF or GIF. The previous selection is unchanged.'
         : 'Choose one to three photos this browser can open as JPEG, PNG, WebP, AVIF or GIF.', true);
     } finally {
       release(loaded);

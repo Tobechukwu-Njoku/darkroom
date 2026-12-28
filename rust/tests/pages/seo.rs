@@ -383,9 +383,9 @@ async fn organiser_uses_only_published_galleries_and_photos() -> std::io::Result
     env.set("PUBLIC_URL", "https://photos.example")
         .set("GALLERIES", "auto");
     let mut settings = json!({"galleries":[
-        {"id":"_private","cover":"secret.jpg"},
-        {"id":"City-Lights","cover":"my #1.png","layout":"film"},
-        {"id":"featured","cover":"secret.jpg"}
+        {"id":"_private","cover":"secret.jpg","photoOrder":["secret.jpg"]},
+        {"id":"City-Lights","cover":"my #1.png","layout":"film","photoOrder":["river.jpg"]},
+        {"id":"featured","cover":"secret.jpg","photoOrder":["secret.jpg"]}
     ]});
     let start = |settings: &serde_json::Value| -> std::io::Result<_> {
         fs::write(
@@ -415,6 +415,9 @@ async fn organiser_uses_only_published_galleries_and_photos() -> std::io::Result
         let home = get(&app, "/").await;
         assert_eq!(home.body, get(&app, "/City-Lights").await.body);
         assert!(home.text().contains(r#"class="roll""#));
+        let first = home.text().split_once(r#"id="tile-1""#).expect("tile").1;
+        let image = first.split_once("</picture>").expect("image").0;
+        assert!(image.contains("/images/City%20Lights/river.jpg?"));
         let image = format!("/images/City%20Lights/{expected}");
         assert!(home.text().contains(&format!(
             r#"property="og:image" content="https://photos.example{image}?photo="#
@@ -509,6 +512,66 @@ async fn panorama_labels_keep_camera_positions_and_named_photos() -> std::io::Re
         }
         assert!(html.contains(r#"role="group" aria-label="Photo 1 of 3 in City &amp; Sky""#));
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn studio_order_updates_positions_and_keeps_links_and_cover() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/urban");
+    fs::create_dir_all(&dir)?;
+    for name in ["pier.jpg", "IMG_1234.jpg", "bridge.jpg"] {
+        fs::write(dir.join(name), JPEG)?;
+    }
+    let mut env = Env::empty();
+    env.set("PUBLIC_URL", "https://photos.example")
+        .set("GALLERIES", "urban");
+    let (cfg, mut content) = startup_at(&env, root.path()).expect("site");
+    let gallery = &mut content.model["categories"][0];
+    gallery["photos"] = json!([
+        {"src":"images/urban/pier.jpg","w":1,"h":1,"alt":"Old pier","caption":"At dusk"},
+        {"src":"images/urban/bridge.jpg","w":1,"h":1},
+    ]);
+    let original = router_with(AppState::new(&cfg, content.clone(), 2026)?);
+    let before = get(&original, "/urban").await;
+    let (_, id) = share(before.text(), 3);
+    let link = format!("/contact?photo=urban.{id}");
+    let enquiry = get(&original, &link).await;
+    assert!(enquiry.text().contains("Urban · Photo 3"));
+    let config = root.path().join("config");
+    fs::create_dir(&config)?;
+    fs::write(
+        config.join("appearance.json"),
+        r#"{"galleries":[{"id":"urban","photoOrder":["IMG_1234.jpg","pier.jpg"]}]}"#,
+    )?;
+    let (cfg, _) = startup_at(&env, root.path()).expect("ordered site");
+    let app = router_with(AppState::new(&cfg, content, 2026)?);
+    let ordered = get(&app, "/urban").await;
+    let html = ordered.text();
+    for (old, new) in [(3, 1), (1, 2), (2, 3)] {
+        assert_eq!(share(before.text(), old), share(html, new));
+    }
+    assert!(html.contains(r#"aria-label="View Photo 1 of 3 in Urban""#));
+    assert!(html.contains(r#"aria-label="View photo 2, Old pier""#));
+    assert!(html.contains("<figcaption>At dusk</figcaption>"));
+    assert!(
+        html.contains(
+            r#"property="og:image" content="https://photos.example/images/urban/pier.jpg?"#
+        )
+    );
+    let (path, _) = share(html, 1);
+    let card = get(&app, path).await;
+    assert!(
+        card.text()
+            .contains(r#"property="og:image:alt" content="Photo 1 of 3 in Urban""#)
+    );
+    let enquiry = get(&app, &link).await;
+    assert!(enquiry.text().contains("Urban · Photo 1"));
+    assert!(
+        enquiry
+            .text()
+            .contains(r#"src="/images/urban/IMG_1234.jpg?"#)
+    );
     Ok(())
 }
 

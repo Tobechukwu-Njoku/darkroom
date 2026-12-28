@@ -64,7 +64,7 @@
         <input type="text" id="siteName" autocomplete="off" maxlength="120" placeholder="e.g. Alex Rowan" aria-describedby="identityHelp">
         <label for="siteSlogan">Slogan</label>
         <input type="text" id="siteSlogan" autocomplete="off" maxlength="160" placeholder="e.g. Landscape photography" aria-describedby="identityHelp">
-        <p>These values appear in the preview. A blank name shows a sample. To remove a slogan, clear it in Unraid.</p>
+        <p>These values appear in the preview. A blank name shows a sample. On your site, <code>name</code> and <code>slogan</code> in <code>content.json</code> override their Unraid values. To remove a slogan, clear it where it’s set.</p>
       </section>
       <section class="group" id="galleries" hidden>
         <h2 tabindex="-1">Set up galleries</h2>
@@ -84,7 +84,7 @@
           <div id="folders"></div>
           <p>Use these exact folder names inside Photos. Preview shows the first selection unless you’re editing a gallery below.</p>
         </fieldset>
-        <h3>Menu, layouts &amp; covers · appearance.json</h3>
+        <h3>Menu, layouts, covers &amp; photo order · appearance.json</h3>
         <details id="organiser">
           <summary>Organise galleries</summary>
           <p>Copy a gallery link from your site map, or type its ID. Add only galleries you want to change. This list can’t publish or hide anything.</p>
@@ -103,21 +103,28 @@
               <button id="forget">Remove</button>
             </div>
             <label class="sample"><input type="checkbox" id="useGalleryOrder"> Show these galleries first</label>
-            <p>Moving a gallery turns this on. The first published gallery becomes Home. Others follow in their usual order. Remove clears just that gallery’s choices.</p>
+            <p>Moving a gallery turns this on. The first published gallery becomes Home by default, or the first card on a multi-gallery covers page. Others follow in their usual order. Remove clears just that gallery’s choices.</p>
             <h3 id="editing"></h3>
             <label class="position" for="layout">Layout
               <select id="layout"><option value="">Site default</option></select>
             </label>
-            <p>Try Desktop and Mobile. This sample uses up to three photos and estimates the default layout.</p>
-            <h3>Gallery cover</h3>
-            <p>Pick up to three photos from this gallery, then select a thumbnail. Only the chosen filename goes into your settings. Keep the same spelling on the site.</p>
+            <p>Try Desktop and Mobile. The preview estimates the layout using the first three available local photos.</p>
+            <h3>Photos &amp; cover</h3>
+            <p>Choose photos from this gallery. Select a thumbnail for the cover. Only filenames go into your settings. Keep the exact spelling on the site.</p>
             <div class="actions">
               <button id="chooseCovers">Choose photos</button>
-              <button id="clearCover">Use default</button>
+              <button id="clearCover">Use default cover</button>
             </div>
-            <div id="covers" role="group" aria-label="Choose a gallery cover"></div>
             <p id="currentCover" role="status"></p>
             <p>Darkroom checks the published photos. Without a match it tries <code>cover.jpg</code>, then picks automatically.</p>
+            <h3>Photo order</h3>
+            <p>Drag a row or use the arrows to move photos. Moving saves the whole list, including earlier choices. Other photos follow in site order. Choose the files again to see missing thumbnails.</p>
+            <div class="actions">
+              <button id="usePhotoOrder">Use this order</button>
+              <button id="clearPhotoOrder">Clear order</button>
+            </div>
+            <p id="orderStatus" role="status"></p>
+            <ol id="covers" aria-label="Photo order and cover"></ol>
           </div>
         </details>
       </section>
@@ -150,7 +157,7 @@
           <input type="file" id="pictures" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple hidden>
           <input type="file" id="mark" accept="image/png" hidden>
         </div>
-        <p>Up to three JPEG, PNG, WebP, AVIF or GIF photos and a PNG logo.</p>
+        <p>JPEG, PNG, WebP, AVIF or GIF photos and a PNG logo. Preview shows up to three photos.</p>
         <button id="samples" hidden>Restore sample images</button>
       </section>
       <section class="group" id="protect" hidden>

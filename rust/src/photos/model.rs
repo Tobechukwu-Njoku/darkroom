@@ -237,7 +237,6 @@ impl Library {
                 photos.retain(|photo| photo["placeholder"] != true);
                 photos.extend(found);
             }
-            label_positions(category);
             let fields = category.as_object_mut().expect("validated category");
             fields.remove("folderIntroduction");
             if show_gallery_intros
@@ -416,7 +415,7 @@ impl Photo {
 
 // Only the final list accounts for unavailable files, curated positions
 // and the removal of stand-ins.
-fn label_positions(category: &mut Value) {
+pub(crate) fn label_positions(category: &mut Value) {
     let title = category["title"]
         .as_str()
         .unwrap_or_default()

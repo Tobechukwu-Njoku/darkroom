@@ -105,25 +105,41 @@ struct Settings {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct GallerySettings {
     id: String,
     #[serde(default, deserialize_with = "present")]
     layout: Option<String>,
     #[serde(default, deserialize_with = "present")]
     cover: Option<String>,
+    #[serde(default)]
+    photo_order: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Gallery {
     pub layout: Option<String>,
     pub cover: Option<String>,
+    pub photo_order: HashMap<String, usize>,
     pub rank: usize,
+}
+
+fn photo_name(name: &str) -> io::Result<String> {
+    if !crate::photos::is_image(name)
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+    {
+        return Err(invalid(
+            "use just the photo filename for a cover or photo order",
+        ));
+    }
+    // Match the canonical last segment supplied by discovery. Never open a file.
+    Ok(crate::content::encode_uri_component(name))
 }
 
 fn galleries(entries: Vec<GallerySettings>) -> io::Result<HashMap<String, Gallery>> {
     let mut choices = HashMap::new();
-    for (rank, mut entry) in entries.into_iter().enumerate() {
+    for (rank, entry) in entries.into_iter().enumerate() {
         let id = &entry.id;
         if id.is_empty()
             || !id
@@ -142,22 +158,19 @@ fn galleries(entries: Vec<GallerySettings>) -> io::Result<HashMap<String, Galler
         {
             return Err(invalid("unknown gallery layout"));
         }
-        if let Some(name) = &mut entry.cover {
-            if !crate::photos::is_image(name)
-                || name.contains(['/', '\\'])
-                || name.chars().any(char::is_control)
-            {
-                return Err(invalid("use just the photo filename for a gallery cover"));
+        let mut photo_order = HashMap::new();
+        for (index, name) in entry.photo_order.iter().enumerate() {
+            if photo_order.insert(photo_name(name)?, index).is_some() {
+                return Err(invalid("use each filename only once in a photo order"));
             }
-            // Match the canonical last segment supplied by discovery. Never open a file.
-            *name = crate::content::encode_uri_component(name);
         }
         choices.insert(
             entry.id,
             Gallery {
                 rank,
                 layout: entry.layout,
-                cover: entry.cover,
+                cover: entry.cover.as_deref().map(photo_name).transpose()?,
+                photo_order,
             },
         );
     }
@@ -634,6 +647,14 @@ mod tests {
             r#"{"galleries":[{"id":"film","cover":"private.svg"}]}"#,
             r#"{"galleries":[{"id":"film","layout":"private"}]}"#,
             r#"{"galleries":[{"id":"film","cover":null}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":null}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":"private.jpg"}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":["private.jpg","private.jpg"]}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":["../private.jpg"]}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":[".private.png"]}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":["private\\x.png"]}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":["private\nx.jpg"]}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":["private.svg"]}]}"#,
             r#"{"galleries":[{"id":"film","src":"private"}]}"#,
         ] {
             let mut style = Appearance::from_env(&env);
