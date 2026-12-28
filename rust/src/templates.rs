@@ -101,6 +101,7 @@ pub(crate) struct Site<'a> {
     model: &'a Value,
     public_url: &'a PublicUrl,
     pub galleries: Vec<&'a Value>,
+    pub covers_home: bool,
     year: i32,
     appearance: &'a Appearance,
     css: Html,
@@ -130,6 +131,7 @@ impl<'a> Site<'a> {
         Self {
             model,
             public_url,
+            covers_home: model["homeCovers"] == true && galleries.len() > 1,
             galleries,
             year,
             appearance,
@@ -193,7 +195,7 @@ impl<'a> Site<'a> {
                         meta name="robots" content="noindex";
                     } @else {
                         @if describe { meta name="description" content=(&description); }
-                        @if let Some(category) = category && self.public_url.configured() {
+                        @if (is_gallery || id == "/") && self.public_url.configured() {
                             (self.preview(category, None, &canonical, &description))
                         } @else {
                             link rel="canonical" href=(&canonical);
@@ -269,7 +271,7 @@ impl<'a> Site<'a> {
         html! {
             header.site-header {
                 div.site-header__glass.glass {
-                    a.brand href="/" {
+                    a.brand href="/" aria-current=[(id == "/").then_some("page")] {
                         @if let Some(logo) = &self.appearance.logo {
                             img.brand__logo src=(&logo.path) alt="";
                         }
@@ -343,6 +345,9 @@ impl<'a> Site<'a> {
                     h1.intro__title { (title) }
                     @if !tagline.is_empty() { p.intro__tagline { "“" (tagline) "”" } }
                     @if !introduction.is_empty() { p.intro__description { (introduction) } }
+                    @if self.model["homeCovers"] == true && !has_viewer(category) {
+                        p { "No photos yet" }
+                    }
                 }
                 (gallery)
             },
@@ -501,6 +506,53 @@ impl<'a> Site<'a> {
         )
     }
 
+    fn covers(&self) -> Html {
+        let pair = self.covers_home && self.galleries.len() == 2;
+        let sizes = if pair {
+            "(min-width: 1280px) 588px, (min-width: 600px) 47vw, 94vw"
+        } else {
+            "(min-width: 1280px) 384px, (min-width: 960px) 31vw, (min-width: 600px) 47vw, 94vw"
+        };
+        html! {
+            ul.covers.covers--pair[pair] role="list" {
+                @for category in &self.galleries {
+                    @let id = text(category, "id");
+                    @let title = text(category, "title").trim();
+                    li {
+                        a.cover href={"/" (id)} {
+                            @if let Some(photo) = self.cover(category) {
+                                (picture(photo, sizes, &html! {
+                                    img loading="lazy" decoding="async" src=(original(photo, "src"))
+                                        alt="" width=(photo["w"]) height=(photo["h"]);
+                                }))
+                                @if self.model["markPlaceholders"] == true && photo["placeholder"] == true {
+                                    span.ph__tag { "Placeholder" }
+                                }
+                            } @else {
+                                span.cover__empty { "No photos yet" }
+                            }
+                            span { (if title.is_empty() { id } else { title }) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn home(&self) -> Html {
+        self.page(
+            "/",
+            "Galleries",
+            None,
+            &html! {
+                section.home {
+                    h1.intro__title { "Galleries" }
+                    (self.covers())
+                }
+            },
+        )
+    }
+
     pub fn sitemap(&self) -> Html {
         self.page(
             "sitemap",
@@ -509,27 +561,11 @@ impl<'a> Site<'a> {
             &html! {
                 section.site-map {
                     h1.intro__title { "Site map" }
-                    ul.covers {
-                        @for category in &self.galleries {
-                            li {
-                                a.cover href={"/" (text(category, "id"))} {
-                                    @if let Some(photo) = self.cover(category) {
-                                        (picture(photo, "(min-width: 1280px) 384px, (min-width: 960px) 31vw, (min-width: 600px) 47vw, 94vw", &html! {
-                                            img loading="lazy" decoding="async" src=(original(photo, "src"))
-                                                alt="" width=(photo["w"]) height=(photo["h"]);
-                                        }))
-                                        @if self.model["markPlaceholders"] == true && photo["placeholder"] == true {
-                                            span.ph__tag { "Placeholder" }
-                                        }
-                                    } @else {
-                                        span.cover__empty { "No photos yet" }
-                                    }
-                                    span { (text(category, "title")) }
-                                }
-                            }
-                        }
-                    }
+                    (self.covers())
                     ul.nav__list {
+                        @if self.covers_home {
+                            li { a.nav__link href="/" { "Home" } }
+                        }
                         li { a.nav__link href="/about" { "About" } }
                         li { a.nav__link href="/contact" { "Contact" } }
                     }

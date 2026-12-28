@@ -107,6 +107,7 @@ fn unraid_choices(target: &str) -> String {
         | "SHOW_GALLERY_INTROS" => "false|true".into(),
         "ENCODE_CONCURRENCY" => format!("2|1|{}", numbers(3, 8)),
         "PHOTO_ORDER" => "filename|newest|oldest|date-taken".into(),
+        "HOME_PAGE" => "gallery|covers".into(),
         "TRUST_PROXY_HOPS" => numbers(1, 32),
         // Unraid substitutes the whole option list for an empty selection.
         "TYPOGRAPHY" => {
@@ -185,6 +186,7 @@ fn unraid_selects_the_first_choice_and_passes_only_that_value() {
     assert_eq!(selected.show_placeholders, defaults.show_placeholders);
     assert_eq!(selected.mark_placeholders, defaults.mark_placeholders);
     assert_eq!(selected.photo_order, defaults.photo_order);
+    assert!(!selected.home_covers && !defaults.home_covers);
     assert_eq!(selected.show_exif, defaults.show_exif);
     assert!(!selected.show_photo_captions);
     assert!(!selected.show_gallery_intros);

@@ -403,6 +403,7 @@ async fn discovered_names_are_data_in_the_gallery_and_directory_inventory() -> s
     )?;
     let mut env = darkroom::jsenv::Env::empty();
     env.set("PUBLIC_URL", "https://photos.example")
+        .set("HOME_PAGE", "covers")
         .set("GALLERY_FEATURED_TAGLINE", "java\tscript:alert(1)")
         .set("SITE_NAME", "</title><script>alert(1)</script>");
     let (cfg, content) = darkroom::startup_at(&env, root.path()).expect("config");

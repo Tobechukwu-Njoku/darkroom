@@ -97,7 +97,8 @@ async fn protected_routes(mode: &str) -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let mut env = Env::empty();
     env.set("PUBLIC_URL", "https://photos.example")
-        .set("GALLERIES", "featured")
+        .set("GALLERIES", "featured,film")
+        .set("HOME_PAGE", "covers")
         .set("PROTECT_ORIGINALS", mode)
         .set("WATERMARK_POSITION", "center")
         .set("WATERMARK_OPACITY", "100")
@@ -182,12 +183,32 @@ async fn protected_routes(mode: &str) -> io::Result<()> {
     }
     let detail = get(&app, &format!("{URL}?original&format=png"), StatusCode::OK).await;
     check_copy(&detail, DETAIL);
+    check_protected_cover(&app, preview, &detail).await;
     check_head(&app, detail.len()).await;
     assert_eq!(fs::read(cfg.photos_dir.join(PATH))?, source);
     fs::write(cfg.photos_dir.join(PATH), solid(60, 50, [0, 255, 0, 255]))?;
     get(&app, URL, StatusCode::NOT_FOUND).await;
     get(&app, &share, StatusCode::NOT_FOUND).await;
     Ok(())
+}
+
+async fn check_protected_cover(app: &Router, preview: &str, detail: &Bytes) {
+    let home = get(app, "/", StatusCode::OK).await;
+    let home = String::from_utf8_lossy(&home);
+    assert!(home.contains(preview));
+    assert!(!home.contains("skip.avif"));
+    let (_, fallback) = home
+        .split_once(r#"src="/images/featured/sky.png?"#)
+        .expect("cover");
+    let query = fallback
+        .split('"')
+        .next()
+        .expect("query")
+        .replace("&amp;", "&");
+    assert_eq!(
+        &get(app, &format!("{URL}?{query}"), StatusCode::OK).await,
+        detail
+    );
 }
 
 async fn check_head(app: &Router, size: usize) {

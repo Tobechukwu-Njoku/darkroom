@@ -28,7 +28,7 @@ impl Site<'_> {
         let selected = &gallery["photos"][photo.index];
         self.photo_url(selected)?;
         Some(self.preview(
-            gallery,
+            Some(gallery),
             Some(selected),
             &self.public_url.path(path),
             text(gallery, "title"),
@@ -44,14 +44,14 @@ impl Site<'_> {
 
     pub(super) fn preview(
         &self,
-        gallery: &Value,
+        gallery: Option<&Value>,
         selected: Option<&Value>,
         url: &str,
         description: &str,
     ) -> Html {
         let name = self.photographer().and_then(Self::preview_text);
-        let mut title =
-            Self::preview_text(text(gallery, "title")).unwrap_or_else(|| "Photography".into());
+        let mut title = Self::preview_text(gallery.map_or("Galleries", |g| text(g, "title")))
+            .unwrap_or_else(|| "Photography".into());
         if let Some(name) = &name {
             title.push_str(" · ");
             title.push_str(name);
@@ -63,9 +63,15 @@ impl Site<'_> {
                     .find_map(|key| Self::preview_text(text(photo, key)))
             })
             .or_else(|| Self::preview_text(description));
-        let image = selected
-            .or_else(|| self.cover(gallery))
-            .and_then(|photo| Some((self.photo_url(photo)?, photo)));
+        let published = |photo| Some((self.photo_url(photo)?, photo));
+        let image = match gallery {
+            Some(gallery) => selected.or_else(|| self.cover(gallery)).and_then(published),
+            None => self
+                .galleries
+                .iter()
+                .filter_map(|g| self.cover(g))
+                .find_map(published),
+        };
         html! {
             link rel="canonical" href=(url);
             meta property="og:type" content="website";
@@ -98,8 +104,7 @@ impl Site<'_> {
     }
 
     pub(super) fn canonical(&self, id: &str) -> String {
-        // The first gallery, / and /index.html share a single document.
-        if self.galleries.first().is_some_and(|g| text(g, "id") == id) {
+        if !self.covers_home && self.galleries.first().is_some_and(|g| text(g, "id") == id) {
             self.public_url.path("/")
         } else {
             self.public_url.path(id)
@@ -137,7 +142,7 @@ impl Site<'_> {
                     },
                     str::to_owned,
                 ),
-            "sitemap" => format!("Browse all photography galleries{byline}."),
+            "/" | "sitemap" => format!("Browse all photography galleries{byline}."),
             _ => String::new(),
         }
     }
@@ -186,6 +191,9 @@ impl Site<'_> {
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">"#,
         );
+        if self.covers_home {
+            xml.push_str(&html! { url { loc { (self.canonical("/")) } } }.into_string());
+        }
         for gallery in &self.galleries {
             let mut seen = HashSet::new();
             let images = items(gallery, "photos")

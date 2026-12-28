@@ -28,6 +28,7 @@ use crate::{
 const DAY: &str = "public, max-age=86400";
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 const HTML: &str = "text/html; charset=utf-8";
+const XML: &str = "application/xml; charset=utf-8";
 const PLAIN: &str = "text/plain; charset=utf-8";
 
 pub(crate) fn asset_path(name: &str, ext: &str, data: &[u8]) -> String {
@@ -131,8 +132,13 @@ impl Pages {
             }
             published.extend(entries);
             if index == 0 {
-                routes.insert("/".into(), resource.clone());
-                routes.insert("/index.html".into(), resource.clone());
+                let home = if site.covers_home {
+                    page("/", site.home())?
+                } else {
+                    resource.clone()
+                };
+                routes.insert("/index.html".into(), home.clone());
+                routes.insert("/".into(), home);
             }
             routes.insert(path, resource);
         }
@@ -147,11 +153,7 @@ impl Pages {
         if public_url.configured() {
             let robots = format!("Sitemap: {}\n", public_url.path("sitemap.xml"));
             for (path, mime, body) in [
-                (
-                    "/sitemap.xml",
-                    "application/xml; charset=utf-8",
-                    site.sitemap_xml(),
-                ),
+                ("/sitemap.xml", XML, site.sitemap_xml()),
                 ("/robots.txt", PLAIN, robots),
             ] {
                 routes.insert(
@@ -329,6 +331,7 @@ impl AppState {
             _ => content::load(cfg, photos).map_err(io::Error::other)?,
         };
         content.model["mobilePanorama"] = cfg.mobile_panorama.into();
+        content.model["homeCovers"] = cfg.home_covers.into();
         photos.populate(
             &mut content.model,
             &content.folders,
