@@ -57,6 +57,77 @@ fn run(root: &Path, cmd: &mut Command, status: i32) -> String {
 }
 
 #[test]
+fn large_still_webp_with_a_zero_tail_preserves_privacy_findings() -> io::Result<()> {
+    let dir = site()?;
+    let root = dir.path();
+    let photos = root.join("photos/PRIVATE album");
+    let path = photos.join("export.webp");
+    let (w, h) = (6144_u32, 4096_u32);
+    let bytes = webpx::EncoderConfig::new()
+        .quality(80.)
+        .thread_level(0)
+        .encode_rgb(&vec![80; (w * h * 3) as usize], w, h, webpx::Unstoppable)
+        .expect("encode a solid 25 MP photo");
+    assert_eq!(&bytes[12..16], b"VP8 ");
+    let len = u32::from_le_bytes(bytes[16..20].try_into().expect("length")) as usize;
+    let frame = &bytes[20..20 + len];
+    assert!(frame.ends_with(&[0; 3]));
+    fs::write(&path, &bytes)?;
+    let check = |expected| -> io::Result<String> {
+        let mut report = Vec::new();
+        let status = darkroom::photos::check_metadata(&photos, &mut report)?;
+        let report = String::from_utf8(report).expect("report");
+        assert_eq!(status, expected, "{report}");
+        assert!(!report.contains("PRIVATE"));
+        Ok(report)
+    };
+    assert!(check(0)?.contains("1 inspected, 0 flagged, 0 incomplete"));
+
+    // Extended canvas, same coded frame, private metadata after the image.
+    let mut tagged = bytes[..12].to_vec();
+    tagged.extend(b"VP8X\x0a\0\0\0\x04\0\0\0");
+    tagged.extend(&(w - 1).to_le_bytes()[..3]);
+    tagged.extend(&(h - 1).to_le_bytes()[..3]);
+    tagged.extend(&bytes[12..]);
+    tagged.extend(b"XMP \x07\0\0\0PRIVATE\0");
+    let size = u32::try_from(tagged.len() - 8).expect("RIFF size");
+    tagged[4..8].copy_from_slice(&size.to_le_bytes());
+    fs::write(&path, &tagged)?;
+    let report = check(1)?;
+    assert!(report.contains("flagged: XMP") && report.contains("0 incomplete"));
+    let out = run(root, &mut command(root), 1);
+    assert!(out.contains("Metadata — 1 inspected, 1 flagged."));
+    assert!(!out.contains("incomplete"));
+
+    tagged[24] ^= 1; // canvas no longer matches the VP8 frame
+    fs::write(&path, &tagged)?;
+    check(2)?;
+    fs::write(&path, &bytes[..bytes.len() - 4])?;
+    check(2)?;
+
+    // Preserve the frame header and first partition, but omit all tokens.
+    let partition = u32::from_le_bytes([frame[0], frame[1], frame[2], 0]) >> 5;
+    let mut damaged = bytes.clone();
+    damaged[30 + partition as usize..].fill(0);
+    fs::write(&path, &damaged)?;
+    check(2)?;
+    // A nonzero token and plausible lengths still need a successful decode.
+    let short = 10 + partition + 4;
+    damaged.truncate(20 + (short + short % 2) as usize);
+    damaged[30 + partition as usize] = 1;
+    damaged[16..20].copy_from_slice(&short.to_le_bytes());
+    damaged[4..8].copy_from_slice(&(12 + short + short % 2).to_le_bytes());
+    fs::write(&path, &damaged)?;
+    check(2)?;
+
+    let mut oversized = bytes;
+    oversized[26..30].copy_from_slice(&[0, 32, 0, 32]); // 8192 × 8192
+    fs::write(&path, &oversized)?;
+    assert!(check(2)?.contains("inspection limit"));
+    Ok(())
+}
+
+#[test]
 fn optional_contact_and_startup_protection_are_reported_offline() -> io::Result<()> {
     let dir = site()?;
     let root = dir.path();

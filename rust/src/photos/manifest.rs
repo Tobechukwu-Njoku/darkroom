@@ -556,7 +556,10 @@ fn discover(
     };
     let by_date = cfg.photo_order.needs_date();
     let metadata = if cfg.show_exif || cfg.show_photo_captions || by_date {
-        inspection::extract(&file, cfg.show_photo_captions).unwrap_or_default()
+        let source = inspection::Source::Gallery {
+            read_captions: cfg.show_photo_captions,
+        };
+        inspection::extract(&file, source).unwrap_or_default()
     } else {
         inspection::Metadata::default()
     };
