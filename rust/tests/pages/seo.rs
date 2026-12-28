@@ -475,6 +475,66 @@ async fn named_cover_follows_published_gallery_order_and_refresh() -> std::io::R
 }
 
 #[tokio::test]
+async fn camera_labels_follow_published_order_and_keep_share_links() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/urban");
+    fs::create_dir_all(&dir)?;
+    for file in ["DSC00477.jpg", "IMG_1234.jpg", "_DSC7168-2.jpg"] {
+        fs::write(dir.join(file), JPEG)?;
+    }
+    let mut env = Env::empty();
+    env.set("PUBLIC_URL", "https://photos.example")
+        .set("GALLERIES", "urban");
+    let (cfg, mut content) = startup_at(&env, root.path()).expect("site");
+    let gallery = &mut content.model["categories"][0];
+    gallery["title"] = json!("Stone & Sky");
+    gallery["photos"] = json!([
+        {"src":"images/urban/missing.jpg","w":1,"h":1},
+        {"src":"images/urban/IMG_1234.jpg","w":1,"h":1,"alt":"Arch & river","contextualAlt":true},
+        {"src":"images/urban/_DSC7168-2.jpg","w":1,"h":1}
+    ]);
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let home = get(&app, "/").await;
+    let html = home.text();
+    for fragment in [
+        r#"aria-label="View photo 1, Arch &amp; river""#,
+        r#"aria-label="View Photo 2 of 3 in Stone &amp; Sky""#,
+        r#"alt="Photo 2 of 3 in Stone &amp; Sky""#,
+        r#"role="group" aria-label="Stone &amp; Sky""#,
+        r#"alt="Photo 2 of 3""#,
+        r#"alt="Photo 3 of 3 in Stone &amp; Sky""#,
+    ] {
+        assert!(html.contains(fragment), "{fragment}");
+    }
+    let (path, fragment) = share(html, 2);
+    let shared = get(&app, path).await;
+    assert!(
+        shared
+            .text()
+            .contains(r#"property="og:image:alt" content="Photo 2 of 3 in Stone &amp; Sky""#)
+    );
+    assert!(
+        shared
+            .text()
+            .contains(r#"property="og:title" content="Stone &amp; Sky""#)
+    );
+    let enquiry = get(&app, &format!("/contact?photo=urban.{fragment}")).await;
+    assert!(enquiry.text().contains("Stone &amp; Sky · Photo 2"));
+    assert!(!enquiry.text().contains("Photo 2 of 3"));
+
+    fs::remove_file(dir.join("IMG_1234.jpg"))?;
+    state.refresh(&cfg, content, 2026)?;
+    let updated = get(&app, path).await;
+    assert!(
+        updated
+            .text()
+            .contains(r#"property="og:image:alt" content="Photo 1 of 2 in Stone &amp; Sky""#)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn social_cards_follow_published_photos_independently_of_the_cover() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/urban");

@@ -400,6 +400,20 @@ decode a WebP frame to check completeness, but it does not validate every pixel
 or search embedded thumbnails, colour profiles, arbitrary private fields or
 visible details in the picture. Exit `0` cannot guarantee privacy.
 
+### Describe a photo for screen readers
+
+Before uploading a new photo, give it a short name that says what you see.
+For example, `03-heron-landing-on-a-pier.jpg` becomes “Heron landing on a
+pier”. Darkroom leaves out the order number and layout flags. For a camera
+name like `IMG_1234.jpg`, it gives the position and gallery instead, such as
+“Photo 2 of 5 in Wildlife”. That helps visitors find the photo, but only you
+can describe what it shows.
+
+To keep an existing photo link, leave the filename alone. You can add
+`"alt": "A heron spreads its wings as it lands on a wooden pier"` to the
+[photo entry in content.json](#converting-contentjs-to-contentjson), or use
+the optional JPEG captions below. Check that the text is safe to share.
+
 ### Use titles and captions from Lightroom
 
 This is **off by default**. Before turning it on, review **Title** and
