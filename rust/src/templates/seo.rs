@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use maud::{Html, html};
 use serde_json::Value;
 
-use super::{PublishedPhoto, Site, gallery_cover, items, text};
+use super::{PublishedPhoto, Site, items, text};
 use crate::config::DEFAULT_BIO;
 
 fn nonempty<'a>(data: &'a Value, key: &str) -> Option<&'a str> {
@@ -64,7 +64,7 @@ impl Site<'_> {
             })
             .or_else(|| Self::preview_text(description));
         let image = selected
-            .or_else(|| gallery_cover(gallery))
+            .or_else(|| self.cover(gallery))
             .and_then(|photo| Some((self.photo_url(photo)?, photo)));
         html! {
             link rel="canonical" href=(url);

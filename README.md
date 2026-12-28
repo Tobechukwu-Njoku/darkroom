@@ -151,7 +151,8 @@ photos/
   [sort by date](#photo-order).
 - In a fixed list, real photos replace placeholders in each gallery. Set `SHOW_PLACEHOLDERS=false`
   to hide empty galleries. If all are empty, placeholders keep the site visible.
-- To choose a gallery cover, name a photo `cover.jpg` before uploading it.
+- To choose a gallery cover, [pick a thumbnail offline](#organise-galleries)
+  or name a photo `cover.jpg` before uploading it. A thumbnail choice takes priority.
   Any supported image format works, including `Cover.PNG`. The first published
   match in gallery order wins and stays in its usual place in the gallery.
   The site map (`/sitemap`), gallery link previews and automatic colour theme
@@ -404,7 +405,8 @@ file changes. Environment settings take priority, including an explicit `false`.
    Keep it beside the `customiser`, `assets` and `rust` folders. The editor
    runs in a browser with JavaScript enabled, without a server or a build.
 2. Pick a font pair and a theme. Switch between Desktop and Mobile and scroll
-   the sample Featured gallery. Move a slider for a fixed size, or choose
+   the sample Featured gallery, or [organise your galleries](#organise-galleries).
+   Move a slider for a fixed size, or choose
    **Default** to leave that setting out. Try your own name, photos or a logo
    in **Preview only**. They stay in the tab. **Auto** estimates the colours
    from the sample cover or your selected photos. Your gallery order, the
@@ -422,12 +424,44 @@ file changes. Environment settings take priority, including an explicit `false`.
    separately. A missing watermark with protection on stops startup. Check
    the environment overrides below and restart Darkroom.
 
-The editor remembers settings when browser storage is available. Names and
-images stay in the tab. Keep your download and use **Import** to reopen it.
+The editor remembers settings when browser storage is available, including
+gallery IDs and chosen cover filenames. Your photographer name and images
+stay in the tab. Keep your download and use **Import** to reopen it.
 A failed import leaves the previous settings in place. Fix the file and import
 again before replacing it. **Reset** clears preview images and restores defaults,
 keeping protection and watermark settings if **Protect originals** is on.
 Nothing is uploaded. Visitors never load the editor.
+
+### Organise galleries
+
+1. Open **appearance.html** and import your current `appearance.json` if you
+   have one. Expand **Organise galleries**. On your site's **Site map**
+   (`/sitemap`), right-click a gallery and copy its link. Paste it into
+   the editor and choose **Add**. You can also type an ID such as `film`.
+   The editor keeps only the ID and never visits the link.
+2. Add the galleries you want to arrange. Select one and use **Move up**
+   or **Move down**. This turns on **Show these galleries first**. The
+   first available one becomes your home page. All others, including new
+   folders, follow in their usual order. Leave the box off to keep the
+   order from your site. **Remove** clears that gallery’s settings only.
+3. Choose a **Layout** and compare **Desktop** and **Mobile**. **Site default**
+   keeps the existing layout. The preview uses sample titles and up to
+   three photos. Your published titles, curated layouts, captions, file
+   flags and the rest of the gallery can change how rows fit.
+4. For a cover, choose up to three local photos from that gallery and
+   select a thumbnail. Keep the exact filename, including capitals. You
+   can choose a different batch to try more photos. **Use default** clears
+   your pick. After changing galleries or reopening the file, choose the
+   photos again to see their thumbnails.
+5. Check **Protect originals**, download `appearance.json`, copy it to
+   your config folder and restart Darkroom. Leave `content.json` and your
+   Unraid settings in place. Check the order and covers on your site map.
+
+Only published galleries and their existing photos can match. If the chosen
+photo is missing or two different photos in a curated gallery share its
+filename, Darkroom tries `cover.jpg`, then the automatic cover. This never moves,
+renames or uploads photos. The organiser does not control access to files.
+Keep private files outside the photos folder.
 
 ### Set up the file by hand
 
@@ -455,6 +489,8 @@ Nothing is uploaded. Visitors never load the editor.
 | `watermarkSize` | `WATERMARK_SIZE` | 20 | 5–50 percent of the photo’s width and height, keeping the mark’s proportions |
 | `watermarkOpacity` | `WATERMARK_OPACITY` | 65 | 1–100 percent of the PNG’s own opacity |
 | `protectOriginals` | `PROTECT_ORIGINALS` | `false` | `true` to serve only marked photo copies |
+| `galleries` | — | `[]` | One entry per gallery ID, e.g. `[{"id":"film","layout":"urban","cover":"Dawn.jpg"}]`. Both `layout` and `cover` are optional. |
+| `useGalleryOrder` | — | `false` | `true` puts published galleries in the order listed above, followed by the rest |
 
 Darkroom reduces large names and logos on narrow screens. Each appearance
 environment setting overrides the matching file setting unless blank or set to

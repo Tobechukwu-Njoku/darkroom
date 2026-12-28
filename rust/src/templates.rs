@@ -29,18 +29,32 @@ pub(crate) fn has_viewer(category: &Value) -> bool {
     !items(category, "photos").is_empty()
 }
 
-/// Prefer the first published photo named cover. Otherwise minimise cropping in a 3:2 frame,
-/// keeping the first photo in gallery order on ties or without a landscape.
-pub(crate) fn gallery_cover(category: &Value) -> Option<&Value> {
+/// Prefer a unique published filename, then cover.jpg, then the best 3:2 fit.
+fn gallery_cover<'a>(category: &'a Value, choice: Option<&str>) -> Option<&'a Value> {
     let photos = items(category, "photos");
-    if let Some(cover) = photos
-        .iter()
-        .find(|photo| photo["namedCover"] == true && photo["placeholder"] != true)
-    {
+    let published = |photo: &Value| photo["photoId"].is_string() && photo["placeholder"] != true;
+    let mut candidates = photos.iter().filter(|photo| published(photo));
+    if let Some(name) = choice {
+        let mut matches = candidates.clone().filter(|photo| {
+            text(photo, "src")
+                .split_once('?')
+                .and_then(|(path, _)| path.rsplit('/').next())
+                == Some(name)
+        });
+        if let Some(first) = matches.next()
+            && matches.all(|other| other["photoId"] == first["photoId"])
+        {
+            return Some(first);
+        }
+    }
+    if let Some(cover) = candidates.clone().find(|photo| photo["namedCover"] == true) {
         return Some(cover);
     }
+    // Keep the demo's original cover when the entire gallery is placeholders.
+    let first = candidates.next();
     photos
         .iter()
+        .filter(|photo| first.is_none() || published(photo))
         .filter_map(|photo| {
             let w = photo["w"].as_f64()?;
             let h = photo["h"].as_f64()?;
@@ -49,6 +63,7 @@ pub(crate) fn gallery_cover(category: &Value) -> Option<&Value> {
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(photo, _)| photo)
+        .or(first)
         .or_else(|| photos.first())
 }
 
@@ -100,10 +115,18 @@ impl<'a> Site<'a> {
     ) -> Self {
         // Node preserves repeated GALLERIES entries in the model. A URL has just one destination.
         let mut seen = std::collections::HashSet::new();
-        let galleries = items(model, "categories")
+        let mut galleries: Vec<_> = items(model, "categories")
             .iter()
             .filter(|c| seen.insert(text(c, "id")))
             .collect();
+        if appearance.use_gallery_order {
+            galleries.sort_by_key(|category| {
+                appearance
+                    .galleries
+                    .get(text(category, "id"))
+                    .map_or(usize::MAX, |g| g.rank)
+            });
+        }
         Self {
             model,
             public_url,
@@ -135,10 +158,15 @@ impl<'a> Site<'a> {
         }
     }
 
+    fn cover<'b>(&self, category: &'b Value) -> Option<&'b Value> {
+        let choice = self.appearance.galleries.get(text(category, "id"));
+        gallery_cover(category, choice.and_then(|g| g.cover.as_deref()))
+    }
+
     fn palette(&self, gallery: Option<&Value>) -> Palette {
         let tint = if self.appearance.automatic() {
             gallery
-                .and_then(gallery_cover)
+                .and_then(|gallery| self.cover(gallery))
                 .and_then(|cover| serde_json::from_value(cover["tint"].clone()).ok())
         } else {
             None
@@ -485,7 +513,7 @@ impl<'a> Site<'a> {
                         @for category in &self.galleries {
                             li {
                                 a.cover href={"/" (text(category, "id"))} {
-                                    @if let Some(photo) = gallery_cover(category) {
+                                    @if let Some(photo) = self.cover(category) {
                                         (picture(photo, "(min-width: 1280px) 384px, (min-width: 960px) 31vw, (min-width: 600px) 47vw, 94vw", &html! {
                                             img loading="lazy" decoding="async" src=(original(photo, "src"))
                                                 alt="" width=(photo["w"]) height=(photo["h"]);
@@ -537,10 +565,13 @@ mod tests {
         let category = json!({"photos":[
             {"w":70,"h":100}, {"w":400,"h":100}, {"w":160,"h":100}, {"w":320,"h":200}
         ]});
-        assert_eq!(gallery_cover(&category), Some(&category["photos"][2]));
+        assert_eq!(gallery_cover(&category, None), Some(&category["photos"][2]));
         let portraits = json!({"photos":[{"w":50,"h":100}, {"w":90,"h":100}, {"w":100,"h":100}]});
-        assert_eq!(gallery_cover(&portraits), Some(&portraits["photos"][0]));
-        assert_eq!(gallery_cover(&json!({"photos":[]})), None);
+        assert_eq!(
+            gallery_cover(&portraits, None),
+            Some(&portraits["photos"][0])
+        );
+        assert_eq!(gallery_cover(&json!({"photos":[]}), None), None);
     }
 
     #[test]
@@ -549,8 +580,8 @@ mod tests {
         env.set("THEME", "auto");
         let appearance = Appearance::from_env(&env);
         let mut gallery = json!({"photos":[
-            {"w":150,"h":100,"tint":[0,0,255]},
-            {"w":100,"h":150,"namedCover":true,"tint":[255,0,0]}
+            {"w":150,"h":100,"photoId":"one","tint":[0,0,255]},
+            {"w":100,"h":150,"photoId":"two","namedCover":true,"tint":[255,0,0]}
         ]});
         let public_url = PublicUrl::default();
         let site = Site::new(&Value::Null, 2026, &public_url, &appearance);
@@ -561,6 +592,36 @@ mod tests {
                 appearance.palette(Some(tint)).background
             );
         }
+    }
+
+    #[test]
+    fn organiser_tint_uses_only_a_unique_published_choice() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::write(
+            dir.path().join("appearance.json"),
+            r#"{"theme":"auto","galleries":[{"id":"film","cover":"my #1.jpg"}]}"#,
+        )?;
+        let mut appearance = Appearance::default();
+        appearance.load(dir.path())?;
+        let public_url = PublicUrl::default();
+        let site = Site::new(&Value::Null, 2026, &public_url, &appearance);
+        let mut gallery = json!({"id":"film","photos":[
+            {"photoId":"named","namedCover":true,"tint":[255,0,0]},
+            {"src":"images/a/my%20%231.jpg?v=1","photoId":"one","tint":[0,0,255]}
+        ]});
+        assert_eq!(
+            site.palette(Some(&gallery)).background,
+            appearance.palette(Some([0, 0, 255])).background
+        );
+        gallery["photos"]
+            .as_array_mut()
+            .expect("photos")
+            .push(json!({"src":"images/b/my%20%231.jpg?v=2","photoId":"two"}));
+        assert_eq!(
+            site.palette(Some(&gallery)).background,
+            appearance.palette(Some([255, 0, 0])).background
+        );
+        Ok(())
     }
 
     #[test]

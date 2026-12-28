@@ -325,10 +325,15 @@ async fn curated_placeholder_named_cover_keeps_the_landscape_preview() -> std::i
         .save(dir.join("cover.jpg"))
         .expect("portrait");
     fs::create_dir(root.path().join("config"))?;
+    fs::write(dir.join("unlisted.jpg"), JPEG)?;
+    fs::write(
+        root.path().join("config/appearance.json"),
+        r#"{"useGalleryOrder":true,"galleries":[{"id":"urban"},{"id":"film","cover":"cover.jpg"}]}"#,
+    )?;
     let model = json!({
         "autoScanFolders":false,
         "categories":[{"id":"film","layout":"film","title":"Film","photos":[
-            {"src":"images/film/cover.jpg","w":100,"h":150,"placeholder":true},
+            {"src":"images/film/cover.jpg","w":150,"h":100,"placeholder":true},
             {"src":"images/film/river.jpg","w":150,"h":100}
         ]}]
     });
@@ -341,12 +346,93 @@ async fn curated_placeholder_named_cover_keeps_the_landscape_preview() -> std::i
     let (cfg, content) = startup_at(&env, root.path()).expect("site");
     let app = router_with(AppState::new(&cfg, content, 2026)?);
     let page = get(&app, "/").await;
+    assert!(page.text().contains(r#"class="roll""#));
+    assert!(!page.text().contains("unlisted.jpg"));
+    assert_eq!(get(&app, "/urban").await.code, 404);
     assert!(page.text().contains("images/film/cover.jpg"));
     assert!(page.text().contains(
         r#"property="og:image" content="https://photos.example/images/film/river.jpg?photo="#
     ));
     let map = get(&app, "/sitemap").await;
     assert!(map.text().contains(r#"src="/images/film/river.jpg?"#));
+    Ok(())
+}
+
+#[tokio::test]
+async fn organiser_uses_only_published_galleries_and_photos() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let photos = root.path().join("photos");
+    let city = photos.join("City Lights");
+    for name in ["City Lights", "featured", "_private", "Zoo"] {
+        let dir = photos.join(name);
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("river.jpg"), JPEG)?;
+    }
+    fs::write(photos.join("_private/secret.jpg"), JPEG)?;
+    fs::write(
+        city.join("cover.jpg"),
+        include_bytes!("../fixtures/square.jpeg"),
+    )?;
+    fs::write(
+        city.join("my #1.png"),
+        include_bytes!("../fixtures/tall.png"),
+    )?;
+    let config = root.path().join("config");
+    fs::create_dir(&config)?;
+    let mut env = Env::empty();
+    env.set("PUBLIC_URL", "https://photos.example")
+        .set("GALLERIES", "auto");
+    let mut settings = json!({"galleries":[
+        {"id":"_private","cover":"secret.jpg"},
+        {"id":"City-Lights","cover":"my #1.png","layout":"film"},
+        {"id":"featured","cover":"secret.jpg"}
+    ]});
+    let start = |settings: &serde_json::Value| -> std::io::Result<_> {
+        fs::write(
+            config.join("appearance.json"),
+            serde_json::to_vec(settings)?,
+        )?;
+        let (cfg, content) = startup_at(&env, root.path()).expect("site");
+        AppState::new(&cfg, content, 2026)
+    };
+    let default_order = router_with(start(&settings)?);
+    assert_eq!(
+        get(&default_order, "/").await.body,
+        get(&default_order, "/featured").await.body
+    );
+    settings["useGalleryOrder"] = json!(true);
+    let state = start(&settings)?;
+    let app = router_with(state.clone());
+    fs::create_dir(photos.join("Birds"))?;
+    fs::write(photos.join("Birds/owl.jpg"), JPEG)?;
+    for (filename, expected) in [
+        ("my #1.png", "my%20%231.png"),
+        ("cover.jpg", "cover.jpg"),
+        ("river.jpg", "river.jpg"),
+    ] {
+        let (cfg, content) = startup_at(&env, root.path()).expect("refresh");
+        state.refresh(&cfg, content, 2026)?;
+        let home = get(&app, "/").await;
+        assert_eq!(home.body, get(&app, "/City-Lights").await.body);
+        assert!(home.text().contains(r#"class="roll""#));
+        let image = format!("/images/City%20Lights/{expected}");
+        assert!(home.text().contains(&format!(
+            r#"property="og:image" content="https://photos.example{image}?photo="#
+        )));
+        let map = get(&app, "/sitemap").await;
+        assert!(map.text().contains(&format!(r#"src="{image}?"#)));
+        assert!(map.text().contains(r#"src="/images/featured/river.jpg?"#));
+        assert!(!map.text().contains("secret.jpg"));
+        assert_eq!(get(&app, "/_private").await.code, 404);
+        let ids: Vec<_> = map
+            .text()
+            .split("class=\"cover\" href=\"/")
+            .skip(1)
+            .map(|link| link.split_once('"').expect("link").0)
+            .collect();
+        assert_eq!(ids, ["City-Lights", "featured", "Birds", "Zoo"]);
+        fs::remove_file(city.join(filename))?;
+    }
     Ok(())
 }
 

@@ -1,5 +1,6 @@
 //! Appearance is a startup snapshot. Keep font hints, page rebuilds and form responses in sync.
 use std::{
+    collections::HashMap,
     fmt::Write as _,
     fs::File,
     io::{self, Read},
@@ -51,6 +52,68 @@ struct Settings {
     watermark_opacity: Option<u8>,
     #[serde(deserialize_with = "present")]
     protect_originals: Option<bool>,
+    galleries: Vec<GallerySettings>,
+    use_gallery_order: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GallerySettings {
+    id: String,
+    #[serde(default, deserialize_with = "present")]
+    layout: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    cover: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Gallery {
+    pub layout: Option<String>,
+    pub cover: Option<String>,
+    pub rank: usize,
+}
+
+fn galleries(entries: Vec<GallerySettings>) -> io::Result<HashMap<String, Gallery>> {
+    let mut choices = HashMap::new();
+    for (rank, mut entry) in entries.into_iter().enumerate() {
+        let id = &entry.id;
+        if id.is_empty()
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            || crate::content::reserved_gallery_id(id)
+            || choices.contains_key(id)
+        {
+            return Err(invalid("use each gallery ID from the site map only once"));
+        }
+        if let Some(layout) = entry.layout.as_deref()
+            && !matches!(
+                layout,
+                "featured" | "fauna" | "people" | "landscape" | "urban" | "film"
+            )
+        {
+            return Err(invalid("unknown gallery layout"));
+        }
+        if let Some(name) = &mut entry.cover {
+            if !crate::photos::is_image(name)
+                || name.contains(['/', '\\'])
+                || name.chars().any(char::is_control)
+            {
+                return Err(invalid("use just the photo filename for a gallery cover"));
+            }
+            // Match the canonical last segment supplied by discovery. Never open a file.
+            *name = crate::content::encode_uri_component(name);
+        }
+        choices.insert(
+            entry.id,
+            Gallery {
+                rank,
+                layout: entry.layout,
+                cover: entry.cover,
+            },
+        );
+    }
+    Ok(choices)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -141,6 +204,8 @@ pub(crate) struct Appearance {
     watermark_opacity: Option<u8>,
     protect_originals: Option<Result<bool, std::str::ParseBoolError>>,
     watermark: Option<Arc<Watermark>>,
+    pub galleries: HashMap<String, Gallery>,
+    pub use_gallery_order: bool,
 }
 
 fn invalid(reason: &str) -> io::Error {
@@ -228,6 +293,8 @@ impl Appearance {
             watermark_opacity: number("WATERMARK_OPACITY", OPACITY),
             protect_originals: setting("PROTECT_ORIGINALS").map(|s| s.to_ascii_lowercase().parse()),
             watermark: None,
+            galleries: HashMap::new(),
+            use_gallery_order: false,
         }
     }
 
@@ -295,6 +362,8 @@ impl Appearance {
                 e.column()
             ))
         })?;
+        self.galleries = galleries(file.galleries)?;
+        self.use_gallery_order = file.use_gallery_order;
         if let Some(name) = file.typography {
             self.typography
                 .get_or_insert(Typography::select(name.trim()).ok_or_else(|| {
@@ -504,6 +573,16 @@ mod tests {
             r#"{"protectOriginals":"true"}"#,
             r#"{"protectOriginals":null}"#,
             r#"{"watermark":"../private"}"#,
+            r#"{"useGalleryOrder":"true"}"#,
+            r#"{"galleries":[{"id":"film"},{"id":"film"}]}"#,
+            r#"{"galleries":[{"id":"../private"}]}"#,
+            r#"{"galleries":[{"id":"about"}]}"#,
+            r#"{"galleries":[{"id":"film","cover":"../private.png"}]}"#,
+            r#"{"galleries":[{"id":"film","cover":"assets\\private.jpg"}]}"#,
+            r#"{"galleries":[{"id":"film","cover":"private.svg"}]}"#,
+            r#"{"galleries":[{"id":"film","layout":"private"}]}"#,
+            r#"{"galleries":[{"id":"film","cover":null}]}"#,
+            r#"{"galleries":[{"id":"film","src":"private"}]}"#,
         ] {
             let mut style = Appearance::from_env(&env);
             let error = style.merge(json.as_bytes()).expect_err(json);

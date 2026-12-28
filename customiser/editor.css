@@ -19,7 +19,7 @@ ol { padding-left: 1.3rem; }
 li + li { margin-top: .6rem; }
 code { overflow-wrap: anywhere; }
 button, input, select { margin: 0; font: inherit; color: inherit; }
-button, #name, select {
+button, #name, #galleryId, select {
   background: white;
   padding: .65rem .95rem;
   border: 1px solid #bcc8c2;
@@ -120,6 +120,21 @@ label[for=name] { display: block; margin-top: 1rem; }
 #protectionHelp, #protection { overflow-wrap: anywhere; }
 #name { width: 100%; margin: .5rem 0 .85rem; }
 .group .actions button { flex: auto; font-size: .92rem; padding-inline: .6rem; }
+#organiser h3 { font-size: 1rem; margin: 1.25rem 0 0; }
+#organiser .actions, #galleryList, #covers { margin-top: .75rem; }
+#organiser label[for=galleryId] { display: block; margin-top: 1rem; }
+#organiser { overflow-wrap: anywhere; }
+#galleryId { flex: 1; min-width: 7rem; }
+#galleryList { margin-bottom: 1rem; }
+#galleryList button { width: 100%; justify-content: flex-start; text-align: left; }
+#organiser [aria-pressed=true] { background: #e4f1eb; color: var(--ink); border-color: var(--ink); }
+#organiser [aria-pressed=true]::after { content: '✓'; margin-left: auto; }
+#organiser button:disabled { opacity: .5; cursor: default; }
+#covers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+#covers button { flex-direction: column; justify-content: flex-start; padding: .3rem; font-size: .85rem; }
+#covers img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #202a28; border-radius: 5px; }
+#covers button span { max-width: 100%; }
+#currentCover { color: var(--ink); font-weight: 500; }
 #samples, #storage { margin-top: 1rem; }
 .preview {
   position: sticky;
