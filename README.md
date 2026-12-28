@@ -395,10 +395,16 @@ An empty folder, hidden entries, links, unreadable files, unsupported formats
 (including GIF and AVIF), malformed metadata or an inspection limit give exit
 `2`. Limits include 16 subfolder levels, 100,000 entries, 64 MiB per file,
 4,096 segments or chunks and one EXIF block up to 256 KiB with bounded field
-counts. The check examines container structure and common metadata. It can
-decode a WebP frame to check completeness, but it does not validate every pixel
-or search embedded thumbnails, colour profiles, arbitrary private fields or
-visible details in the picture. Exit `0` cannot guarantee privacy.
+counts. Some valid WebP exports end in zero bytes that can also indicate an
+unfinished copy. For these still photos, the offline check can decode a lossy
+VP8 frame up to 50 megapixels and 32 MiB of compressed frame data. If it
+cannot confirm the frame, the report is incomplete. Check a finished export
+outside the watched folder before moving it into Photos.
+
+The check examines container structure and common metadata. It does not
+validate every pixel or search embedded thumbnails, colour profiles, arbitrary
+private fields or visible details in the picture. Exit `0` cannot guarantee
+privacy.
 
 ### Use titles and captions from Lightroom
 
