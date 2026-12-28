@@ -153,7 +153,7 @@ impl Site<'_> {
         // A stable photo ID survives a watermark change. Give crawlers a
         // fresh URL when the appearance or protection policy changes.
         let mut path = format!("{file}?photo={id}");
-        if let Some(mark) = self.appearance.watermark_id() {
+        if let Some(mark) = self.appearance.copies().ok()?.id() {
             path.push_str("&mark=");
             path.push_str(mark);
         }

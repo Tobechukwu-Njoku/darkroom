@@ -639,6 +639,16 @@ fn galleries_naming_nothing_known_still_renders() {
 fn check_explains_how_to_keep_originals_protected() -> std::io::Result<()> {
     let dir = tempfile::tempdir()?;
     let mut check = startup_command(dir.path(), "check");
+    check.env("PROTECT_ORIGINALS", " Unmarked ");
+    assert_eq!(capture(&mut check).code, Some(0));
+    let file = dir.path().join("appearance.json");
+    std::fs::write(&file, r#"{"protectOriginals":"unmarkd"}"#)?;
+    assert_eq!(capture(&mut check).code, Some(1));
+    std::fs::write(&file, r#"{"protectOriginals":"unmarked"}"#)?;
+    check.env("PROTECT_ORIGINALS", "inherit");
+    assert_eq!(capture(&mut check).code, Some(0));
+    check.env("PROTECT_ORIGINALS", "unmarkd");
+    assert_eq!(capture(&mut check).code, Some(1));
     check.env("PROTECT_ORIGINALS", "true");
     let missing = capture(&mut check);
     assert_eq!(missing.code, Some(1));
@@ -653,6 +663,9 @@ fn check_explains_how_to_keep_originals_protected() -> std::io::Result<()> {
     assert!(broken.stderr.contains("Resize"));
     assert!(broken.stderr.contains("16 MiB decoded"));
     assert!(!broken.stderr.contains("private-pixels"));
+    check.env("PROTECT_ORIGINALS", "unmarked");
+    assert_eq!(capture(&mut check).code, Some(1));
+    check.env("PROTECT_ORIGINALS", "true");
     std::fs::write(mark, include_bytes!("../../assets/icon.png"))?;
     let ready = capture(&mut check);
     assert_eq!(ready.code, Some(0), "{}", ready.stderr);

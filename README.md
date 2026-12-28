@@ -37,7 +37,7 @@ a photo inside. Darkroom replaces the demo galleries as soon as a gallery is rea
 Before sharing, you can [check publication readiness](#check-publication-readiness).
 
 For **Unraid**, update the Darkroom image before applying the new template.
-Older images cannot start with `PROTECT_ORIGINALS=inherit`. Back up any existing
+Older images may reject `inherit` or `unmarked` for `PROTECT_ORIGINALS`. Back up any existing
 Darkroom template, then run this in the Unraid terminal.
 
 ```bash
@@ -50,8 +50,10 @@ For automatic galleries, enter `auto` by itself in **Var 17: Galleries** once.
 Then add folders without changing any more settings.
 Open **Advanced View** for more settings. The first choice in each dropdown is
 the default. For appearance settings, `inherit` uses `/config/appearance.json`, then the
-built-in default. Keep **Protect originals** on `inherit` to follow the file. Choosing
-`false` makes originals public even if the file protects them. If you want custom
+built-in default. Keep **Var 46: Protect originals** on `inherit` to follow the file.
+Choose `unmarked` to protect originals without a visible watermark, or `true`
+to require a watermark. Choosing `false` makes originals public even if the
+file protects them. If you want custom
 gallery titles or taglines, add them as extra variables. Click **Apply**.
 
 [Docker Compose](docker-compose.yml) shows two sites on loopback ports 8080 and 8081.
@@ -112,7 +114,7 @@ names stay separate. Renaming a gallery folder changes its links.
 Darkroom skips empty folders, nested folders, symlinks, reserved page names,
 common system folders and names starting with `.`, `_`, `@`, `#` or `$`.
 Keep `about/` for your profile photo. With original protection on, a gallery
-appears once it has a marked copy ready.
+appears once it has a display copy ready.
 
 ### Add a gallery introduction
 
@@ -168,7 +170,7 @@ photos/
 **Remove sensitive metadata such as GPS coordinates before upload.** Visitors can
 download the original files by default. Treat the entire photos directory as public.
 See [Watermarks and original protection](#watermarks-and-original-protection)
-to serve only marked copies.
+to serve only display copies with or without a visible watermark.
 
 By default Darkroom serves originals immediately and prepares smaller JPEG, PNG and WebP
 photos in the background as WebP and then AVIF. Requested widths are 400, 800, 1200,
@@ -182,10 +184,10 @@ Give each site a separate, writable, persistent `CACHE_DIR` outside `PHOTOS_DIR`
 Darkroom resumes from `manifest.json`. When several widths fit a tall photo to
 the same dimensions, Darkroom generates that size once per format. It removes
 existing identical copies only when it has verified the first size for the
-same photo and format. Watermarked copies and protected zoom are excluded
+same photo and format. Watermarked and protected copies are excluded
 from this deduplication.
 
-When you remove or replace a photo or change the watermark, Darkroom cleans
+When you remove or replace a photo or change the protection mode or watermark, Darkroom cleans
 up matching files from the old manifest once it can confirm the change.
 Cleanup skips unlisted files, links, temporary files and old Node caches
 whose names alone cannot prove ownership. If an encode finishes just before
@@ -194,7 +196,7 @@ the unlisted file at its exact generated destination.
 
 Look for `verified photo cache usage` in the container logs at startup and
 when the encoding queue empties with changed totals. `files` and `bytes`
-cover the current verified WebP and AVIF copies, including marked zoom.
+cover the current verified WebP and AVIF copies, including protected zoom.
 These are file lengths. The total excludes originals, the manifest, unverified
 files and filesystem overhead.
 
@@ -458,7 +460,7 @@ dark theme, Inter and the original spacing and corners for each gallery.
 before editing. The editor keeps your [watermark and protection settings](#watermarks-and-original-protection)
 when you change other options. Check **Protect originals** before replacing
 the file. Replacing or deleting it can make originals public. Keep
-`PROTECT_ORIGINALS=true` in the environment to keep protection on across
+`PROTECT_ORIGINALS=true` (marked) or `PROTECT_ORIGINALS=unmarked` in the environment to keep protection on across
 file changes. Environment settings take priority, including an explicit `false`.
 
 1. On the project's GitHub page, choose **Code → Download ZIP**. Open your
@@ -474,7 +476,10 @@ file changes. Environment settings take priority, including an explicit `false`.
    from the sample cover or your selected photos. Your gallery order, the
    available WebP previews and how the browser resizes images can change the
    result. Only the choice of Auto goes into the file.
-3. Optionally preview a sample watermark or choose your own transparent PNG.
+3. Under **Protect originals**, choose **On · Unmarked copies** to protect
+   originals without adding a mark. This hides the watermark preview and
+   keeps any watermark settings for later. For a visible mark, choose
+   **On · Watermarked copies** and preview the sample or your own PNG.
    Try a corner or the centre, then adjust size and opacity. The corner inset
    is 3% of the shorter side. Size fits the mark inside the chosen percentage
    of both dimensions. Opacity multiplies the PNG’s own opacity. Resizing and
@@ -483,7 +488,7 @@ file changes. Environment settings take priority, including an explicit `false`.
 4. Choose **Download appearance.json**. Copy that file into the folder you
    mounted at `/config` for your site. Keep the exact filename, even if the
    browser added a number. Copy any `logo.png` and your own `watermark.png`
-   separately. A missing watermark with protection on stops startup. Check
+   separately. Only watermarked protection requires a PNG at startup. Check
    the environment overrides below and restart Darkroom.
 
 The editor remembers settings when browser storage is available, including
@@ -550,7 +555,7 @@ Keep private files outside the photos folder.
 | `watermarkPosition` | `WATERMARK_POSITION` | `bottom-right` | `top-left`, `top-right`, `bottom-left`, `bottom-right` or `center` |
 | `watermarkSize` | `WATERMARK_SIZE` | 20 | 5–50 percent of the photo’s width and height, keeping the mark’s proportions |
 | `watermarkOpacity` | `WATERMARK_OPACITY` | 65 | 1–100 percent of the PNG’s own opacity |
-| `protectOriginals` | `PROTECT_ORIGINALS` | `false` | `true` to serve only marked photo copies |
+| `protectOriginals` | `PROTECT_ORIGINALS` | `false` | `false` for public originals, `true` for marked copies only, `"unmarked"` for copies without a mark |
 | `galleries` | — | `[]` | One entry per gallery ID, e.g. `[{"id":"film","layout":"urban","cover":"Dawn.jpg"}]`. Both `layout` and `cover` are optional. |
 | `useGalleryOrder` | — | `false` | `true` puts published galleries in the order listed above, followed by the rest |
 
@@ -583,6 +588,14 @@ opens without it. PNG limits are 4 MiB on disk, 4096 pixels per side and
 
 ### Watermarks and original protection
 
+**To protect originals without a visible watermark**, set
+`PROTECT_ORIGINALS=unmarked` before publishing and recreate the container.
+Or put `{"protectOriginals":"unmarked"}` in `appearance.json` and restart
+Darkroom. Leave out `watermark.png` if you like. If one is installed,
+Darkroom still validates it but omits it from every photo, including zoom.
+
+**To add a visible watermark**, follow these steps.
+
 1. Save your signature or logo as a still PNG with a transparent background.
    Crop away excess space and choose a colour that shows up on your photos.
    Put it in the config folder as `watermark.png` (in Docker, `/config/watermark.png`).
@@ -609,18 +622,22 @@ For example, this puts a slightly larger, fainter mark in the middle.
 }
 ```
 
-You can leave out `watermark.png` when protection is off. A broken or fully
-transparent mark stops startup even then. An invalid `PROTECT_ORIGINALS`
-value or a missing mark with protection enabled also stops startup.
-With protection on, a photo appears
-once a marked WebP is ready. Refresh the page after processing. Direct links,
-social previews, the site map and zoom use marked copies. Even `?original`
-returns a marked copy (up to 3840 pixels on the long side) or a 404.
+In the file, use JSON booleans for `true` and `false` and a quoted string for
+`"unmarked"`. An invalid setting, a missing PNG with `true`, or a broken or
+fully transparent PNG in any mode stops startup. With `inherit` or a blank
+environment setting, a missing file or omitted protection setting defaults
+to public originals. Set the mode in the environment to keep it across edits.
+
+**Both protection modes** wait for a re-encoded WebP before showing a photo.
+Refresh the page after processing. Galleries, About portraits, direct links,
+social previews and the site map use display copies stripped of embedded metadata.
+Even zoom and `?original` return only a display copy (up to 3840 pixels on the
+long side, never enlarged) or a 404. Smaller photos can retain their full dimensions.
 GIF and AVIF inputs, oversized files and photos that fail processing stay
 unavailable. Export them as smaller sRGB JPEG, PNG or WebP files.
 
 Keep the cache private and let only this site write to it. Never serve the
-photos folder separately. If you switch on protection or replace a mark,
+photos folder separately. If you change protection mode or replace a mark,
 purge older copies from any proxy or CDN you use. Darkroom rebuilds its own
 copies but cannot recall previous downloads, browser caches or shared previews.
 Visitors can still save or capture displayed photos. Filenames, captions and
@@ -808,7 +825,7 @@ double-click also reset the view. Changing photos, closing or resizing resets
 zoom. Browser zoom shortcuts and pinch outside the photo remain available.
 
 Zoom needs no setup. It enlarges the current picture immediately. Once you
-pause, it can request the original (a marked copy under protection) if the selected image has too
+pause, it can request the original (a display copy under protection) if the selected image has too
 few pixels for the enlarged view. It keeps the current picture until the
 higher-resolution image decodes. On touch devices or screens up to 768 CSS pixels wide,
 that extra request is limited to 12 megapixels and 8 MiB. Elsewhere the limits

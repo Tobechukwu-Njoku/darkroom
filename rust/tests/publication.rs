@@ -142,6 +142,17 @@ fn optional_contact_and_startup_protection_are_reported_offline() -> io::Result<
     assert!(out.contains(caveat) && !out.contains(protected));
     assert!(out.contains("Site settings accepted") && out.contains("0 flagged"));
 
+    let settings = root.join("config/appearance.json");
+    fs::write(&settings, r#"{"protectOriginals":"unmarked"}"#)?;
+    let out = run(root, &mut command(root), 0);
+    assert!(out.contains(protected) && out.contains("unmarked zoom copies"));
+    assert!(out.contains(caveat) && !out.contains(public));
+    assert!(out.contains("Previous downloads cannot be revoked"));
+    let mut override_mode = command(root);
+    override_mode.env("PROTECT_ORIGINALS", "true");
+    let out = run(root, &mut override_mode, 2);
+    assert!(out.contains("original protection unverified") && !out.contains(protected));
+
     fs::write(root.join("config/watermark.png"), photo(4, false))?;
     fs::write(
         root.join("config/appearance.json"),
@@ -157,6 +168,7 @@ fn optional_contact_and_startup_protection_are_reported_offline() -> io::Result<
     cmd.env("CONTACT_TO", "PRIVATE@example.invalid");
     let out = run(root, &mut cmd, 0);
     assert!(out.contains("Delivery not tested") && out.contains(protected));
+    assert!(out.contains("watermarked zoom copies"));
     assert!(out.contains(caveat) && !out.contains(public));
     assert!(!out.contains("Original protection enabled"));
     cmd.env("PROTECT_ORIGINALS", "false")

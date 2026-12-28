@@ -53,22 +53,24 @@ async function inspect(doc) {
   });
 }
 
-async function renderer(browser, json, desktop, mobile, marked) {
+async function renderer(browser, json, desktop, mobile, copies) {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'roundtrip-'));
   try {
     await fs.writeFile(path.join(cwd, 'appearance.json'), json);
     const env = { CONFIG_DIR: cwd, PORT: '0', NO_COLOR: '1', ENCODE_CONCURRENCY: '1' };
-    if (marked) {
-      const missing = spawnSync(binary, ['check'], { cwd, env, encoding: 'utf8' });
-      assert.notEqual(missing.status, 0);
-      assert.match(missing.stderr, /requires watermark.png/);
-      await fs.writeFile(path.join(cwd, 'watermark.png'), marked.png.buffer);
+    if (copies) {
+      if (copies.png) {
+        const missing = spawnSync(binary, ['check'], { cwd, env, encoding: 'utf8' });
+        assert.notEqual(missing.status, 0);
+        assert.match(missing.stderr, /requires watermark.png/);
+        await fs.writeFile(path.join(cwd, 'watermark.png'), copies.png.buffer);
+      }
       const dir = path.join(cwd, 'photos/featured');
       await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(path.join(dir, 'black.png'), marked.photo.buffer);
-      if (marked.cover) {
+      await fs.writeFile(path.join(dir, 'black.png'), copies.photo.buffer);
+      if (copies.cover) {
         env.GALLERIES = 'people,featured';
-        await fs.writeFile(path.join(dir, 'cover.png'), marked.cover.buffer);
+        await fs.writeFile(path.join(dir, 'cover.png'), copies.cover.buffer);
       }
     } else if (desktop[2].logo) await fs.copyFile(logo, path.join(cwd, 'logo.png'));
     const child = spawn(binary, [], { cwd, env, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -83,9 +85,9 @@ async function renderer(browser, json, desktop, mobile, marked) {
       }
       assert.ok(port, 'renderer did not start');
       const base = 'http://127.0.0.1:' + port;
-      if (marked) {
-        await checkMarkedCopy(browser, base, marked.cover);
-        if (marked.cover) {
+      if (copies) {
+        await checkProtectedCopy(browser, base, copies);
+        if (copies.cover) {
           const page = await browser.newPage({ javaScriptEnabled: false });
           await page.goto(base);
           assert.equal(await page.locator('.roll .ph').count(), 2);
@@ -113,9 +115,9 @@ async function renderer(browser, json, desktop, mobile, marked) {
   }
 }
 
-async function checkMarkedCopy(browser, base, cover) {
+async function checkProtectedCopy(browser, base, { cover, png }) {
   const page = await browser.newPage();
-  // Protected originals return 404 until a marked WebP is ready.
+  // Protected originals return 404 until a display WebP is ready.
   async function ready(filename) {
     const url = base + '/images/featured/' + filename + '?original';
     let response = await page.request.get(url);
@@ -141,7 +143,7 @@ async function checkMarkedCopy(browser, base, cover) {
     return [180, 130, 20].map(x => ctx.getImageData(x, 200, 1, 1).data[0]);
   }, 'data:image/webp;base64,' + (await response.body()).toString('base64'));
   // A 50% wide, half-transparent white PNG at 50% opacity over black.
-  assert.ok(Math.abs(inside - 64) < 10 && outside < 10 && corner < 10, [inside, outside, corner]);
+  assert.ok(Math.abs(inside - (png ? 64 : 0)) < 10 && outside < 10 && corner < 10, [inside, outside, corner]);
   await page.close();
 }
 
@@ -227,22 +229,23 @@ async function checkWatermark(browser, page, load) {
   const edited = { ...protectedFile, theme: 'forest' };
   assert.deepEqual(JSON.parse(await download(page, null)), edited);
   const protection = page.locator('#protectOriginals');
-  await dismissWarning(page, () => protection.press('Space'));
-  assert.ok(await protection.isChecked());
+  await dismissWarning(page, () => protection.selectOption('false'));
+  assert.equal(await protection.inputValue(), 'true');
   for (const replacement of [{ theme: 'ember' }, { protectOriginals: false }]) {
     await dismissWarning(page, () => importSettings(page, replacement));
     await page.getByText(/Import cancelled/).waitFor();
-    assert.ok(await protection.isChecked());
+    assert.equal(await protection.inputValue(), 'true');
   }
   for (const invalid of [
     { watermarkPosition: 'left' }, { watermarkSize: 4 }, { watermarkSize: 51 },
     { watermarkOpacity: 0 }, { watermarkOpacity: 101 }, { watermarkOpacity: 1.5 },
     { protectOriginals: 'true' }, { protectOriginals: null }, { protectOriginals: 1 },
+    { protectOriginals: 'false' }, { protectOriginals: 'unmarkd' }, { protectOriginals: 'inherit' },
   ]) {
     await page.locator('#notice').evaluate(message => message.replaceChildren());
     await importSettings(page, invalid);
     await page.getByText(/Could not import/).waitFor();
-    assert.ok(await protection.isChecked());
+    assert.equal(await protection.inputValue(), 'true');
   }
   assert.deepEqual(JSON.parse(await download(page, /last import failed/)), edited);
   await importSettings(page, edited);
@@ -317,6 +320,30 @@ async function checkWatermark(browser, page, load) {
   assert.deepEqual(JSON.parse(await download(page, null)), retained);
   await load();
   assert.deepEqual(JSON.parse(await download(page, null)), retained);
+  const unmarked = { ...retained, protectOriginals: 'unmarked' };
+  page.once('dialog', dialog => dialog.dismiss());
+  await importSettings(page, unmarked);
+  await page.getByText(/Import cancelled/).waitFor();
+  assert.equal(await protection.inputValue(), 'true');
+  page.once('dialog', dialog => dialog.accept());
+  await protection.selectOption('unmarked');
+  assert.ok(await page.locator('#watermarkControls').isHidden());
+  const downloadUnmarked = await download(page, null);
+  assert.deepEqual(JSON.parse(downloadUnmarked), unmarked);
+  await renderer(browser, downloadUnmarked, null, null, { photo });
+  await importSettings(page, { ...unmarked, theme: 'forest' });
+  await page.getByText(/Imported appearance/).waitFor();
+  await dismissWarning(page, () => importSettings(page, {}));
+  await page.getByText(/Import cancelled/).waitFor();
+  await dismissWarning(page, () => protection.selectOption('false'));
+  assert.equal(await protection.inputValue(), 'unmarked');
+  await page.locator('#reset').click();
+  const reloaded = await load();
+  assert.ok(await reloaded.locator('.watermark').first().isHidden());
+  assert.deepEqual(JSON.parse(await download(page, null)), unmarked);
+  await protection.selectOption('true');
+  assert.ok(await reloaded.locator('.watermark').first().isVisible());
+  assert.deepEqual(JSON.parse(await download(page, null)), retained);
   page.once('dialog', dialog => dialog.accept());
   await importSettings(page, { protectOriginals: false });
   await page.getByText(/Imported appearance/).waitFor();
@@ -389,7 +416,7 @@ async function checkOrganiser(browser, page, load) {
   }
   assert.deepEqual(JSON.parse(await download(page, /last import failed/)), expected);
   await page.locator('#reset').press('Enter');
-  assert.ok(await page.locator('#protectOriginals').isChecked());
+  assert.equal(await page.locator('#protectOriginals').inputValue(), 'true');
   assert.equal(await page.locator('#galleryList button').count(), 0);
 }
 

@@ -24,6 +24,54 @@ const LOGO: RangeInclusive<u8> = 24..=80;
 const MARK_SIZE: RangeInclusive<u8> = 5..=50;
 const OPACITY: RangeInclusive<u8> = 1..=100;
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "serde_json::Value")]
+enum Protection {
+    Off,
+    Marked,
+    Unmarked,
+}
+
+impl TryFrom<serde_json::Value> for Protection {
+    type Error = &'static str;
+
+    fn try_from(value: serde_json::Value) -> Result<Self, Self::Error> {
+        match value {
+            serde_json::Value::Bool(false) => Ok(Self::Off),
+            serde_json::Value::Bool(true) => Ok(Self::Marked),
+            serde_json::Value::String(s) if s == "unmarked" => Ok(Self::Unmarked),
+            _ => Err("expected true, false or \"unmarked\""),
+        }
+    }
+}
+
+/// One startup policy for encoding, cache identity, public URLs and fallback.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Copies {
+    #[default]
+    Plain,
+    Marked(Arc<Watermark>),
+    Unmarked,
+}
+
+impl Copies {
+    pub fn protected(&self) -> bool {
+        match self {
+            Self::Plain => false,
+            Self::Marked(mark) => mark.protect,
+            Self::Unmarked => true,
+        }
+    }
+
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::Plain => None,
+            Self::Marked(mark) => Some(&mark.id),
+            Self::Unmarked => Some("unmarked-v1"),
+        }
+    }
+}
+
 /// Omission inherits the default. An explicit null is a type error.
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
@@ -51,7 +99,7 @@ struct Settings {
     #[serde(deserialize_with = "present")]
     watermark_opacity: Option<u8>,
     #[serde(deserialize_with = "present")]
-    protect_originals: Option<bool>,
+    protect_originals: Option<Protection>,
     galleries: Vec<GallerySettings>,
     use_gallery_order: bool,
 }
@@ -202,7 +250,7 @@ pub(crate) struct Appearance {
     watermark_position: Option<Position>,
     watermark_size: Option<u8>,
     watermark_opacity: Option<u8>,
-    protect_originals: Option<Result<bool, std::str::ParseBoolError>>,
+    protect_originals: Option<Result<Protection, ()>>,
     watermark: Option<Arc<Watermark>>,
     pub galleries: HashMap<String, Gallery>,
     pub use_gallery_order: bool,
@@ -291,7 +339,12 @@ impl Appearance {
             }),
             watermark_size: number("WATERMARK_SIZE", MARK_SIZE),
             watermark_opacity: number("WATERMARK_OPACITY", OPACITY),
-            protect_originals: setting("PROTECT_ORIGINALS").map(|s| s.to_ascii_lowercase().parse()),
+            protect_originals: setting("PROTECT_ORIGINALS").map(|s| match s.to_ascii_lowercase().as_str() {
+                "false" => Ok(Protection::Off),
+                "true" => Ok(Protection::Marked),
+                "unmarked" => Ok(Protection::Unmarked),
+                _ => Err(()),
+            }),
             watermark: None,
             galleries: HashMap::new(),
             use_gallery_order: false,
@@ -318,35 +371,34 @@ impl Appearance {
                             self.watermark_position.unwrap_or_default(),
                             self.watermark_size.unwrap_or(20),
                             self.watermark_opacity.unwrap_or(65),
-                            protect,
+                            protect == Protection::Marked,
                         )
                         .map(Arc::new)
                     })
                     .transpose()
             })
             .map_err(|error| invalid(&format!("cannot use watermark.png: {error}. Use a readable, static PNG with visible artwork. Resize it to fit all limits (4 MiB file, 4096 pixels per side, 16 MiB decoded).")))?;
-        self.watermark()?;
+        self.copies()?;
         Ok(())
     }
 
-    fn protection(&self) -> io::Result<bool> {
+    fn protection(&self) -> io::Result<Protection> {
         self.protect_originals
-            .clone()
-            .unwrap_or(Ok(false))
-            .map_err(|_| invalid("PROTECT_ORIGINALS must be true, false, inherit or blank"))
+            .unwrap_or(Ok(Protection::Off))
+            .map_err(|()| {
+                invalid("PROTECT_ORIGINALS must be true, false, unmarked, inherit or blank")
+            })
     }
 
-    pub fn watermark(&self) -> io::Result<Option<Arc<Watermark>>> {
-        if self.protection()? && self.watermark.is_none() {
-            return Err(invalid(
+    pub fn copies(&self) -> io::Result<Copies> {
+        match (self.protection()?, &self.watermark) {
+            (Protection::Unmarked, _) => Ok(Copies::Unmarked),
+            (Protection::Marked, None) => Err(invalid(
                 "protectOriginals requires watermark.png. Add a visible PNG with that name to the Config folder to keep originals protected.",
-            ));
+            )),
+            (_, Some(mark)) => Ok(Copies::Marked(mark.clone())),
+            (Protection::Off, None) => Ok(Copies::Plain),
         }
-        Ok(self.watermark.clone())
-    }
-
-    pub fn watermark_id(&self) -> Option<&str> {
-        self.watermark.as_ref().map(|mark| mark.id.as_str())
     }
 
     fn merge(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -602,7 +654,7 @@ mod tests {
         let load = |env: &Env| {
             let mut style = Appearance::from_env(env);
             style.load(dir.path())?;
-            style.watermark()
+            Ok::<_, io::Error>(style.watermark)
         };
         assert!(load(&env).is_err());
         fs::write(&path, b"invalid")?;
@@ -633,6 +685,7 @@ mod tests {
             " inherit ",
             "|false|true",
             "inherit|false|true",
+            "inherit|false|true|unmarked",
         ] {
             env.set("PROTECT_ORIGINALS", invalid);
             assert!(load(&env).is_err());

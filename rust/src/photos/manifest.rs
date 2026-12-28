@@ -6,7 +6,6 @@ use std::{
     io::{self, BufReader, Read, Seek, Write},
     os::unix::fs::MetadataExt,
     path::PathBuf,
-    sync::Arc,
 };
 
 use axum::body::Bytes;
@@ -45,8 +44,9 @@ pub(super) struct Variant {
 #[serde(deny_unknown_fields)]
 pub(super) struct Photo {
     pub source: Stamp,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub watermark: Option<String>,
+    // Preserve the disk key for existing marked and plain generations.
+    #[serde(default, rename = "watermark", skip_serializing_if = "Option::is_none")]
+    pub copy_id: Option<String>,
     // Only the open original can supply this, never the on-disk cache.
     #[serde(skip)]
     pub id: String,
@@ -79,7 +79,7 @@ pub(super) fn source_key(path: &str, stamp: Stamp) -> String {
 
 impl Photo {
     fn cache_key(&self, path: &str) -> String {
-        match &self.watermark {
+        match &self.copy_id {
             Some(mark) => digest(
                 &serde_json::to_vec(&(source_key(path, self.source), mark)).expect("cache key"),
             ),
@@ -88,7 +88,7 @@ impl Photo {
     }
 
     fn same_generation(&self, other: &Self) -> bool {
-        self.source == other.source && self.watermark == other.watermark
+        self.source == other.source && self.copy_id == other.copy_id
     }
 
     pub fn landscape(&self) -> bool {
@@ -99,7 +99,7 @@ impl Photo {
     // describe exactly the same pixels. Encode the first such width only.
     pub(super) fn first_width(&self, w: u32) -> u32 {
         let size = self.fit(w);
-        if self.watermark.is_none() && size == (self.width, self.height) {
+        if self.copy_id.is_none() && size == (self.width, self.height) {
             return w; // The plain encoder never generates full-size copies.
         }
         LADDER
@@ -176,7 +176,7 @@ struct Mounts {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Library {
-    pub(super) watermark: Option<Arc<super::Watermark>>,
+    pub(super) copies: crate::appearance::Copies,
     pub(super) root: PathBuf,
     pub(super) locale: Option<String>,
     pub(super) photo_order: PhotoOrder,
@@ -194,7 +194,7 @@ pub(crate) struct Library {
 
 impl Library {
     pub(crate) fn protected(&self) -> bool {
-        self.watermark.as_ref().is_some_and(|m| m.protect)
+        self.copies.protected()
     }
 
     pub(crate) fn scan(
@@ -264,7 +264,7 @@ impl Library {
         mut probe: impl FnMut(&File) -> io::Result<Option<metadata::Dimensions>>,
     ) -> io::Result<Self> {
         let mut library = Self {
-            watermark: cfg.appearance.watermark()?,
+            copies: cfg.appearance.copies()?,
             decoded: previous.map_or_else(
                 || WebpHistory {
                     automatic: cfg.appearance.automatic(),
@@ -338,13 +338,13 @@ impl Library {
                     if previous.is_none() && library.discovered.is_multiple_of(1000) {
                         tracing::info!(discovered = library.discovered, "scanning photo folders");
                     }
-                    let mark = library.watermark.as_ref().map(|m| &m.id);
+                    let copy_id = library.copies.id();
                     let old = reusable
                         .and_then(|p| p.photos.get(&path))
-                        .filter(|p| p.watermark.as_ref() == mark);
+                        .filter(|p| p.copy_id.as_deref() == copy_id);
                     match discover(&dir, name, &path, old, writes, cfg, &mut probe) {
                         Ok(mut photo) => {
-                            photo.watermark = mark.cloned();
+                            photo.copy_id = copy_id.map(str::to_owned);
                             library.photos.insert(path, photo);
                         }
                         Err(_) => {
@@ -445,7 +445,7 @@ impl Library {
                 .filter(|old| old.same_generation(photo) && photo.width > 0)
             {
                 photo.load_variants(path, &cache, old, &self.photos[path], &mut self.decoded);
-                if photo.watermark.is_none() {
+                if photo.copy_id.is_none() {
                     photo.retire_duplicates(&mut obsolete, || self.confirmed(path));
                 }
             }
@@ -571,7 +571,7 @@ fn discover(
     }
     Ok(Photo {
         source,
-        watermark: None,
+        copy_id: None,
         id,
         width,
         height,
@@ -611,8 +611,7 @@ impl Photo {
         // Sort by width and put WebP first at a tie.
         let mut slots = BTreeMap::new();
         for variant in &self.variants {
-            let detail =
-                self.watermark.is_some() && variant.w == DETAIL && variant.format == "webp";
+            let detail = self.copy_id.is_some() && variant.w == DETAIL && variant.format == "webp";
             if !detail
                 && (!LADDER.contains(&variant.w)
                     || !matches!(variant.format.as_str(), "webp" | "avif"))
@@ -762,7 +761,7 @@ fn verify(
     }
     // Even a valid full-size WebP with matching manifest hash must not
     // reproduce the original bytes. Use the source identity for both reads.
-    if prior.watermark.is_some() && stamp.size == prior.source.size {
+    if prior.copy_id.is_some() && stamp.size == prior.source.size {
         if original_id(&mut file, prior.source)? == prior.id {
             return Err(io::ErrorKind::InvalidData.into());
         }

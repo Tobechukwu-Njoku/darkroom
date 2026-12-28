@@ -334,7 +334,7 @@ impl Photo {
         }
         tile["sources"] = self.sources(path);
         let (width, height) = if protected {
-            // The viewer's existing memory limits apply to the marked detail,
+            // The viewer's existing memory limits apply to the protected detail,
             // even when the original is far too large to load in a browser.
             let size = self.fit(DETAIL);
             if let Some(detail) = self.variants.iter().rev().find(|v| v.format == "webp")
@@ -397,7 +397,7 @@ impl Photo {
             }
             // For a source inside the largest box, the last step is the
             // original itself. A larger source still observes the height cap.
-            if self.watermark.is_none()
+            if self.copy_id.is_none()
                 && last < self.width
                 && self.fit(2400) == (self.width, self.height)
             {
@@ -629,7 +629,7 @@ mod responsive_tests {
 
     fn ladder(width: u32, webp: u32, avif: u32) -> io::Result<Photo> {
         let mut photo = Photo {
-            watermark: None,
+            copy_id: None,
             source: Stamp::read(&tempfile::tempfile()?)?,
             id: "ab".repeat(16),
             width,
