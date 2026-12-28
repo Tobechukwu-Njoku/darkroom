@@ -29,18 +29,75 @@ pub(crate) fn has_viewer(category: &Value) -> bool {
     !items(category, "photos").is_empty()
 }
 
+fn published_name(photo: &Value) -> Option<&str> {
+    if !photo["photoId"].is_string() || photo["placeholder"] == true {
+        return None;
+    }
+    text(photo, "src").split_once('?')?.0.rsplit('/').next()
+}
+
+/// Only move unambiguous published entries. Keep repeated source IDs in their
+/// original sequence so their numbered permalinks still identify the same shot.
+pub(crate) fn order_photos(category: &mut Value, appearance: &Appearance) {
+    category
+        .as_object_mut()
+        .expect("validated category")
+        .remove("coverIndex");
+    let Some(choice) = appearance.galleries.get(text(category, "id")) else {
+        return;
+    };
+    if choice.photo_order.is_empty() {
+        return;
+    }
+    let photos = items(category, "photos");
+    let mut names = std::collections::HashMap::new();
+    let mut ids = std::collections::HashMap::new();
+    for photo in photos {
+        if let Some(name) = published_name(photo) {
+            *names.entry(name).or_insert(0) += 1;
+        }
+        if let Some(id) = photo["photoId"].as_str() {
+            *ids.entry(id).or_insert(0) += 1;
+        }
+    }
+    let mut indices: Vec<_> = (0..photos.len()).collect();
+    indices.sort_by_cached_key(|&i| {
+        let photo = &photos[i];
+        published_name(photo)
+            .filter(|name| names[name] == 1 && ids[text(photo, "photoId")] == 1)
+            .and_then(|name| choice.photo_order.get(name))
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
+    // Select before sorting so automatic cover ties and colours don't change.
+    let Some(cover) = gallery_cover(category, choice.cover.as_deref()) else {
+        return;
+    };
+    let index = indices
+        .iter()
+        .map(|&i| &photos[i])
+        .position(|photo| std::ptr::eq(photo, cover))
+        .expect("gallery cover");
+    let photos = category["photos"].as_array_mut().expect("validated photos");
+    *photos = indices.into_iter().map(|i| photos[i].take()).collect();
+    category["coverIndex"] = index.into();
+}
+
 /// Prefer a unique published filename, then cover.jpg, then the best 3:2 fit.
 fn gallery_cover<'a>(category: &'a Value, choice: Option<&str>) -> Option<&'a Value> {
     let photos = items(category, "photos");
+    if let Some(index) = category["coverIndex"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+    {
+        return photos.get(index);
+    }
     let published = |photo: &Value| photo["photoId"].is_string() && photo["placeholder"] != true;
     let mut candidates = photos.iter().filter(|photo| published(photo));
     if let Some(name) = choice {
-        let mut matches = candidates.clone().filter(|photo| {
-            text(photo, "src")
-                .split_once('?')
-                .and_then(|(path, _)| path.rsplit('/').next())
-                == Some(name)
-        });
+        let mut matches = candidates
+            .clone()
+            .filter(|photo| published_name(photo) == Some(name));
         if let Some(first) = matches.next()
             && matches.all(|other| other["photoId"] == first["photoId"])
         {
@@ -628,6 +685,33 @@ mod tests {
                 appearance.palette(Some(tint)).background
             );
         }
+    }
+
+    #[test]
+    fn organiser_skips_ambiguous_and_unpublished_photo_names() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::write(
+            dir.path().join("appearance.json"),
+            r#"{"galleries":[{"id":"film","photoOrder":["x.jpg","y.jpg","z.jpg","a.jpg","b.jpg"]}]}"#,
+        )?;
+        let mut appearance = Appearance::default();
+        appearance.load(dir.path())?;
+        let mut gallery = json!({"id":"film","coverIndex":4,"photos":[
+            {"src":"images/a/first.jpg?v=1","photoId":"first"},
+            {"src":"images/a/x.jpg?v=1","photoId":"one"},
+            {"src":"images/b/x.jpg?v=2","photoId":"two"},
+            {"src":"images/a/y.jpg?v=3","photoId":"three","placeholder":true},
+            {"src":"images/a/z.jpg?v=4"},
+            {"src":"images/a/a.jpg?v=5","photoId":"repeat"},
+            {"src":"images/b/alias.jpg?v=5","photoId":"repeat"},
+            {"src":"images/a/b.jpg?v=6","photoId":"last"}
+        ]});
+        let mut expected = gallery["photos"].clone();
+        expected.as_array_mut().expect("photos").rotate_right(1);
+        order_photos(&mut gallery, &appearance);
+        assert_eq!(gallery["photos"], expected);
+        assert_eq!(gallery_cover(&gallery, None), Some(&expected[1]));
+        Ok(())
     }
 
     #[test]

@@ -276,6 +276,53 @@ async fn photo_order_keeps_curated_photos_first_and_links_stable() -> std::io::R
     Ok(())
 }
 
+#[tokio::test]
+async fn studio_photo_order_keeps_the_configured_tail_on_refresh() -> std::io::Result<()> {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("photos/film");
+    fs::create_dir_all(&dir)?;
+    let add = |name: &str, seconds| -> std::io::Result<()> {
+        let path = dir.join(name);
+        fs::write(&path, JPEG)?;
+        fs::File::open(path)?.set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+    };
+    add("a.jpg", 1)?;
+    add("b.jpg", 2)?;
+    add("c.jpg", 3)?;
+    add("雪 #1.jpg", 4)?;
+    add("d.jpg", 5)?;
+    let other = tmp.path().join("photos/urban");
+    fs::create_dir(&other)?;
+    for name in ["a.jpg", "secret.jpg"] {
+        fs::write(other.join(name), JPEG)?;
+    }
+    let config = tmp.path().join("config");
+    fs::create_dir(&config)?;
+    fs::write(
+        config.join("appearance.json"),
+        r#"{"galleries":[{"id":"film","photoOrder":["secret.jpg","a.jpg","雪 #1.jpg","B.jpg"]}]}"#,
+    )?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "film,urban")
+        .set("PHOTO_ORDER", "newest");
+    let (cfg, content) = startup_at(&env, tmp.path()).expect("site");
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    assert_eq!(
+        tile_names(&page(&state, "/film").await),
+        ["a.jpg", "%E9%9B%AA%20%231.jpg", "d.jpg", "c.jpg", "b.jpg"]
+    );
+    add("e.jpg", 6)?;
+    fs::remove_file(dir.join("雪 #1.jpg"))?;
+    state.refresh(&cfg, content, 2026)?;
+    assert_eq!(
+        tile_names(&page(&state, "/film").await),
+        ["a.jpg", "e.jpg", "d.jpg", "c.jpg", "b.jpg"]
+    );
+    Ok(())
+}
+
 fn dated(date: &[u8; 19]) -> Vec<u8> {
     let mut tiff = b"II*\0\x08\0\0\0\x01\0".to_vec();
     entry(&mut tiff, 0x8769, 4, 1, 26);

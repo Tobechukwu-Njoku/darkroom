@@ -47,7 +47,7 @@ function galleryId(value) {
     !['about', 'contact', 'thanks', 'healthz', 'sitemap', 'images', 'api', 'assets'].includes(value);
 }
 
-function coverName(value) {
+function photoName(value) {
   return typeof value === 'string' && !value.startsWith('.') &&
     !/[/\\\p{Cc}\p{Cs}]/u.test(value) && /\.(jpe?g|png|webp|avif|gif)$/i.test(value);
 }
@@ -71,9 +71,12 @@ function validate(text) {
       const seen = new Set();
       for (const gallery of value) {
         if (!galleryId(gallery?.id) || seen.has(gallery.id) ||
-            Object.keys(gallery).some(k => !['id', 'layout', 'cover'].includes(k)) ||
+            Object.keys(gallery).some(k => !['id', 'layout', 'cover', 'photoOrder'].includes(k)) ||
             ('layout' in gallery && !layouts.includes(gallery.layout)) ||
-            ('cover' in gallery && !coverName(gallery.cover))) throw new Error();
+            ('cover' in gallery && !photoName(gallery.cover))) throw new Error();
+        const names = gallery.photoOrder;
+        if (names !== undefined && (!Array.isArray(names) || !names.every(photoName) ||
+            new Set(names).size !== names.length)) throw new Error();
         fields += Object.keys(gallery).length;
         seen.add(gallery.id);
       }
@@ -360,7 +363,7 @@ byId('download').onclick = () => {
   let file = new Blob([JSON.stringify(settings, null, 2) + '\n'], { type: 'application/json' });
   if (file.size > maxBytes) file = new Blob([JSON.stringify(settings)], { type: 'application/json' });
   if (file.size > maxBytes) {
-    notice('Your settings exceed 16 KiB. Remove a few gallery entries before downloading.', true);
+    notice('Your settings exceed 16 KiB. Shorten a photo order or remove a gallery entry before downloading.', true);
     return;
   }
   const warning = [

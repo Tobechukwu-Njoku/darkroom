@@ -255,7 +255,7 @@ impl AppState {
         let mut photos = Library::default();
         if let Some(cfg) = cfg {
             photos = Library::scan(cfg, None, None)?;
-            content = Self::render_content(cfg, &photos, Some(content))?;
+            content = Self::render_content(cfg, &cfg.appearance, &photos, Some(content))?;
             icon = icons.load(&cfg.config_dir.join("favicon.png"), &icon);
         }
         Ok(Self {
@@ -317,6 +317,7 @@ impl AppState {
 
     fn render_content(
         cfg: &Config,
+        appearance: &Appearance,
         photos: &Library,
         supplied: Option<Content>,
     ) -> io::Result<Content> {
@@ -337,6 +338,14 @@ impl AppState {
             &content.folders,
             cfg.show_gallery_intros,
         );
+        // All consumers (including share and enquiry indices) see the same final sequence.
+        for category in content.model["categories"]
+            .as_array_mut()
+            .expect("validated categories")
+        {
+            crate::templates::order_photos(category, appearance);
+            photos::label_positions(category);
+        }
         Ok(content)
     }
 
@@ -349,7 +358,7 @@ impl AppState {
     ) -> io::Result<()> {
         let current = self.pages.load_full();
         let photos = Library::scan(cfg, Some(&current.photos), writes)?;
-        let content = Self::render_content(cfg, &photos, content)?;
+        let content = Self::render_content(cfg, &current.appearance, &photos, content)?;
         let icon = self
             .icons
             .load(&cfg.config_dir.join("favicon.png"), &current.icon);

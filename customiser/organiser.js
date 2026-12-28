@@ -116,33 +116,118 @@ byId('clearCover').onclick = () => {
   byId('chooseCovers').focus();
 };
 
+const covers = byId('covers');
+const useOrder = byId('usePhotoOrder');
+const clearOrder = byId('clearPhotoOrder');
+const orderStatus = byId('orderStatus');
+
+clearOrder.onclick = () => {
+  delete activeGallery.photoOrder;
+  showImages();
+  save();
+  byId('chooseCovers').focus();
+};
+
+// Keep imported choices even when this selection contains only some of
+// their thumbnails. The picker order is just a preview until explicitly saved.
+function photoSequence() {
+  const local = new Map();
+  if (photos !== samples) {
+    for (const photo of photos) local.set(photo.name, photo);
+  }
+  const names = new Set([...(activeGallery.photoOrder ?? []), ...local.keys()]);
+  return [...names].map(name => local.get(name) ?? { name });
+}
+
+function saveOrder(names) {
+  activeGallery.photoOrder = names;
+  showImages();
+  save();
+}
+
+useOrder.onclick = () => {
+  saveOrder(photoSequence().map(photo => photo.name));
+  clearOrder.focus();
+};
+
 function showCovers() {
-  const covers = byId('covers');
   covers.replaceChildren();
-  if (!activeGallery) return;
+  if (!activeGallery) return photos;
   const chosen = activeGallery.cover;
   byId('currentCover').textContent = chosen ? 'Selected · ' + chosen : 'Default cover';
   byId('clearCover').disabled = !chosen;
-  for (const [index, photo] of photos.entries()) {
-    if (!photo.name) continue;
+  const sequence = photoSequence();
+  const saved = activeGallery.photoOrder?.length ?? 0;
+  useOrder.disabled = sequence.length === saved;
+  clearOrder.disabled = !saved;
+  orderStatus.textContent = saved ? saved + ' in custom order.' : 'Using site order.';
+  if (sequence.length > saved) orderStatus.textContent += ' New selections are preview only until you move a photo or choose Use this order.';
+
+  function movePhoto(from, to) {
+    if (from === to) return;
+    const names = sequence.map(photo => photo.name);
+    names.splice(to, 0, ...names.splice(from, 1));
+    saveOrder(names);
+    orderStatus.textContent = names[to] + ' · ' + (to + 1) + ' of ' + names.length;
+    // Keep keyboard focus with the photo, even at the ends of the list.
+    const forward = to === 0 || (to > from && to < names.length - 1);
+    const control = covers.children[to].querySelector(forward ? '.down' : '.up');
+    control.focus();
+    control.scrollIntoView({ block: 'nearest' });
+  }
+
+  let dragging;
+  for (const [index, photo] of sequence.entries()) {
+    const row = document.createElement('li');
+    row.draggable = true;
+    row.ondragstart = event => {
+      dragging = index;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', String(index));
+    };
+    row.ondragover = event => {
+      if (dragging === undefined || dragging === index) return;
+      event.preventDefault();
+      row.classList.add('target');
+    };
+    row.ondragleave = () => row.classList.remove('target');
+    row.ondragend = () => {
+      dragging = undefined;
+      covers.querySelectorAll('.target').forEach(item => item.classList.remove('target'));
+    };
+    row.ondrop = event => {
+      event.preventDefault();
+      if (dragging !== undefined) movePhoto(dragging, index);
+    };
     const button = document.createElement('button');
-    const thumbnail = new Image();
-    thumbnail.src = photo.src;
-    thumbnail.alt = '';
+    button.className = 'cover';
+    button.setAttribute('aria-label', 'Use ' + photo.name + ' as cover');
+    if (photo.image) button.append(photo.image);
     const label = document.createElement('span');
     label.textContent = photo.name;
-    button.append(thumbnail, label);
-    button.disabled = !coverName(photo.name);
+    button.append(label);
     button.setAttribute('aria-pressed', chosen === photo.name);
     button.onclick = () => {
       activeGallery.cover = photo.name;
       showCovers();
       save();
-      covers.children[index].focus();
+      covers.children[index].querySelector('.cover').focus();
     };
-    covers.append(button);
+    row.append(button);
+    for (const [direction, offset, arrow] of [['up', -1, '↑'], ['down', 1, '↓']]) {
+      const control = document.createElement('button');
+      control.className = direction;
+      control.textContent = arrow;
+      control.setAttribute('aria-label', 'Move ' + photo.name + ' ' + direction);
+      const target = index + offset;
+      control.disabled = !sequence[target];
+      control.onclick = () => movePhoto(index, target);
+      row.append(control);
+    }
+    covers.append(row);
   }
   updatePalette();
+  return photos === samples ? samples : sequence.filter(photo => photo.src).slice(0, 3);
 }
 
 openOrganiser();

@@ -189,11 +189,13 @@ photos/
 - To choose a gallery cover, [pick a thumbnail offline](#organise-galleries)
   or name a photo `cover.jpg` before uploading it. A thumbnail choice takes priority.
   Any supported image format works, including `Cover.PNG`. The first published
-  match in gallery order wins and stays in its usual place in the gallery.
+  match in the default gallery order wins. Choosing a cover leaves the
+  photo sequence alone.
   The site map (`/sitemap`), gallery link previews and automatic colour theme
   use the same cover. Without a match, Darkroom picks the landscape photo
-  closest to 3:2, breaking ties in gallery order, or the first photo if
-  there are no landscapes. Only the preview is cropped.
+  closest to 3:2, breaking ties in the default gallery order, or the first
+  photo if there are no landscapes. A custom photo order keeps that cover.
+  Only the preview is cropped.
 - Add a layout flag to the file name, before the extension:
   - `--full` (Featured): give a photo its own row, sized to fit the screen
   - `--isolate` (Urban): set apart on its own with breathing room
@@ -284,7 +286,9 @@ choose **Var 48: Photo order** in Unraid's advanced settings or set
   Photos with missing, invalid or unreadable dates come last in filename order.
 
 Ties use filename order. This sorts folder photos within each gallery.
-Explicitly listed photos stay first in their chosen order. Sorting works with
+Photos listed in `content.json` come before those folder photos. To put
+specific pictures ahead of both, [arrange them in Studio](#organise-galleries).
+Sorting works with
 `SHOW_EXIF` off and adds no dates to the page. Downloadable originals still
 contain their embedded metadata.
 
@@ -580,6 +584,7 @@ file changes. Environment settings take priority, including an explicit `false`.
    Keep it beside the `customiser`, `assets` and `rust` folders. Studio
    runs in a browser with JavaScript enabled, without a server or a build.
 2. In **Site**, enter a public name and slogan if you want to change them.
+   A `name` or `slogan` in `content.json` overrides its Unraid value.
    In **Galleries**, keep your current settings, pick built-in folders or
    choose [automatic discovery](#automatic-galleries). Review everything in
    Photos before enabling discovery. A `categories` list in `content.json`
@@ -617,7 +622,7 @@ file changes. Environment settings take priority, including an explicit `false`.
 
 Studio keeps changes only in this tab. **Export before refreshing or closing.**
 Use **Import** to reopen your downloaded file, including gallery IDs and
-chosen cover filenames. Unraid values are separate and stay unchanged on
+cover filenames and photo orders. Unraid values are separate and stay unchanged on
 import. Preview images and the trial name are never exported. Studio
 doesn't access browser storage, including settings saved by older versions.
 A failed import leaves the previous settings in place. Fix the file and import
@@ -634,23 +639,36 @@ Nothing is uploaded.
    The editor keeps only the ID and never visits the link.
 2. Add the galleries you want to arrange. Select one and use **Move up**
    or **Move down**. This turns on **Show these galleries first**. The
-   first available one becomes your home page. All others, including new
-   folders, follow in their usual order. Leave the box off to keep the
+   first available one becomes your home page by default. In covers mode
+   with multiple galleries, it becomes the first card. All others, including
+   new folders, follow in their usual order. Leave the box off to keep the
    order from your site. **Remove** clears that gallery’s settings only.
 3. Choose a **Layout** and compare **Desktop** and **Mobile**. **Site default**
    keeps the existing layout. The preview uses sample titles and up to
    three photos. Your published titles, curated layouts, captions, file
    flags and the rest of the gallery can change how rows fit.
-4. For a cover, choose up to three local photos from that gallery and
-   select a thumbnail. Keep the exact filename, including capitals. You
-   can choose a different batch to try more photos. **Use default** clears
-   your pick. After changing galleries or reopening the file, choose the
-   photos again to see their thumbnails.
-5. Check **Protect originals**, download `appearance.json`, copy it to
+4. Click **Choose photos** and select local files from this gallery. Keep
+   the exact filenames, including capitals. To pick a cover, select its
+   thumbnail. **Use default cover** clears that choice.
+5. To put some photos first, choose just those files. Drag a row onto
+   another position, tap the arrows or focus an arrow and press Enter or
+   Space. Moving a photo saves the entire list in the editor. **Use this
+   order** saves it without moving anything. The preview shows the first
+   three selected photos in that order. The site puts all remaining photos,
+   including new arrivals, after them in their [usual order](#photo-order).
+   You can arrange photos with **Show these galleries first** turned off.
+6. After switching galleries or importing a file, choose the photos again
+   to restore their thumbnails. Previously ordered filenames stay on the
+   list even if you choose only some of them. **Clear order** restores the
+   site's usual order and keeps your cover. To start a shorter list, clear
+   the order and choose a new selection.
+7. Check **Protect originals**, download `appearance.json`, copy it to
    your config folder and restart Darkroom. Leave `content.json` and your
-   Unraid settings in place. Check the order and covers on your site map.
+   Unraid settings in place. Check each gallery and the covers on your site map.
 
-Only published galleries and their existing photos can match. If the chosen
+Only published galleries and their existing photos can match. A photo order
+skips missing names, ambiguous filenames and repeated uses of the same file.
+Those repeated photos keep their relative order and share links. If the chosen
 photo is missing or two different photos in a curated gallery share its
 filename, Darkroom tries `cover.jpg`, then the automatic cover. This never moves,
 renames or uploads photos. The organiser does not control access to files.
@@ -682,7 +700,7 @@ Keep private files outside the photos folder.
 | `watermarkSize` | `WATERMARK_SIZE` | 20 | 5–50 percent of the photo’s width and height, keeping the mark’s proportions |
 | `watermarkOpacity` | `WATERMARK_OPACITY` | 65 | 1–100 percent of the PNG’s own opacity |
 | `protectOriginals` | `PROTECT_ORIGINALS` | `false` | `false` for public originals, `true` for marked copies only, `"unmarked"` for copies without a mark |
-| `galleries` | — | `[]` | One entry per gallery ID, e.g. `[{"id":"film","layout":"urban","cover":"Dawn.jpg"}]`. Both `layout` and `cover` are optional. |
+| `galleries` | — | `[]` | One entry per gallery ID, e.g. `[{"id":"film","layout":"urban","cover":"Dawn.jpg","photoOrder":["Sunset.jpg","Dawn.jpg"]}]`. Only `id` is required. Use each filename once in `photoOrder`, without a folder path. |
 | `useGalleryOrder` | — | `false` | `true` puts published galleries in the order listed above, followed by the rest |
 
 Darkroom reduces large names and logos on narrow screens. Each appearance
