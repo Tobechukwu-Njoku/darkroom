@@ -10,7 +10,7 @@ for (const name of layouts) {
 }
 
 function openOrganiser() {
-  byId('organiser').querySelector('details').open = Boolean(settings.galleries?.length);
+  byId('organiser').open = Boolean(settings.galleries?.length);
   selectGallery(settings.galleries?.[0]);
 }
 
