@@ -59,9 +59,15 @@ git() {
   esac
 }
 """
-        for ref, version in [(MAIN, "sha-0123456"), ("refs/tags/v1.2.3", "1.2.3"),
-                             ("refs/tags/v1.2.3-rc.1", "1.2.3-rc.1"),
-                             ("refs/tags/vprivate", "sha-0123456")]:
+        valid = ("1.2.3", "0.0.0", "1.2.3-rc.1", "1.2.3+001",
+                 "10.20.30-0.01a.x-y+linux.007")
+        invalid = ("private", "01.2.3", "1.02.3", "1.2.03", "1.2.3-01",
+                   "1.2.3-rc.00+001", "1.2.3-+build", "1.2.3+one+two",
+                   "1.2.3-rc_1", "1.2.3+build..2")
+        cases = [(MAIN, "sha-0123456"), ("refs/heads/v1.2.3", "sha-0123456")]
+        cases.extend(("refs/tags/v" + tag, tag) for tag in valid)
+        cases.extend(("refs/tags/v" + tag, "sha-0123456") for tag in invalid)
+        for ref, version in cases:
             with self.subTest(ref=ref):
                 output = subprocess.check_output(
                     ["bash", "-ec", stubs + script], text=True,
