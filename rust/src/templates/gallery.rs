@@ -132,6 +132,7 @@ impl<'a> Photo<'a> {
         let attr = sizes_attr(&sizes);
         self.sizes.set(sizes).expect("one tile per photo");
         let alt = text(self.data, "alt");
+        let contextual = self.data["contextualAlt"] == true;
         let caption = text(self.data, "caption");
         let image = self.metadata.is_some();
         html! {
@@ -140,8 +141,15 @@ impl<'a> Photo<'a> {
                 itemtype=[image.then_some("https://schema.org/ImageObject")] {
                 @if let Some(metadata) = &self.metadata { (metadata) }
                 a.frame id={"tile-" (self.n)} href={"#" (&self.id)}
-                    aria-label={@if self.panorama { "View full panorama " } @else { "View photo " }
-                        (self.n) @if !alt.is_empty() { ", " (alt) }} {
+                    aria-label={
+                        @if contextual {
+                            @if self.panorama { "View full panorama, " } @else { "View " }
+                            (alt)
+                        } @else {
+                            @if self.panorama { "View full panorama " } @else { "View photo " }
+                            (self.n) @if !alt.is_empty() { ", " (alt) }
+                        }
+                    } {
                     (picture(self.data, &attr, &html! {
                         img loading=(loading) src=(&self.src) alt=(alt) width=(self.data["w"]) height=(self.data["h"]);
                     }))
@@ -174,6 +182,15 @@ impl<'a> Photo<'a> {
     fn shot(&self, gallery: &str, photos: &[Self], enquiry: Option<&str>) -> Html {
         let count = photos.len();
         let n = self.n;
+        let position = format!("Photo {n} of {count}");
+        // Focus lands on the group. Keep its position on the image for
+        // favourites, but announce the contextual label only on the group.
+        let contextual = self.data["contextualAlt"] == true;
+        let (group, alt) = if contextual {
+            (text(self.data, "alt"), position.as_str())
+        } else {
+            (position.as_str(), text(self.data, "alt"))
+        };
         let prev = &photos[if n == 1 { count - 1 } else { n - 2 }];
         let next = &photos[n % count];
         let caption = text(self.data, "caption");
@@ -206,20 +223,21 @@ impl<'a> Photo<'a> {
             }
         });
         html! {
-            div.shot id=(&self.id) tabindex="-1" role="group" aria-label={"Photo " (n) " of " (count)} style={"--r:" (ratio)} {
+            div.shot id=(&self.id) tabindex="-1" role="group" aria-label=(group) style={"--r:" (ratio)} {
                 span.shot-alias id={"shot-" (n)} tabindex="-1" {}
                 a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" {
                     span.backdrop {}
                 }
                 (picture(self.data, &viewer, &html! {
-                    img loading="lazy" fetchpriority="low" style=[detail] data-zoom=[zoom] src=(&self.src) alt=(text(self.data,"alt"));
+                    img loading="lazy" fetchpriority="low" style=[detail] data-zoom=[zoom] src=(&self.src) alt=(alt)
+                        aria-hidden=[contextual.then_some("true")];
                 }))
                 div.controls {
                     @if count > 1 {
                         a.prev href={"#" (&prev.id)} aria-label="Previous photograph" { (chevron()) }
                     }
                     div.legend {
-                        span { (n) " / " (count) }
+                        span aria-hidden=[contextual.then_some("true")] { (n) " / " (count) }
                         @if !caption.is_empty() || !description.is_empty() || !settings.is_empty() {
                             p tabindex=[(!caption.is_empty() || !description.is_empty()).then_some("0")] {
                                 (caption)

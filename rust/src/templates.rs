@@ -412,7 +412,7 @@ impl<'a> Site<'a> {
                 input type="hidden" name=(if multiple { "favourite" } else { "photo" }) value=(key);
                 a.enquiry href=(&photo.link) {
                     (picture(data, "80px", &html! {
-                        img src=(original(data, "src")) alt=(text(data, "alt"));
+                        img src=(original(data, "src")) alt=(if data["contextualAlt"] == true { "" } else { text(data, "alt") });
                     }))
                     span { (text(gallery, "title")) " · Photo " (photo.index + 1) }
                 }

@@ -410,7 +410,7 @@ async fn iptc_only_and_authored_fields_and_malformed_packets() -> std::io::Resul
         fs::write(dir.join(name), [&JPEG[..2], data, &JPEG[2..]].concat())
     };
     write("1.jpg", &private)?;
-    write("2.jpg", &legacy)?;
+    write("IMG_1234.jpg", &legacy)?;
     write(
         "3.jpg",
         &[legacy.clone(), xmp("<d:title>New</d:title>")].concat(),
@@ -478,7 +478,8 @@ async fn viewer_exif_browsers() -> std::io::Result<()> {
     )?;
     let urban = tmp.path().join("photos/urban");
     fs::create_dir_all(&urban)?;
-    for n in 1..=6 {
+    fs::write(urban.join("01-IMG_1234.jpg"), JPEG)?;
+    for n in 2..=6 {
         fs::write(urban.join(format!("{n}.jpg")), JPEG)?;
     }
     let mut env = Env::empty();

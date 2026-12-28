@@ -193,6 +193,7 @@ impl Library {
                 fields.remove("viewerDescription");
                 fields.remove("tint");
                 fields.remove("namedCover");
+                fields.remove("contextualAlt");
             }
             photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
                 ImageRoute::Other => true,
@@ -236,6 +237,7 @@ impl Library {
                 photos.retain(|photo| photo["placeholder"] != true);
                 photos.extend(found);
             }
+            label_positions(category);
             let fields = category.as_object_mut().expect("validated category");
             fields.remove("folderIntroduction");
             if show_gallery_intros
@@ -316,7 +318,13 @@ impl Photo {
                 tile["viewerDescription"] = json!(description);
             }
         }
-        tile["alt"] = json!(authored.or_else(|| alt(tile)).unwrap_or(fallback));
+        if let Some(text) = authored.or_else(|| alt(tile)) {
+            tile["alt"] = Value::String(text);
+        } else if !fallback.chars().any(char::is_alphanumeric) || camera_name(&fallback) {
+            tile["contextualAlt"] = json!(true);
+        } else {
+            tile["alt"] = Value::String(fallback);
+        }
     }
 
     fn version_query(&self, path: &str) -> String {
@@ -413,6 +421,44 @@ impl Photo {
     }
 }
 
+// Only the final list accounts for unavailable files, curated positions
+// and the removal of stand-ins.
+fn label_positions(category: &mut Value) {
+    let title = category["title"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let photos = category["photos"].as_array_mut().expect("validated photos");
+    let count = photos.len();
+    for (index, photo) in photos.iter_mut().enumerate() {
+        if photo["contextualAlt"] == true {
+            let mut label = format!("Photo {} of {count}", index + 1);
+            if !title.is_empty() {
+                label.push_str(" in ");
+                label.push_str(&title);
+            }
+            photo["alt"] = Value::String(label);
+        }
+    }
+}
+
+// Match a complete camera counter with optional numeric export suffixes.
+// A subject before or after the counter is still useful to the reader.
+fn camera_name(subject: &str) -> bool {
+    let lower = subject.to_ascii_lowercase();
+    ["dscf", "dscn", "dsc", "img"].iter().any(|prefix| {
+        let Some(rest) = lower.strip_prefix(prefix) else {
+            return false;
+        };
+        let mut parts = rest.split([' ', '.']).filter(|s| !s.is_empty());
+        parts
+            .next()
+            .is_some_and(|s| s.len() >= 4 && s.bytes().all(|b| b.is_ascii_digit()))
+            && parts.all(|s| s.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
 // Strip flags for both kinds of photo. Only auto-discovered tiles inherit
 // layout flags from the filename, curated layouts remain editor-controlled.
 fn filename_alt(name: &str, mut tile: Option<&mut Value>) -> String {
@@ -451,7 +497,7 @@ fn filename_alt(name: &str, mut tile: Option<&mut Value>) -> String {
         });
     let mut chars = subject.chars();
     let Some(first) = chars.next() else {
-        return "Photograph".to_owned();
+        return String::new();
     };
     first.to_uppercase().chain(chars).collect()
 }
@@ -611,10 +657,32 @@ mod tests {
             ("01-red-fox-in-winter.jpg", "Red fox in winter"),
             ("2_été  à_Paris--full.JPG", "Été à Paris"),
             ("5th-avenue.jpg", "5th avenue"),
+            ("02-st. John's, dawn.jpg", "St. John's, dawn"),
             ("42.png", "42"),
-            ("---.jpg", "Photograph"),
+            ("---.jpg", ""),
         ] {
             assert_eq!(filename_alt(file, None), expected);
+        }
+    }
+
+    #[test]
+    fn only_plain_camera_counters_lose_their_filename_label() {
+        for file in [
+            "DSC00477.jpg",
+            "_DSC7168-2.jpg",
+            "01-IMG_1234--full.jpg",
+            "dscf.1234.JPG",
+        ] {
+            assert!(camera_name(&filename_alt(file, None)), "{file}");
+        }
+        for file in [
+            "IMG_1234-sunrise.jpg",
+            "DSCovers.jpg",
+            "IMG_7.jpg",
+            "St. John's, dawn.jpg",
+            "42.jpg",
+        ] {
+            assert!(!camera_name(&filename_alt(file, None)), "{file}");
         }
     }
 }
