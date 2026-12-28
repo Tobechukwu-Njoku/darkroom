@@ -1,0 +1,102 @@
+'use strict';
+
+// Site setup is separate from the appearance file. Never infer publication
+// choices from the organiser, sample galleries or a previous download.
+const publishing = byId('publishing');
+const folders = layouts.map(id => {
+  const label = document.createElement('label');
+  label.className = 'sample';
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.autocomplete = 'off';
+  input.value = id;
+  input.onchange = showImages;
+  label.append(input, id);
+  byId('folders').append(label);
+  return input;
+});
+
+function selectedFolders() {
+  return publishing.value === 'builtins'
+    ? folders.filter(input => input.checked).map(input => input.value)
+    : [];
+}
+
+function showPublishing() {
+  byId('discovery').hidden = publishing.value !== 'auto';
+  byId('builtInChoices').hidden = publishing.value !== 'builtins';
+}
+publishing.onchange = () => {
+  showPublishing();
+  showImages();
+};
+byId('siteName').oninput = render;
+byId('siteSlogan').oninput = render;
+
+function showUnraid() {
+  const output = byId('unraid');
+  output.replaceChildren();
+  function field(label, key, value) {
+    if (!value) return;
+    const caption = document.createElement('label');
+    caption.htmlFor = key;
+    caption.textContent = label + ' · ' + key;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.readOnly = true;
+    input.id = key;
+    input.value = value;
+    input.onfocus = input.onclick = () => input.select();
+    output.append(caption, input);
+  }
+  field('Var 01: Name', 'SITE_NAME', byId('siteName').value.trim());
+  field('Var 02: Slogan', 'SITE_SLOGAN', byId('siteSlogan').value.trim());
+  if (publishing.value === 'auto') {
+    field('Var 17: Galleries', 'GALLERIES', 'auto');
+  } else if (publishing.value === 'builtins') {
+    const selected = selectedFolders();
+    field('Var 17: Galleries', 'GALLERIES', selected.join(','));
+    if (!selected.length) {
+      const warning = document.createElement('p');
+      warning.textContent = 'No gallery value to copy. Return to Galleries and choose at least one folder.';
+      output.append(warning);
+    }
+  }
+  if (!output.childElementCount) output.textContent = 'No Unraid changes to copy.';
+}
+
+function resetSetup() {
+  for (const id of ['siteName', 'siteSlogan', 'name']) byId(id).value = '';
+  publishing.value = '';
+  showPublishing();
+  for (const folder of folders) folder.checked = false;
+  showUnraid();
+}
+
+const steps = [...byId('steps').querySelectorAll('button')];
+let current = 0;
+function goToStep(index) {
+  current = index;
+  for (const [i, step] of steps.entries()) {
+    const panel = byId(step.getAttribute('aria-controls'));
+    panel.hidden = i !== index;
+    if (panel.hidden) step.removeAttribute('aria-current');
+    else step.setAttribute('aria-current', 'step');
+  }
+  byId('back').hidden = index === 0;
+  const next = steps[index + 1];
+  byId('next').hidden = !next;
+  if (next) byId('next').textContent = 'Next · ' + next.textContent + ' →';
+  else showUnraid();
+  byId('downloadStatus').textContent = '';
+  render();
+  document.querySelector('.group:not([hidden]) h2').focus({ preventScroll: true });
+  byId('steps').scrollIntoView({ block: 'start' });
+}
+
+for (const [index, step] of steps.entries()) step.onclick = () => goToStep(index);
+byId('back').onclick = () => goToStep(current - 1);
+byId('next').onclick = () => goToStep(current + 1);
+byId('goExport').onclick = () => goToStep(steps.length - 1);
+byId('next').textContent = 'Next · ' + steps[1].textContent + ' →';

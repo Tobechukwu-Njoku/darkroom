@@ -34,6 +34,8 @@ docker run -d --name portfolio -p 127.0.0.1:8080:8080 \
 
 Open http://localhost:8080. Create a folder such as `photos/Wildlife` and put
 a photo inside. Darkroom replaces the demo galleries as soon as a gallery is ready.
+For guided setup and a local preview, try [Darkroom Studio](#preview-changes-offline).
+You can keep publishing from folders without it.
 Before sharing, you can [check publication readiness](#check-publication-readiness).
 
 For **Unraid**, update the Darkroom image before applying the new template.
@@ -531,6 +533,10 @@ dark theme, Inter and the original spacing and corners for each gallery.
 
 ### Preview changes offline
 
+**Darkroom Studio** is an optional offline editor. It gives you an appearance
+file and separate values to copy into Unraid. It can't read or change a running
+site. Visitors never load Studio.
+
 **Already have an appearance file?** Import your current `appearance.json`
 before editing. The editor keeps your [watermark and protection settings](#watermarks-and-original-protection)
 when you change other options. Check **Protect originals** before replacing
@@ -541,17 +547,23 @@ file changes. Environment settings take priority, including an explicit `false`.
 1. On the project's GitHub page, choose **Code → Download ZIP**. Open your
    Downloads folder and extract the whole ZIP (on Windows, choose **Extract
    All**). Open the extracted folder and double-click **appearance.html**.
-   Keep it beside the `customiser`, `assets` and `rust` folders. The editor
+   Keep it beside the `customiser`, `assets` and `rust` folders. Studio
    runs in a browser with JavaScript enabled, without a server or a build.
-2. Pick a font pair and a theme. Switch between Desktop and Mobile and scroll
-   the sample Featured gallery, or [organise your galleries](#organise-galleries).
-   Move a slider for a fixed size, or choose
-   **Default** to leave that setting out. Try your own name, photos or a logo
-   in **Preview only**. They stay in the tab. **Auto** estimates the colours
+2. In **Site**, enter a public name and slogan if you want to change them.
+   In **Galleries**, keep your current settings, pick built-in folders or
+   choose [automatic discovery](#automatic-galleries). Review everything in
+   Photos before enabling discovery. A `categories` list in `content.json`
+   takes priority. You can also [organise your galleries](#organise-galleries)
+   independently of which ones you publish.
+3. In **Style**, pick a font pair and a theme. Switch between Desktop and
+   Mobile and scroll the sample gallery. Move a slider for a fixed size,
+   or choose **Default** to leave that setting out. Try another name, photos
+   or a logo in **Preview only**. The trial name appears only in Style.
+   **Auto** estimates the colours
    from the sample cover or your selected photos. Your gallery order, the
    available WebP previews and how the browser resizes images can change the
    result. Only the choice of Auto goes into the file.
-3. Under **Protect originals**, choose **On · Unmarked copies** to protect
+4. In **Protect**, choose **On · Unmarked copies** to protect
    originals without adding a mark. This hides the watermark preview and
    keeps any watermark settings for later. For a visible mark, choose
    **On · Watermarked copies** and preview the sample or your own PNG.
@@ -560,24 +572,33 @@ file changes. Environment settings take priority, including an explicit `false`.
    of both dimensions. Opacity multiplies the PNG’s own opacity. Resizing and
    rounding can vary slightly between the browser and generated copies.
    Showing or hiding the preview affects only this tab.
-4. Choose **Download appearance.json**. Copy that file into the folder you
-   mounted at `/config` for your site. Keep the exact filename, even if the
-   browser added a number. Copy any `logo.png` and your own `watermark.png`
-   separately. Only watermarked protection requires a PNG at startup. Check
-   the environment overrides below and restart Darkroom.
+5. In **Export**, review protection and choose **Download appearance.json**
+   if you changed the appearance or organiser. Back up the current file.
+   Copy the download to the folder mounted at `/config` (**Path 03: Config**).
+   Keep the exact filename, even if the browser added a number. Copy any
+   `logo.png` and your own `watermark.png` separately. Only watermarked
+   protection requires a PNG at startup.
+6. In Unraid, open **Docker → Darkroom → Edit**. Copy each value shown in
+   Studio into the matching field for Name (`SITE_NAME`), Slogan (`SITE_SLOGAN`)
+   or Galleries (`GALLERIES`). Blank details and unchanged gallery selection
+   produce no value. To remove a slogan, clear it directly in Unraid.
+   Check the [environment overrides](#set-up-the-file-by-hand) and click
+   **Apply**. For file changes alone, restart Darkroom.
 
-The editor remembers settings when browser storage is available, including
-gallery IDs and chosen cover filenames. Your photographer name and images
-stay in the tab. Keep your download and use **Import** to reopen it.
+Studio keeps changes only in this tab. **Export before refreshing or closing.**
+Use **Import** to reopen your downloaded file, including gallery IDs and
+chosen cover filenames. Unraid values are separate and stay unchanged on
+import. Preview images and the trial name are never exported. Studio
+doesn't access browser storage, including settings saved by older versions.
 A failed import leaves the previous settings in place. Fix the file and import
-again before replacing it. **Reset** clears preview images and restores defaults,
+again before replacing it. **Reset** clears Unraid drafts and previews,
 keeping protection and watermark settings if **Protect originals** is on.
-Nothing is uploaded. Visitors never load the editor.
+Nothing is uploaded.
 
 ### Organise galleries
 
 1. Open **appearance.html** and import your current `appearance.json` if you
-   have one. Expand **Organise galleries**. On your site's **Site map**
+   have one. In **Galleries**, expand **Organise galleries**. On your site's **Site map**
    (`/sitemap`), right-click a gallery and copy its link. Paste it into
    the editor and choose **Add**. You can also type an ID such as `film`.
    The editor keeps only the ID and never visits the link.

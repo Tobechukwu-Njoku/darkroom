@@ -169,7 +169,8 @@ function updatePalette() {
 }
 
 function previewLayout() {
-  return activeGallery?.layout ?? (layouts.includes(activeGallery?.id) ? activeGallery.id : 'featured');
+  if (!activeGallery) return selectedFolders()[0] ?? 'featured';
+  return activeGallery.layout ?? (layouts.includes(activeGallery.id) ? activeGallery.id : 'featured');
 }
 
 function showImages() {
@@ -177,7 +178,9 @@ function showImages() {
   showCovers();
   const layout = previewLayout();
   const entries = settings.galleries ?? [];
-  const names = activeGallery ? entries.map(g => g.id) : ['Featured', 'Landscape', 'Urban', 'Film'];
+  const selected = selectedFolders();
+  const names = activeGallery ? entries.map(g => g.id) :
+    selected.length ? selected.map(title) : ['Featured', 'Landscape', 'Urban', 'Film'];
   const index = activeGallery ? entries.indexOf(activeGallery) : 0;
   const nav = preview.querySelector('.nav__list');
   nav.replaceChildren();
@@ -193,7 +196,7 @@ function showImages() {
   const number = value => String(value).padStart(2, '0');
   preview.querySelector('.intro__title').textContent = names[index];
   preview.querySelector('.intro__index').textContent = number(index + 1) + ' / ' + number(names.length);
-  preview.querySelector('.intro__tagline').hidden = Boolean(activeGallery);
+  preview.querySelector('.intro__tagline').hidden = Boolean(activeGallery || selected.length);
   const mark = preview.querySelector('.brand__logo');
   mark.hidden = !logo && !byId('sampleLogo').checked;
   if (mark.hidden) mark.removeAttribute('src');
@@ -330,7 +333,11 @@ function render() {
   }
   const gap = { fauna: 8, people: 18 }[previewLayout()] ?? 12;
   preview.querySelector('#tiles').style.setProperty('--gap', (settings.gallerySpacing ?? gap) + 'px');
-  preview.querySelector('.brand__name').textContent = byId('name').value.trim() || byId('name').defaultValue;
+  const trial = !byId('style').hidden && byId('name').value.trim();
+  preview.querySelector('.brand__name').textContent = trial || byId('siteName').value.trim() || 'Alex Rowan';
+  const slogan = preview.querySelector('.brand__slogan');
+  slogan.textContent = byId('siteSlogan').value.trim();
+  slogan.hidden = !slogan.textContent;
   preview.querySelectorAll('.frame img').forEach(placeWatermark);
 }
 

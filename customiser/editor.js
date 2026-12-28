@@ -38,7 +38,6 @@ const position = byId('watermarkPosition');
 const positions = Object.fromEntries([...position.options].map(option => [option.value, true]));
 const watermarkKeys = ['watermarkPosition', ...Object.keys(percentages), 'protectOriginals'];
 const title = text => text[0].toUpperCase() + text.slice(1);
-const storageKey = 'darkroom.appearance.v1';
 const maxBytes = 16 * 1024;
 let settings = {};
 const layouts = ['featured', 'fauna', 'people', 'landscape', 'urban', 'film'];
@@ -96,15 +95,6 @@ function validate(text) {
   }
   if (structure.split(':').length - 1 !== fields || /[-.eE]/.test(structure)) throw new Error();
   return data;
-}
-
-function updateStorage(action) {
-  try {
-    action(localStorage);
-    byId('storage').textContent = 'This browser remembers settings, including gallery IDs and chosen cover filenames. Keep a downloaded copy.';
-  } catch {
-    byId('storage').textContent = 'Browser storage unavailable. Download your settings before closing this tab.';
-  }
 }
 
 const type = byId('type');
@@ -292,6 +282,7 @@ protection.onchange = () => {
 };
 
 function showPolicy() {
+  byId('downloadStatus').textContent = '';
   const unmarked = settings.protectOriginals === 'unmarked';
   byId('watermarkControls').hidden = unmarked;
   byId('policy').textContent = unmarked
@@ -299,6 +290,13 @@ function showPolicy() {
     : settings.protectOriginals
     ? 'Protection on in this file. Install watermark.png separately.'
     : 'Protection off in this file.';
+  byId('exportPolicy').textContent = byId('policy').textContent + (settings.protectOriginals
+    ? ' Keep PROTECT_ORIGINALS=' + settings.protectOriginals + ' in the environment.'
+    : ' Replacing a protected file can make originals public.');
+  byId('summary').textContent = Object.keys(settings).length
+    ? [title(settings.typography ?? 'modern'), title(settings.theme ?? 'classic'),
+      'Galleries customised: ' + (settings.galleries?.length ?? 0)].join(' · ')
+    : 'No appearance choices yet. This file would restore defaults.';
 }
 
 function refresh() {
@@ -321,7 +319,6 @@ function refresh() {
 function save() {
   notice('');
   showPolicy();
-  updateStorage(storage => storage.setItem(storageKey, JSON.stringify(settings)));
   render();
 }
 
@@ -349,7 +346,7 @@ byId('settings').onchange = async event => {
     refresh();
     openOrganiser();
     save();
-    notice('Imported appearance settings. Preview images stay in this tab.');
+    notice('Imported appearance settings. Unraid values are unchanged.');
   } catch {
     if (attempt !== importing) return;
     failedImport = true;
@@ -376,11 +373,7 @@ byId('download').onclick = () => {
   link.download = 'appearance.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-  notice(settings.protectOriginals === 'unmarked'
-    ? 'Protection enabled without a visible mark. Keep PROTECT_ORIGINALS=unmarked in the environment. Restart Darkroom.'
-    : settings.protectOriginals
-    ? 'Protection enabled in this download. Install watermark.png separately and keep PROTECT_ORIGINALS=true in the environment. Restart Darkroom.'
-    : 'Protection off in this download. ' + exposure);
+  byId('downloadStatus').textContent = 'Check your downloads for appearance.json. Copy any Unraid values below before closing.';
 };
 
 byId('reset').onclick = () => {
@@ -390,10 +383,7 @@ byId('reset').onclick = () => {
   settings = protectedReset
     ? Object.fromEntries(Object.entries(settings).filter(([key]) => watermarkKeys.includes(key)))
     : {};
-  byId('name').value = byId('name').defaultValue;
-  updateStorage(storage => protectedReset
-    ? storage.setItem(storageKey, JSON.stringify(settings))
-    : storage.removeItem(storageKey));
+  resetSetup();
   refresh();
   openOrganiser();
   restoreImages();
@@ -402,14 +392,4 @@ byId('reset').onclick = () => {
     : 'Editor reset to Darkroom defaults. Your site and downloaded files are unchanged.');
 };
 
-updateStorage(storage => {
-  const saved = storage.getItem(storageKey);
-  if (saved) {
-    try { settings = validate(saved); }
-    catch {
-      failedImport = true;
-      notice('Could not load saved settings. Import your current appearance.json before replacing it to preserve protection.', true);
-    }
-  }
-});
 refresh();

@@ -18,7 +18,15 @@ const binary = path.resolve(process.argv[2]);
 const logo = file('assets/icon.png');
 const example = require('../../appearance.example.json');
 
+async function step(page, id) {
+  await page.locator('#steps [aria-controls="' + id + '"]').press('Enter');
+  assert.equal(await page.locator('#steps [aria-current=step]').getAttribute('aria-controls'), id);
+  assert.equal(await page.locator('#' + id + ' h2:focus').count(), 1);
+}
+
 async function download(page, expectedWarning = /make originals public/) {
+  const previous = await page.locator('#steps [aria-current=step]').getAttribute('aria-controls');
+  if (previous !== 'export') await step(page, 'export');
   let warning;
   const accept = dialog => {
     warning = dialog.message();
@@ -33,6 +41,7 @@ async function download(page, expectedWarning = /make originals public/) {
   if (expectedWarning) assert.match(warning, expectedWarning);
   else assert.equal(warning, undefined);
   assert.equal(result.suggestedFilename(), 'appearance.json');
+  if (previous !== 'export') await step(page, previous);
   return fs.readFile(await result.path(), 'utf8');
 }
 
@@ -53,11 +62,11 @@ async function inspect(doc) {
   });
 }
 
-async function renderer(browser, json, desktop, mobile, copies) {
+async function renderer(browser, json, desktop, mobile, copies, setup) {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'roundtrip-'));
   try {
     await fs.writeFile(path.join(cwd, 'appearance.json'), json);
-    const env = { CONFIG_DIR: cwd, PORT: '0', NO_COLOR: '1', ENCODE_CONCURRENCY: '1' };
+    const env = { CONFIG_DIR: cwd, PORT: '0', NO_COLOR: '1', ENCODE_CONCURRENCY: '1', ...setup };
     if (copies) {
       if (copies.png) {
         const missing = spawnSync(binary, ['check'], { cwd, env, encoding: 'utf8' });
@@ -103,6 +112,12 @@ async function renderer(browser, json, desktop, mobile, copies) {
         const page = await browser.newPage({ viewport: { width, height }, javaScriptEnabled: false });
         await page.goto(base + '/featured');
         assert.deepEqual(await inspect(page), expected);
+        if (setup) {
+          assert.equal(await page.locator('.brand__name').textContent(), setup.SITE_NAME);
+          assert.equal(await page.locator('.brand__slogan').textContent(), setup.SITE_SLOGAN);
+          assert.equal((await page.request.get(base + '/film')).status(), 200);
+          assert.equal((await page.request.get(base + '/urban')).status(), 404);
+        }
         assert.equal((await page.request.get(base + '/appearance.html')).status(), 404);
         await page.close();
       }
@@ -163,7 +178,8 @@ function makePhoto(page) {
 }
 
 async function checkAutomatic(browser, page, preview) {
-  await page.locator('[value=auto]').press('Space');
+  await step(page, 'style');
+  await page.locator('input[value=auto]').press('Space');
   const auto = await download(page);
   assert.deepEqual(JSON.parse(auto), { theme: 'auto' });
   await page.locator('#settings').setInputFiles({
@@ -217,6 +233,7 @@ async function dismissWarning(page, action) {
 async function checkWatermark(browser, page, load) {
   await page.setViewportSize({ width: 1440, height: 960 });
   const preview = await load();
+  await step(page, 'protect');
   const layer = preview.locator('.watermark').first();
   assert.ok(await layer.isHidden());
   await page.locator('#showWatermark').press('Space');
@@ -225,7 +242,9 @@ async function checkWatermark(browser, page, load) {
 
   await importSettings(page, { ...protectedFile, watermarkPosition: ' TOP-LEFT ' });
   await page.getByText(/Imported appearance/).waitFor();
+  await step(page, 'style');
   await page.locator('[value=forest]').press('Space');
+  await step(page, 'protect');
   const edited = { ...protectedFile, theme: 'forest' };
   assert.deepEqual(JSON.parse(await download(page, null)), edited);
   const protection = page.locator('#protectOriginals');
@@ -310,15 +329,17 @@ async function checkWatermark(browser, page, load) {
   const final = { ...edited, watermarkPosition: 'center', watermarkSize: 50 };
   const json = await download(page, null);
   assert.deepEqual(JSON.parse(json), final);
-  assert.deepEqual(await page.evaluate(() => Object.values(localStorage).map(JSON.parse)), [final]);
+  assert.equal(await page.evaluate(() => localStorage.length), 0);
   await renderer(browser, json, null, null, { photo, png });
   await load();
+  await step(page, 'protect');
   assert.ok(await page.locator('#useSample').isHidden());
+  assert.equal(await protection.inputValue(), 'false');
+  await importSettings(page, JSON.parse(json));
+  await page.getByText(/Imported appearance/).waitFor();
   assert.equal(await download(page, null), json);
   await page.locator('#reset').click();
   const retained = { ...protectedFile, watermarkPosition: 'center', watermarkSize: 50 };
-  assert.deepEqual(JSON.parse(await download(page, null)), retained);
-  await load();
   assert.deepEqual(JSON.parse(await download(page, null)), retained);
   const unmarked = { ...retained, protectOriginals: 'unmarked' };
   page.once('dialog', dialog => dialog.dismiss());
@@ -339,6 +360,9 @@ async function checkWatermark(browser, page, load) {
   assert.equal(await protection.inputValue(), 'unmarked');
   await page.locator('#reset').click();
   const reloaded = await load();
+  await step(page, 'protect');
+  await importSettings(page, JSON.parse(downloadUnmarked));
+  await page.getByText(/Imported appearance/).waitFor();
   assert.ok(await reloaded.locator('.watermark').first().isHidden());
   assert.deepEqual(JSON.parse(await download(page, null)), unmarked);
   await protection.selectOption('true');
@@ -348,12 +372,14 @@ async function checkWatermark(browser, page, load) {
   await importSettings(page, { protectOriginals: false });
   await page.getByText(/Imported appearance/).waitFor();
   assert.deepEqual(JSON.parse(await download(page)), { protectOriginals: false });
+  await step(page, 'export');
   await dismissWarning(page, () => page.locator('#download').press('Enter'));
   await page.locator('#reset').click();
 }
 
 async function checkOrganiser(browser, page, load) {
   const preview = await load();
+  await step(page, 'galleries');
   const initial = { ...protectedFile, theme: 'auto', watermarkSize: 50, watermarkPosition: 'center' };
   await importSettings(page, initial);
   await page.getByText(/Imported appearance/).waitFor();
@@ -393,7 +419,7 @@ async function checkOrganiser(browser, page, load) {
   const expected = { ...initial, useGalleryOrder: true,
     galleries: [{ id: 'featured', layout: 'film', cover: 'black.png' }, { id: 'people' }] };
   assert.deepEqual(JSON.parse(json), expected);
-  assert.deepEqual(await page.evaluate(() => Object.values(localStorage).map(JSON.parse)), [expected]);
+  assert.equal(await page.evaluate(() => localStorage.length), 0);
   await renderer(browser, json, null, null, { photo, cover, png: await create('rgba(255,255,255,0.5)', 80, 40) });
   await page.locator('#clearCover').press('Enter');
   await page.locator('#forget').press('Enter');
@@ -418,6 +444,84 @@ async function checkOrganiser(browser, page, load) {
   await page.locator('#reset').press('Enter');
   assert.equal(await page.locator('#protectOriginals').inputValue(), 'true');
   assert.equal(await page.locator('#galleryList button').count(), 0);
+}
+
+async function checkStudio(page, load) {
+  const preview = await load();
+  const values = () => page.locator('#unraid input').evaluateAll(inputs =>
+    Object.fromEntries(inputs.map(input => [input.id, input.value])));
+  const advance = async id => {
+    await page.locator('#next').press('Enter');
+    assert.equal(await page.locator('#' + id + ' h2:focus').count(), 1);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  };
+  await page.locator('#goExport').press('Enter');
+  assert.deepEqual(await values(), {});
+  await step(page, 'identity');
+  const setup = {
+    SITE_NAME: 'Alex & Jo <studio>',
+    SITE_SLOGAN: 'Light "at sea" · Montréal',
+    GALLERIES: 'featured,film',
+  };
+  await page.locator('#siteName').fill('  ' + setup.SITE_NAME + '  ');
+  await page.locator('#siteSlogan').fill(setup.SITE_SLOGAN);
+  assert.equal(await preview.locator('.brand__name').textContent(), setup.SITE_NAME);
+  assert.equal(await preview.locator('.brand__slogan').textContent(), setup.SITE_SLOGAN);
+  await advance('galleries');
+  await page.locator('#publishing').selectOption('builtins');
+  await step(page, 'export');
+  assert.equal(await page.locator('#GALLERIES').count(), 0);
+  assert.match(await page.locator('#unraid').textContent(), /choose at least one folder/);
+  await step(page, 'galleries');
+  await page.locator('#folders [value=film]').press('Space');
+  assert.equal(await preview.locator('.roll .ph').count(), 3);
+  await page.locator('#folders [value=featured]').press('Space');
+  assert.equal(await preview.locator('.book.featured .ph').count(), 3);
+  await advance('style');
+  await page.locator('#name').fill('Trial only');
+  assert.equal(await preview.locator('.brand__name').textContent(), 'Trial only');
+  await page.locator('[value=ocean]').press('Space');
+  await advance('protect');
+  await page.locator('#protectOriginals').selectOption('unmarked');
+  await advance('export');
+  assert.equal(await preview.locator('.brand__name').textContent(), setup.SITE_NAME);
+  const exported = await values();
+  assert.deepEqual(exported, setup);
+  await page.locator('#SITE_NAME').focus();
+  assert.equal(await page.locator('#SITE_NAME').evaluate(input =>
+    input.readOnly && input.value.slice(input.selectionStart, input.selectionEnd)), setup.SITE_NAME);
+  const json = await download(page, null);
+  assert.deepEqual(JSON.parse(json), { theme: 'ocean', protectOriginals: 'unmarked' });
+  await page.locator('#back').press('Enter');
+  assert.equal(await page.locator('#protect h2:focus').count(), 1);
+  await step(page, 'galleries');
+  await page.locator('#publishing').selectOption('auto');
+  assert.ok(await page.locator('#discovery').isVisible());
+  await step(page, 'export');
+  assert.deepEqual(await values(), { ...setup, GALLERIES: 'auto' });
+  await importSettings(page, JSON.parse(json));
+  await page.getByText(/Imported appearance/).waitFor();
+  assert.deepEqual(await values(), { ...setup, GALLERIES: 'auto' });
+  await step(page, 'galleries');
+  await page.locator('#publishing').selectOption('');
+  await step(page, 'export');
+  assert.deepEqual(await values(), { SITE_NAME: setup.SITE_NAME, SITE_SLOGAN: setup.SITE_SLOGAN });
+  await step(page, 'identity');
+  await page.locator('#siteName').fill('   ');
+  await step(page, 'export');
+  assert.deepEqual(await values(), { SITE_SLOGAN: setup.SITE_SLOGAN });
+  await page.locator('#reset').press('Enter');
+  assert.deepEqual(await values(), {});
+  assert.equal(await page.locator('#protectOriginals').inputValue(), 'unmarked');
+  assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+  await load();
+  await step(page, 'export');
+  assert.deepEqual(await values(), {});
+  assert.equal(await page.locator('#protectOriginals').inputValue(), 'false');
+  await importSettings(page, JSON.parse(json));
+  await page.getByText(/Imported appearance/).waitFor();
+  assert.equal(await download(page, null), json);
+  return exported;
 }
 
 async function check(browser, screenshots) {
@@ -446,6 +550,7 @@ async function check(browser, screenshots) {
     images.every(img => img.complete && img.naturalWidth > 0)));
   if (screenshots) await page.screenshot({ path: 'desktop.png' });
 
+  await step(page, 'style');
   const picker = page.getByRole('combobox', { name: /Typography/ });
   await picker.focus();
   await page.keyboard.press('Enter');
@@ -490,7 +595,7 @@ async function check(browser, screenshots) {
   await page.locator('#cornerRadius-default').click();
   assert.deepEqual(JSON.parse(await download(page)), { typography: 'gallery', theme: 'ocean' });
   if (screenshots) {
-    await page.locator('[value=auto]').press('Space');
+    await page.locator('input[value=auto]').press('Space');
     await page.screenshot({ path: 'automatic.png' });
   }
 
@@ -518,8 +623,7 @@ async function check(browser, screenshots) {
   await page.locator('#mark').setInputFiles(logo);
   await preview.locator('.brand__logo').waitFor();
   assert.equal(await download(page), exported);
-  const storage = await page.evaluate(() => Object.values(localStorage));
-  assert.deepEqual(storage.map(JSON.parse), [example]);
+  assert.equal(await page.evaluate(() => localStorage.length), 0);
   const snapshot = async () => [await preview.evaluate(() => innerWidth),
     await preview.evaluate(() => innerHeight), await inspect(preview)];
   const desktop = await snapshot();
@@ -528,15 +632,14 @@ async function check(browser, screenshots) {
   assert.equal(mobile[0], 390);
   assert.equal(mobile[2].logo, '48px');
   assert.equal(desktop[2].logo, '56px');
-  await renderer(browser, exported, desktop, mobile);
-
   await page.setViewportSize({ width: 320, height: 740 });
   const reloaded = await load();
   if (screenshots) await page.screenshot({ path: 'mobile.png' });
-  assert.equal(await download(page), exported);
+  assert.deepEqual(JSON.parse(await download(page)), {});
   assert.equal(await reloaded.locator('.brand__logo').isVisible(), false);
   assert.equal(await reloaded.locator('.book img').count(), 3);
   assert.equal(await reloaded.locator('.brand__name').textContent(), 'Alex Rowan');
+  await step(page, 'style');
   await picker.click();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await presets.filter({ hasText: 'Analog' }).click();
@@ -545,24 +648,25 @@ async function check(browser, screenshots) {
   assert.equal((await inspect(reloaded)).radius, '10px');
   assert.equal(await page.evaluate(() => localStorage.length), 0);
 
+  const setup = await checkStudio(page, load);
+  await renderer(browser, exported, desktop, mobile, null, setup);
   await checkWatermark(browser, page, load);
   await checkOrganiser(browser, page, load);
   await page.addInitScript(() => Object.defineProperty(window, 'localStorage', {
     get() { throw new DOMException('denied', 'SecurityError'); },
   }));
   const denied = await load();
-  await page.getByText(/storage unavailable/).waitFor();
   await input.setInputFiles(file('appearance.example.json'));
   await page.getByText(/Imported appearance/).waitFor();
   assert.equal(await download(page), exported);
   await page.locator('#reset').click();
   assert.deepEqual(JSON.parse(await download(page)), {});
   await checkAutomatic(browser, page, denied);
+  await step(page, 'protect');
   await importSettings(page, protectedFile);
   await page.getByText(/Imported appearance/).waitFor();
   await page.locator('#watermarkSize').press('Home');
   assert.deepEqual(JSON.parse(await download(page, null)), { ...protectedFile, watermarkSize: 5 });
-  await page.getByText(/storage unavailable/).waitFor();
   assert.deepEqual(errors, []);
   await page.close();
 }
