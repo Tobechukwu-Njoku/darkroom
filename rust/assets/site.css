@@ -395,11 +395,17 @@ body:has(:popover-open) { overflow: hidden; }
   :root { --header-h: 8px; }
 }
 
+/* Resume comes first for Skip to content. Place it after the tiles
+   visually so it sticks to the viewport until the footer comes up. */
+.gallery:has(> .resume) { display: flex; flex-direction: column; gap: 16px; }
+.gallery:has(> .resume) > .roll { width: 100%; }
 .resume {
-  position: fixed;
+  order: 1;
+  align-self: flex-end;
+  position: sticky;
   z-index: 2;
-  right: var(--gutter);
   bottom: max(16px, env(safe-area-inset-bottom));
+  margin-right: max(0px, env(safe-area-inset-right) - var(--gutter));
   padding: 10px 16px;
   line-height: 22px;
   font-size: 14px;

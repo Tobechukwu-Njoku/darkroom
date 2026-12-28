@@ -1,6 +1,43 @@
 // Run by viewer.cjs with the six synthetic urban photos and share pages.
 const assert = require('node:assert/strict');
 
+async function checkFooter(page, base) {
+  for (const [width, height] of [[1280, 720], [360, 500], [390, 500], [320, 500]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(new URL('/urban', base).href);
+    await page.locator('.resume').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    // Exercise wrapped rights text as well as wrapping between items.
+    if (width === 320) await page.locator('.site-footer').evaluate(el => { el.style.fontSize = '16px'; });
+    for (const above of [0, 20]) {
+      const result = await page.evaluate(async above => {
+        window.scrollTo(0, document.documentElement.scrollHeight - innerHeight - above);
+        await new Promise(requestAnimationFrame);
+        const button = document.querySelector('.resume').getBoundingClientRect();
+        const footer = document.querySelector('.site-footer');
+        const covered = [...footer.children].filter(el => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return [...range.getClientRects()].some(r => r.right > button.left && r.left < button.right &&
+            r.bottom > button.top && r.top < button.bottom);
+        }).map(el => el.textContent);
+        const link = footer.querySelector('a');
+        const box = link.getBoundingClientRect();
+        const x = box.left + box.width / 2, y = box.top + box.height / 2;
+        return { covered, x, y, hit: document.elementFromPoint(x, y) === link,
+          gap: footer.getBoundingClientRect().top - button.bottom };
+      }, above);
+      assert.deepEqual(result.covered, [], width + 'px, ' + above + 'px above bottom');
+      assert(result.gap >= 0, 'Resume must clear the footer');
+      assert(result.hit, 'Site map at ' + width + 'px, ' + above + 'px above bottom');
+      if (above === 20) {
+        await page.mouse.click(result.x, result.y);
+        await page.waitForURL(new URL('/sitemap', base).href);
+      }
+    }
+  }
+}
+
 module.exports = async function position(browser, base) {
   const page = await browser.newPage({ viewport: { width: 360, height: 560 }, hasTouch: true });
   page.setDefaultTimeout(5000);
@@ -45,7 +82,17 @@ module.exports = async function position(browser, base) {
     assert(Math.abs(await scroll() - y) <= 2);
     assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BODY');
     assert.equal(await resume.innerText(), 'Resume photo 2');
-    await resume.press('Enter');
+    await page.keyboard.press('Tab');
+    await page.locator('.skip:focus').waitFor();
+    // The browser can set :target before delivering hashchange.
+    await page.evaluate(() => {
+      window.addEventListener('hashchange', () => { window.skipped = true; }, { once: true });
+    });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.skipped && location.hash === '#page');
+    await page.keyboard.press('Tab');
+    await page.locator('.resume:focus').waitFor();
+    await page.keyboard.press('Enter');
     await page.locator('.shot:target:focus:has(#shot-2)').waitFor();
     await page.locator('.shot:target .close').waitFor();
     await page.keyboard.press('Tab');
@@ -141,6 +188,12 @@ module.exports = async function position(browser, base) {
       assert.equal(await scroll(), 0);
       await away();
     }
+    await go('/urban' + second);
+    await page.locator('.shot:target:has(#shot-2) .close').waitFor();
+    await away();
+    await checkFooter(page, base);
+    await page.setViewportSize({ width: 360, height: 560 });
+
     await page.addInitScript(() => {
       Object.defineProperty(window, 'localStorage', { get() { throw new Error('denied'); } });
     });

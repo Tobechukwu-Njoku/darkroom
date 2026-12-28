@@ -150,7 +150,7 @@
     viewer.addEventListener('scroll', current);
     window.addEventListener('hashchange', () => {
       interrupted = true;
-      resume?.remove();
+      if (viewer.clientWidth) resume?.remove();
       current();
     });
     window.addEventListener('pagehide', save);
@@ -166,17 +166,17 @@
       if (previous && !last) last = previous.hash.slice(1);
       if (interrupted || scrollY || location.href.includes('#') || viewer.querySelector('[autofocus]') ||
           performance.getEntriesByType('navigation')[0]?.type !== 'navigate') return;
-      const frame = tile(saved.anchor);
-      if (frame) {
-        const { top, height } = frame.getBoundingClientRect();
-        window.scrollBy(0, top - innerHeight + saved.offset * (innerHeight + height));
-      }
       if (previous) {
         resume = document.createElement('a');
         resume.className = 'resume';
         resume.href = previous.hash;
         resume.textContent = 'Resume photo ' + previous.id.slice('tile-'.length);
         gallery.prepend(resume);
+      }
+      const frame = tile(saved.anchor);
+      if (frame) {
+        const { top, height } = frame.getBoundingClientRect();
+        window.scrollBy(0, top - innerHeight + saved.offset * (innerHeight + height));
       }
     }
     window.addEventListener('pageshow', event => {
