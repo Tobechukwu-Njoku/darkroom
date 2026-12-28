@@ -126,10 +126,16 @@ fn settings(
     if !review {
         writeln!(out, "Site settings accepted.")?;
     }
-    if cfg.appearance.watermark()?.is_some_and(|mark| mark.protect) {
+    let copies = cfg.appearance.copies()?;
+    if copies.protected() {
+        let kind = if copies == crate::appearance::Copies::Unmarked {
+            "unmarked"
+        } else {
+            "watermarked"
+        };
         writeln!(
             out,
-            "At startup these settings would protect originals. Visitors can still copy displayed photos."
+            "At startup these settings would protect originals. Visitors can still copy displayed photos, including {kind} zoom copies. Previous downloads cannot be revoked."
         )?;
     } else {
         writeln!(

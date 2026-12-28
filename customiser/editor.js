@@ -78,7 +78,9 @@ function validate(text) {
         fields += Object.keys(gallery).length;
         seen.add(gallery.id);
       }
-    } else if (key === 'protectOriginals' || key === 'useGalleryOrder') {
+    } else if (key === 'protectOriginals') {
+      if (typeof value !== 'boolean' && value !== 'unmarked') throw new Error();
+    } else if (key === 'useGalleryOrder') {
       if (typeof value !== 'boolean') throw new Error();
     } else if (key === 'theme' || key === 'typography' || key === 'watermarkPosition') {
       if (typeof value !== 'string') throw new Error();
@@ -265,21 +267,36 @@ position.onchange = () => {
   save();
 };
 
-const exposure = 'Replacing appearance.json with an unprotected file can make originals public. Keep PROTECT_ORIGINALS=true in the environment to prevent this.';
+const exposure = 'Replacing appearance.json with an unprotected file can make originals public. Keep PROTECT_ORIGINALS=true (marked) or PROTECT_ORIGINALS=unmarked in the environment to prevent this.';
+const protection = byId('protectOriginals');
 
-byId('protectOriginals').onchange = event => {
-  const input = event.target;
-  if (!input.checked && !confirm(exposure + '\n\nTurn off protection in the editor?')) {
-    input.checked = true;
+function confirmProtection(next) {
+  if (settings.protectOriginals && !next) {
+    return confirm(exposure + '\n\nTurn off protection in the editor?');
+  }
+  if (settings.protectOriginals === true && next === 'unmarked') {
+    return confirm('Remove the visible watermark from display copies? Originals will stay protected.');
+  }
+  return true;
+}
+
+protection.onchange = () => {
+  const next = { true: true, false: false, unmarked: 'unmarked' }[protection.value];
+  if (next === undefined || !confirmProtection(next)) {
+    protection.value = String(settings.protectOriginals ?? false);
     return;
   }
-  settings.protectOriginals = input.checked;
-  if (input.checked) byId('showWatermark').checked = true;
+  settings.protectOriginals = next;
+  if (next) byId('showWatermark').checked = next === true;
   save();
 };
 
 function showPolicy() {
-  byId('policy').textContent = settings.protectOriginals
+  const unmarked = settings.protectOriginals === 'unmarked';
+  byId('watermarkControls').hidden = unmarked;
+  byId('policy').textContent = unmarked
+    ? 'Protection on in this file. No visible watermark.'
+    : settings.protectOriginals
     ? 'Protection on in this file. Install watermark.png separately.'
     : 'Protection off in this file.';
 }
@@ -295,8 +312,9 @@ function refresh() {
   }
   for (const key of Object.keys(sliders)) showSize(key);
   position.value = settings.watermarkPosition ?? 'bottom-right';
-  byId('protectOriginals').checked = settings.protectOriginals ?? false;
-  byId('showWatermark').checked = watermarkKeys.some(key => Boolean(settings[key]));
+  protection.value = String(settings.protectOriginals ?? false);
+  byId('showWatermark').checked = settings.protectOriginals !== 'unmarked' &&
+    watermarkKeys.some(key => Boolean(settings[key]));
   showPolicy();
 }
 
@@ -322,8 +340,7 @@ byId('settings').onchange = async event => {
     if (bytes.byteLength > maxBytes) throw new Error();
     const data = validate(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
     if (attempt !== importing) return;
-    if (settings.protectOriginals && !data.protectOriginals &&
-        !confirm(exposure + '\n\nImport this file and turn off protection in the editor?')) {
+    if (!confirmProtection(data.protectOriginals)) {
       notice('Import cancelled. Your settings are unchanged.');
       return;
     }
@@ -359,7 +376,9 @@ byId('download').onclick = () => {
   link.download = 'appearance.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-  notice(settings.protectOriginals
+  notice(settings.protectOriginals === 'unmarked'
+    ? 'Protection enabled without a visible mark. Keep PROTECT_ORIGINALS=unmarked in the environment. Restart Darkroom.'
+    : settings.protectOriginals
     ? 'Protection enabled in this download. Install watermark.png separately and keep PROTECT_ORIGINALS=true in the environment. Restart Darkroom.'
     : 'Protection off in this download. ' + exposure);
 };
@@ -387,7 +406,10 @@ updateStorage(storage => {
   const saved = storage.getItem(storageKey);
   if (saved) {
     try { settings = validate(saved); }
-    catch { storage.removeItem(storageKey); }
+    catch {
+      failedImport = true;
+      notice('Could not load saved settings. Import your current appearance.json before replacing it to preserve protection.', true);
+    }
   }
 });
 refresh();

@@ -48,12 +48,20 @@ impl Job {
             return Ok(());
         }
         let mut pixels = resize(&bytes, &library.photos[&self.path], self.w)?;
-        if let Some(mark) = &library.watermark {
+        if let crate::appearance::Copies::Marked(mark) = &library.copies {
             mark.apply(&mut pixels)?;
         }
-        let output = encode(&pixels, self.format)?;
-        if library.watermark.is_some() && output == bytes {
-            return Err(io::Error::other("marked image matches original bytes"));
+        let mut output = encode(&pixels, self.format)?;
+        // A small WebP already encoded with our settings can round-trip
+        // byte for byte. Try a different quality before failing closed.
+        if library.copies == crate::appearance::Copies::Unmarked
+            && self.format == "webp"
+            && output == bytes
+        {
+            output = encode_webp(&pixels, 75.)?;
+        }
+        if library.copies.id().is_some() && output == bytes {
+            return Err(io::Error::other("display copy matches original bytes"));
         }
         manifest::publish(library, &self.path, self.w, self.format, &output)
     }
@@ -293,13 +301,13 @@ impl Pipeline {
 }
 
 // Bound the snapshot, decoded pixels and working buffers per worker.
-// Marked images need a final copy at natural size even for small originals.
+// Marked and protected images need a copy even for small originals.
 fn eligible(path: &str, photo: &Photo, w: u32) -> bool {
     photo.width > 0
         && photo.source.size <= 128 * 1024 * 1024
         && u64::from(photo.width) * u64::from(photo.height) <= 100_000_000
         && photo.first_width(w) == w
-        && (photo.watermark.is_some() || photo.fit(w) != (photo.width, photo.height))
+        && (photo.copy_id.is_some() || photo.fit(w) != (photo.width, photo.height))
         && path.rsplit_once('.').is_some_and(|(_, ext)| {
             ["jpg", "jpeg", "png", "webp"]
                 .iter()
@@ -397,15 +405,19 @@ fn convert_to_srgb(image: &mut RgbaImage, icc: &[u8]) -> io::Result<()> {
 }
 
 // Pass only the oriented pixel plane. No container metadata is copied.
+fn encode_webp(image: &RgbaImage, quality: f32) -> io::Result<Vec<u8>> {
+    webpx::EncoderConfig::new()
+        .quality(quality)
+        .thread_level(0)
+        .encode_rgba(image, image.width(), image.height(), webpx::Unstoppable)
+        .map_err(io::Error::other)
+}
+
 fn encode(image: &RgbaImage, format: &str) -> io::Result<Vec<u8>> {
-    let (w, h) = image.dimensions();
     if format == "webp" {
-        return webpx::EncoderConfig::new()
-            .quality(80.)
-            .thread_level(0)
-            .encode_rgba(image, w, h, webpx::Unstoppable)
-            .map_err(io::Error::other);
+        return encode_webp(image, 80.);
     }
+    let (w, h) = image.dimensions();
     ravif::Encoder::new()
         .with_num_threads(Some(1))
         .with_quality(80.)
@@ -567,7 +579,7 @@ mod tests {
 
     fn fixture(width: u32, height: u32, orientation: u8) -> Photo {
         Photo {
-            watermark: None,
+            copy_id: None,
             source: Stamp::read(&tempfile::tempfile().expect("file")).expect("stamp"),
             id: String::new(),
             width,

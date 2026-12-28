@@ -63,7 +63,8 @@ const sample = sampleWatermark();
 function placeWatermark(image) {
   const layer = image.nextElementSibling;
   const { naturalWidth: width, naturalHeight: height } = image;
-  layer.hidden = !byId('showWatermark').checked || !width || !height;
+  layer.hidden = settings.protectOriginals === 'unmarked' ||
+    !byId('showWatermark').checked || !width || !height;
   if (layer.hidden) return;
   const mark = watermark ?? sample;
   const size = byId('watermarkSize').valueAsNumber;

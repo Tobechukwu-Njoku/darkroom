@@ -26,7 +26,7 @@
   </header>
   <p id="protection"><strong id="policy"></strong> Import your current <code>appearance.json</code> before editing.
     Replacing or deleting it can make originals public. To keep them protected, keep
-    <code>PROTECT_ORIGINALS=true</code> in your site’s environment. Reset keeps active protection and its watermark settings.</p>
+    <code>PROTECT_ORIGINALS=true</code> (marked) or <code>PROTECT_ORIGINALS=unmarked</code> in your site’s environment. Reset keeps active protection and its watermark settings.</p>
   <p id="notice" role="status">Extract the whole ZIP, keep the folders together and enable JavaScript to open this editor.</p>
   <main>
     <section class="preview" aria-label="Live preview">
@@ -107,7 +107,20 @@
         <label class="sample"><input type="checkbox" id="sampleLogo"> Try a sample logo</label>
       </div>
       <div class="group">
+        <h2>Photo protection</h2>
+        <label class="position" for="protectOriginals">Protect originals
+          <select id="protectOriginals" aria-describedby="protectionHelp">
+            <option value="false">Off · Public originals</option>
+            <option value="true">On · Watermarked copies</option>
+            <option value="unmarked">On · Unmarked copies</option>
+          </select>
+        </label>
+        <p id="protectionHelp">Both protection options serve only display copies, including zoom up to 3840 pixels. People can still save them. Earlier downloads cannot be revoked.</p>
+        <p>Only watermarked protection requires a PNG. With that choice a missing <code>watermark.png</code> stops startup. Unmarked copies omit any installed mark. A broken or fully transparent PNG stops startup in all modes.</p>
+      </div>
+      <div class="group" id="watermarkControls">
         <h2>Watermark</h2>
+        <p>A watermark alone leaves originals public.</p>
         <p>Optional. Copy a visible, still <code>watermark.png</code> to your config folder to mark display copies. The preview switch only affects this tab.</p>
         <label class="sample"><input type="checkbox" id="showWatermark"> <span id="watermarkLabel">Preview sample watermark</span></label>
         <div class="actions">
@@ -126,9 +139,6 @@
         </label>
         <div id="percentages"></div>
         <p>Size fits inside that share of both photo dimensions. Opacity scales your PNG’s own opacity. Try a transparent background.</p>
-        <label class="sample"><input type="checkbox" id="protectOriginals" aria-describedby="protectionHelp"> Protect originals</label>
-        <p id="protectionHelp">A watermark alone leaves originals public. Protection serves only marked copies, including zoom up to 3840 pixels. People can still save those copies.</p>
-        <p>With protection on, a missing <code>watermark.png</code> stops startup. Without protection you can leave it out. A broken or fully transparent PNG stops startup either way.</p>
       </div>
       <div class="group">
         <h2>Preview only</h2>
@@ -151,7 +161,7 @@
             <li>Import your current file before editing. Check Protect originals before downloading <code>appearance.json</code>. Put it beside <code>content.json</code> in your site’s config folder (mounted at <code>/config</code> in Docker). Keep the exact filename.</li>
             <li>Copy your own <code>watermark.png</code> separately for watermarking. No preview images are saved or uploaded.</li>
             <li>For a logo, copy <code>logo.png</code> separately to the same folder. The entire PNG becomes public, including metadata. Use a small transparent image.</li>
-            <li>Environment settings override this file. Clear only overrides you want the file to control, such as <code>TYPOGRAPHY</code> or <code>WATERMARK_SIZE</code>. Keep <code>PROTECT_ORIGINALS=true</code> for protection. Restart Darkroom or recreate your container after environment changes.</li>
+            <li>Environment settings override this file. Keep <code>PROTECT_ORIGINALS</code> set to <code>true</code> for marked protection or <code>unmarked</code> for protection without a mark. Restart Darkroom after file changes or recreate your container after environment changes.</li>
           </ol>
           <p>Reset only changes the editor. If Protect originals is on, Reset keeps it on and preserves your watermark choices.</p>
         </details>

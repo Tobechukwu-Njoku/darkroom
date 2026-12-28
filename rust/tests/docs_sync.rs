@@ -120,7 +120,7 @@ fn unraid_choices(target: &str) -> String {
         "WATERMARK_POSITION" => "inherit|bottom-right|bottom-left|top-right|top-left|center".into(),
         "WATERMARK_SIZE" => format!("inherit|{}", numbers(5, 50)),
         "WATERMARK_OPACITY" => format!("inherit|{}", numbers(1, 100)),
-        "PROTECT_ORIGINALS" => "inherit|false|true".into(),
+        "PROTECT_ORIGINALS" => "inherit|false|true|unmarked".into(),
         // Explicit empty IDs would fail validation on a root start.
         "PUID" => "99".into(),
         "PGID" => "100".into(),
@@ -231,6 +231,8 @@ async fn unraid_inherits_file_protection_and_fonts_until_overridden() -> std::io
             .to_string()
             .contains("protectOriginals requires watermark.png")
     );
+    env.set("PROTECT_ORIGINALS", "unmarked");
+    check_unraid_heading(&env, root.path(), "--heading: 'Cormorant Garamond'").await?;
     env.set("PROTECT_ORIGINALS", "false")
         .set("TYPOGRAPHY", "editorial");
     check_unraid_heading(&env, root.path(), "--heading: 'Playfair Display'").await
@@ -329,12 +331,13 @@ fn offline_editor_warns_before_replacing_protection_settings() {
         "Reset keeps active protection",
         "make originals public",
         "PROTECT_ORIGINALS=true",
+        "PROTECT_ORIGINALS=unmarked",
     ] {
         assert!(warning.contains(text), "{text}");
     }
     assert!(html.contains("A watermark alone leaves originals public"));
     assert!(html.contains("missing <code>watermark.png</code> stops startup"));
-    assert!(html.contains("fully transparent PNG stops startup either way"));
+    assert!(html.contains("fully transparent PNG stops startup in all modes"));
 }
 
 #[test]
