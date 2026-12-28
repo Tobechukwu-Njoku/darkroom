@@ -27,7 +27,7 @@ pub(super) struct Mailer {
 }
 
 impl Mailer {
-    pub(super) fn new(cfg: &Config) -> Result<Self, Failure> {
+    pub(super) fn addresses(cfg: &Config) -> Result<(Address, Address), Failure> {
         let mail = &cfg.mail;
         if mail.user.is_empty()
             || mail.password.is_empty()
@@ -39,6 +39,15 @@ impl Mailer {
         {
             return Err(Failure::Unavailable);
         }
+        Ok((
+            mail.user.parse().map_err(|_| Failure::Delivery)?,
+            cfg.contact_to.parse().map_err(|_| Failure::Delivery)?,
+        ))
+    }
+
+    pub(super) fn new(cfg: &Config) -> Result<Self, Failure> {
+        let (from, to) = Self::addresses(cfg)?;
+        let mail = &cfg.mail;
         let builder = if mail.secure {
             AsyncSmtpTransport::<Tokio1Executor>::relay(&mail.host)
                 .map_err(|_| Failure::Delivery)?
@@ -54,8 +63,8 @@ impl Mailer {
         Ok(Self {
             site: cfg.site_name.clone(),
             public_url: cfg.public_url.clone(),
-            from: mail.user.parse().map_err(|_| Failure::Delivery)?,
-            to: cfg.contact_to.parse().map_err(|_| Failure::Delivery)?,
+            from,
+            to,
             transport,
         })
     }

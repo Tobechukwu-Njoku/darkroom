@@ -19,10 +19,7 @@ const MAX_ENTRIES: usize = 100_000;
 /// # Errors
 /// Returns an error if traversal or output fails.
 pub fn check_metadata(root: &Path, mut out: impl Write) -> io::Result<u8> {
-    let mut report = Report::default();
-    walk(root, |relative, entry| {
-        report.record(relative, entry, &mut out)
-    })?;
+    let report = metadata_report(root, &mut out)?;
     if report.checked == 0 && report.incomplete == 0 {
         writeln!(out, "incomplete: no originals found")?;
         return Ok(2);
@@ -39,14 +36,22 @@ pub fn check_metadata(root: &Path, mut out: impl Write) -> io::Result<u8> {
     })
 }
 
-#[derive(Default)]
-struct Report {
-    checked: usize,
-    flagged: usize,
-    incomplete: usize,
+pub(crate) fn metadata_report(root: &Path, mut out: impl Write) -> io::Result<MetadataReport> {
+    let mut report = MetadataReport::default();
+    walk(root, |relative, entry| {
+        report.record(relative, entry, &mut out)
+    })?;
+    Ok(report)
 }
 
-impl Report {
+#[derive(Default)]
+pub(crate) struct MetadataReport {
+    pub checked: usize,
+    pub flagged: usize,
+    pub incomplete: usize,
+}
+
+impl MetadataReport {
     #[expect(
         clippy::unnecessary_debug_formatting,
         reason = "quote untrusted filenames and escape controls"

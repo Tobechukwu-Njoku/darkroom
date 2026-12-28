@@ -49,9 +49,28 @@ fn main() -> ExitCode {
         .as_deref()
         .and_then(std::ffi::OsStr::to_str)
         .filter(|arg| matches!(*arg, "check-metadata" | "check-quality"));
+    let publication = command
+        .as_deref()
+        .is_some_and(|arg| arg == "check-publication");
     if let Err(error) = runtime::drop_privileges() {
+        if publication {
+            tracing::error!("Cannot start the check. Verify PUID and PGID.");
+            return ExitCode::from(2);
+        }
         tracing::error!("cannot set process credentials: {error}");
         return ExitCode::from(if preflight.is_some() { 2 } else { 1 });
+    }
+
+    if publication {
+        if args.next().is_some() {
+            tracing::error!("usage: darkroom check-publication (uses PHOTOS_DIR)");
+            return ExitCode::from(2);
+        }
+        let Ok(status) = darkroom::check_publication(&app_root, std::io::stdout().lock()) else {
+            tracing::error!("Incomplete publication check. Cannot write the report.");
+            return ExitCode::from(2);
+        };
+        return ExitCode::from(status);
     }
 
     // Staged originals are independent of the site, including its .env and secrets.
@@ -110,7 +129,7 @@ fn run(app_root: &std::path::Path, command: Option<&std::ffi::OsStr>) -> ExitCod
         }
         Some(_) => {
             tracing::error!(
-                "unknown command. Use `content-js`, `check`, `check-metadata`, `check-quality`, `--healthcheck` or no command"
+                "unknown command. Use `content-js`, `check`, `check-publication`, `check-metadata`, `check-quality`, `--healthcheck` or no command"
             );
             return ExitCode::FAILURE;
         }

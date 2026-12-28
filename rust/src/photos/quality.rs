@@ -45,11 +45,29 @@ impl QualityReport {
 ///
 /// # Errors
 /// Returns an error if the directory cannot be traversed or the report cannot be written.
+pub fn check_quality(root: &Path, mut out: impl Write) -> io::Result<QualityReport> {
+    let mut report = quality_report(root, &mut out)?;
+    if report == QualityReport::default() {
+        report.incomplete += 1;
+        writeln!(
+            out,
+            "incomplete: no photos found. Check the folder and file extensions."
+        )?;
+    }
+    writeln!(
+        out,
+        "{} inspected, {} small, {} unreadable, {} unsupported, {} incomplete",
+        report.inspected, report.small, report.unreadable, report.unsupported, report.incomplete
+    )?;
+    Ok(report)
+}
+
+// Return the counts before the standalone CLI folds an empty tree into incomplete.
 #[expect(
     clippy::unnecessary_debug_formatting,
     reason = "escape untrusted filenames"
 )]
-pub fn check_quality(root: &Path, mut out: impl Write) -> io::Result<QualityReport> {
+pub(crate) fn quality_report(root: &Path, mut out: impl Write) -> io::Result<QualityReport> {
     if root.as_os_str().is_empty() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -116,18 +134,6 @@ pub fn check_quality(root: &Path, mut out: impl Write) -> io::Result<QualityRepo
         }
         Ok(())
     })?;
-    if report == QualityReport::default() {
-        report.incomplete += 1;
-        writeln!(
-            out,
-            "incomplete: no photos found. Check the folder and file extensions."
-        )?;
-    }
-    writeln!(
-        out,
-        "{} inspected, {} small, {} unreadable, {} unsupported, {} incomplete",
-        report.inspected, report.small, report.unreadable, report.unsupported, report.incomplete
-    )?;
     Ok(report)
 }
 

@@ -293,7 +293,7 @@ impl Config {
 
         Ok(Self {
             port: crate::parse_port(env.raw("PORT")),
-            photos_dir: resolve_dir(env.get_or_empty("PHOTOS_DIR"), app_root, "photos"),
+            photos_dir: photos_dir(env, app_root),
             photo_locale: env.process_locale().map(str::to_owned),
             config_dir: resolve_dir(env.get_or_empty("CONFIG_DIR"), app_root, "config"),
             cache_dir: resolve_dir(env.get_or_empty("CACHE_DIR"), app_root, ".cache"),
@@ -431,6 +431,10 @@ fn smtp_port(value: &str) -> Result<u16, InvalidSmtpPort> {
 
 fn non_empty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_owned())
+}
+
+pub(crate) fn photos_dir(env: &Env, app_root: &Path) -> PathBuf {
+    resolve_dir(env.get_or_empty("PHOTOS_DIR"), app_root, "photos")
 }
 
 fn resolve_dir(explicit: &str, app_root: &Path, default: &str) -> PathBuf {

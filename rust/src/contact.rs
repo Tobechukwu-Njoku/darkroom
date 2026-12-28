@@ -20,6 +20,11 @@ use limit::Limiter;
 pub(crate) use limit::Proxies;
 use mail::Mailer;
 
+/// Check credential presence and address syntax without building a transport.
+pub(crate) fn has_mail_settings(cfg: &Config) -> bool {
+    Mailer::addresses(cfg).is_ok()
+}
+
 pub(crate) const MAX_UNITS: usize = 20_000;
 pub(crate) const MAX_FAVOURITES: usize = 20;
 pub(crate) const MAX_KEY: usize = 320;

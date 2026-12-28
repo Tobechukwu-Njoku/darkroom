@@ -11,6 +11,7 @@ pub mod jsenv;
 mod pages;
 pub mod photos;
 pub mod placeholders;
+mod publication;
 mod representation;
 mod templates;
 mod typography;
@@ -22,6 +23,7 @@ use std::sync::LazyLock;
 
 pub use favicon::check_favicon;
 pub use pages::AppState;
+pub use publication::check_publication;
 
 use axum::Router;
 

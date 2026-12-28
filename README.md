@@ -34,6 +34,7 @@ docker run -d --name portfolio -p 127.0.0.1:8080:8080 \
 
 Open http://localhost:8080. Create a folder such as `photos/Wildlife` and put
 a photo inside. Darkroom replaces the demo galleries as soon as a gallery is ready.
+Before sharing, you can [check publication readiness](#check-publication-readiness).
 
 For **Unraid**, update the Darkroom image before applying the new template.
 Older images cannot start with `PROTECT_ORIGINALS=inherit`. Back up any existing
@@ -248,6 +249,53 @@ again to share the new selection. A removed or replaced photo returns
 “Not Found” at its old share address. Existing gallery links with just a
 fragment still open the viewer. Without a valid public address, Darkroom
 keeps those links and omits the preview tags.
+
+### Check publication readiness
+
+Run this optional check after copying your photos and before opening your
+site to visitors. On **Unraid**, open **Terminal** and run the following
+command with your container name in place of `Darkroom`.
+
+```bash
+docker exec Darkroom /darkroom check-publication
+```
+
+This uses the running container’s settings and mounts. **Files in a live
+Photos folder may already be public.** To check privately first, use an
+unpublished container with your intended settings and staged photos. On
+Linux you can also run `rust/target/release/darkroom check-publication`
+from your site folder. Use the same `--app-root` before the command if
+you set one at startup. Leave the folders unchanged during the check.
+
+The command reads the usual settings, including the optional `.env`, Config
+folder and contact settings. It checks the **whole Photos folder**, including
+files outside selected galleries. It prints counts and advice without photo
+names, addresses or setting values. It starts no server, makes no network
+requests, sends no mail and changes neither the photos nor the cache.
+It does not control what gets published.
+
+| Exit | What to do |
+|---|---|
+| `0` | No findings in these checks. Preview the site and confirm you want to share everything in Photos. |
+| `1` | Review the advice or findings. Small images can be intentional. Replace broken exports and remove any private metadata. |
+| `2` | The check could not finish, the settings prevent startup or no photos were found. Fix these gaps and run it again, even if other findings are listed. |
+
+Contact is optional. Leave the three contact fields blank to keep it off.
+The check looks for missing settings and address errors. It cannot verify
+passwords or delivery. Test the form yourself before relying on it.
+
+**Without original protection, visitors can download originals with their
+metadata**, even when display copies have a watermark. Protection still
+allows people to copy displayed images. Review any public captions and
+camera details too.
+
+The gallery check looks for potential photos. It does not render pages,
+verify curated links, test cache access or confirm that derivatives are
+ready. For details run `/darkroom check` privately for settings or use the
+[quality](#check-photo-quality-before-publishing) and
+[metadata](#check-metadata-before-publishing) commands below for individual
+files. Their inspection limits apply here too. For example, a text sidecar,
+hidden entry or unsupported format can make the privacy check incomplete.
 
 ### Check photo quality before publishing
 
