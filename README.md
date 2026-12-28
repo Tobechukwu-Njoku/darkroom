@@ -327,6 +327,29 @@ names, addresses or setting values. It starts no server, makes no network
 requests, sends no mail and changes neither the photos nor the cache.
 It does not control what gets published.
 
+**To save a private HTML report**, add `--html` after `check-publication`.
+The command prints a complete web page to standard output. Your shell can
+save it as a file. Use a private folder **outside Photos, Config, web roots
+and shared or synced folders**. The report can reveal which protections
+are in place. Keep printed copies private too.
+
+For example, on a Linux computer with a private home folder and access to
+your Docker container, run these lines together. Replace `Darkroom` with
+your container name. The first line creates a new private folder so you
+won’t overwrite an earlier report.
+
+```bash
+folder=$(mktemp -d "$HOME/darkroom-report.XXXXXXXX") &&
+  echo "Open $folder/report.html" &&
+  docker exec Darkroom /darkroom check-publication --html > "$folder/report.html"
+```
+
+Open the file at the printed path in your browser to read or print it
+offline. The file is on the computer running the command. It needs no
+scripts, internet connection or running site. The same findings and exit
+codes apply in both formats. Even if the command returns `1` or `2`, read
+the report. If the file is empty, check the terminal for an error.
+
 Read the **portfolio health report** from the top. Check what visitors could
 download, fix confirmed problems and finish any incomplete checks. Then review
 the remaining findings. A metadata flag can be as ordinary as a date or a

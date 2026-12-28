@@ -49,12 +49,91 @@ fn run(root: &Path, cmd: &mut Command, status: i32) -> String {
         assert!(!stream.contains("PRIVATE"));
         assert!(!stream.contains("1234"));
         assert!(!stream.contains(root.to_str().expect("scratch folder")));
-        assert!(!stream.contains('@'));
+        let without_css = stream.replace(include_str!("../assets/publication.css"), "");
+        assert!(!without_css.contains('@'));
     }
     assert_eq!(output.status.code(), Some(status), "{stdout} {stderr}");
     assert!(stderr.is_empty() || stderr.contains("usage:"), "{stderr}");
     assert!(!root.join(".cache").exists());
     stdout
+}
+
+fn both_formats(root: &Path, cmd: &mut Command, status: i32) -> String {
+    let text = run(root, cmd, status);
+    let html = run(root, cmd.arg("--html"), status);
+    assert!(html.starts_with("<!DOCTYPE html><html lang=\"en\">"));
+    assert!(html.ends_with("</html>\n"));
+    assert!(html.contains(&format!("<strong>Exit {status}</strong>")));
+    for forbidden in ["<script", "<link", " src=", " href=", "url(", "@import"] {
+        assert!(!html.contains(forbidden), "{forbidden}");
+    }
+    let mut remaining = html.as_str();
+    let body = text
+        .strip_prefix("Portfolio health (offline) — ")
+        .expect("default report");
+    for line in body.lines().filter(|line| !line.is_empty()) {
+        let message = line.strip_prefix("- ").unwrap_or(line);
+        remaining = remaining
+            .split_once(message)
+            .unwrap_or_else(|| panic!("missing or out of order: {message}"))
+            .1;
+    }
+    html
+}
+
+#[test]
+fn standalone_report_preserves_outcomes_actions_and_privacy() -> io::Result<()> {
+    let dir = site()?;
+    let root = dir.path();
+    let folder = root.join("photos/PRIVATE album");
+    let file = folder.join("PRIVATE <img>.png");
+    fs::write(&file, photo(800, false))?;
+    let mut cmd = command(root);
+    cmd.env("SITE_NAME", "</title><script>PRIVATE</script>")
+        .env("GMAIL_USER", "PRIVATE@example.invalid")
+        .env("CONTACT_TO", "PRIVATE@example.invalid")
+        .env("GMAIL_APP_PASSWORD", "PRIVATE secret")
+        .env("PROTECT_ORIGINALS", "unmarked");
+    let clean = both_formats(root, &mut cmd, 0);
+    assert!(clean.contains("Delivery not tested") && clean.contains("unmarked zoom copies"));
+    assert!(!clean.contains("<ul>") && !clean.contains("<footer>"));
+
+    let tagged = photo(799, true);
+    fs::write(&file, &tagged)?;
+    let findings = both_formats(root, &mut command(root), 1);
+    assert!(findings.contains("1 flagged") && findings.contains("<footer>"));
+    assert!(!findings.contains("Finish incomplete checks"));
+
+    fs::write(folder.join("PRIVATE.jpg"), b"PRIVATE")?;
+    let incomplete = both_formats(root, &mut command(root), 2);
+    assert_eq!(incomplete.matches("<ul>").count(), 4);
+    assert!(incomplete.contains("1 flagged") && incomplete.contains("1 unreadable"));
+    assert_eq!(fs::read(file)?, tagged);
+    Ok(())
+}
+
+#[test]
+fn html_is_opt_in_and_incomplete_settings_still_produce_a_document() -> io::Result<()> {
+    let dir = site()?;
+    let root = dir.path();
+    for args in [
+        ["--html", "PRIVATE"],
+        ["--html", "--html"],
+        ["PRIVATE", "--html"],
+    ] {
+        assert_eq!(run(root, command(root).args(args), 2), "");
+    }
+    fs::remove_file(root.join(".env"))?;
+    fs::create_dir(root.join(".env"))?;
+    assert_eq!(
+        run(root, &mut command(root), 2),
+        "Portfolio health (offline) — Check incomplete. Resolve the gaps and run again before sharing.\n\n\
+         Finish incomplete checks\n- Settings incomplete. Check read access to .env and its parent folder.\n"
+    );
+    let html = both_formats(root, &mut command(root), 2);
+    assert!(!html.contains("Check summary"));
+    assert!(html.contains("<h2>Finish incomplete checks</h2>"));
+    Ok(())
 }
 
 #[test]
@@ -120,6 +199,30 @@ fn curated_text_and_placeholders_follow_the_gallery_merge() -> io::Result<()> {
     fs::write(&config, model.to_string())?;
     let out = run(root, &mut command(root), 1);
     assert!(out.contains("gallery entries checked: 4. Position labels only: 1."));
+    Ok(())
+}
+
+#[test]
+fn repeated_gallery_ids_count_once_but_distinct_galleries_can_share_a_photo() -> io::Result<()> {
+    let dir = site()?;
+    let root = dir.path();
+    fs::create_dir(root.join("photos/fauna"))?;
+    fs::write(root.join("photos/fauna/IMG_1234.png"), photo(800, false))?;
+    let gallery = |id| {
+        serde_json::json!({
+            "id":id, "title":"PRIVATE", "layout":"featured",
+            "photos":[{"src":"images/fauna/IMG_1234.png","w":800,"h":1}]
+        })
+    };
+    let model = serde_json::json!({
+        "categories":[gallery("fauna"), gallery("birds"), gallery("fauna")]
+    });
+    fs::write(root.join("config/content.json"), model.to_string())?;
+    let out = both_formats(root, &mut command(root), 1);
+    assert!(
+        out.contains("gallery entries checked: 2. Position labels only: 2."),
+        "{out}"
+    );
     Ok(())
 }
 

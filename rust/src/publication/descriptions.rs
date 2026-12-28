@@ -20,11 +20,16 @@ pub(super) struct Descriptions<'a> {
 impl<'a> Descriptions<'a> {
     pub(super) fn new(content: &'a Content) -> Self {
         let mut check = Self::default();
+        let mut seen = HashSet::new();
         for category in content.model["categories"]
             .as_array()
             .expect("validated categories")
         {
             let id = category["id"].as_str().expect("validated id");
+            // As in Site::new, repeated gallery IDs share one page.
+            if !seen.insert(id) {
+                continue;
+            }
             let folder = content.folders.get(id).map_or(id, String::as_str);
             if content.model["autoScanFolders"] == true {
                 check.folders.insert(folder);

@@ -1,5 +1,6 @@
 //! Offline only. Never forward settings diagnostics, file reports or errors.
 mod descriptions;
+mod html;
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -24,8 +25,8 @@ struct Report {
 }
 
 impl Report {
-    fn write(&self, mut out: impl Write) -> io::Result<u8> {
-        let (status, conclusion) = if !self.gaps.is_empty() {
+    fn outcome(&self) -> (u8, &'static str) {
+        if !self.gaps.is_empty() {
             (
                 2,
                 "Check incomplete. Resolve the gaps and run again before sharing.",
@@ -37,32 +38,24 @@ impl Report {
                 0,
                 "No issues found in these checks. Preview your site before sharing.",
             )
-        };
-        writeln!(out, "Portfolio health (offline) — {conclusion}")?;
-        for line in &self.summary {
-            writeln!(out, "{line}")?;
         }
-        for (heading, actions) in [
-            ("Fix confirmed problems", &self.problems),
+    }
+
+    fn actions(&self) -> impl Iterator<Item = (&'static str, &[String])> {
+        [
+            ("Fix confirmed problems", self.problems.as_slice()),
             ("Finish incomplete checks", &self.gaps),
             ("Review before sharing", &self.review),
             ("Advice", &self.advice),
-        ] {
-            if !actions.is_empty() {
-                writeln!(out, "\n{heading}")?;
-                for action in actions {
-                    writeln!(out, "- {action}")?;
-                }
-            }
-        }
-        if self.photo_findings {
-            writeln!(
-                out,
-                "\nFor file names, run check-quality or check-metadata privately on the Photos folder."
-            )?;
-        }
-        out.flush()?;
-        Ok(status)
+        ]
+        .into_iter()
+        .filter(|(_, actions)| !actions.is_empty())
+    }
+
+    fn follow_up(&self) -> Option<&'static str> {
+        self.photo_findings.then_some(
+            "For file names, run check-quality or check-metadata privately on the Photos folder.",
+        )
     }
 }
 
@@ -71,13 +64,46 @@ impl Report {
 ///
 /// # Errors
 /// Returns an error if the summary cannot be written.
-pub fn check_publication(app_root: &Path, out: impl Write) -> io::Result<u8> {
+pub fn check_publication(app_root: &Path, mut out: impl Write) -> io::Result<u8> {
+    let report = inspect(app_root)?;
+    let (status, conclusion) = report.outcome();
+    writeln!(out, "Portfolio health (offline) — {conclusion}")?;
+    for line in &report.summary {
+        writeln!(out, "{line}")?;
+    }
+    for (heading, actions) in report.actions() {
+        writeln!(out, "\n{heading}")?;
+        for action in actions {
+            writeln!(out, "- {action}")?;
+        }
+    }
+    if let Some(note) = report.follow_up() {
+        writeln!(out, "\n{note}")?;
+    }
+    out.flush()?;
+    Ok(status)
+}
+
+/// Write a standalone HTML document with the same findings and exit codes as [`check_publication`].
+///
+/// # Errors
+/// Returns an error if the report cannot be written.
+pub fn check_publication_html(app_root: &Path, mut out: impl Write) -> io::Result<u8> {
+    let report = inspect(app_root)?;
+    let (status, conclusion) = report.outcome();
+    let document = html::document(&report, status, conclusion).into_string();
+    writeln!(out, "{document}")?;
+    out.flush()?;
+    Ok(status)
+}
+
+fn inspect(app_root: &Path) -> io::Result<Report> {
     let mut report = Report::default();
     let Ok(env) = environment_at(app_root) else {
         report
             .gaps
             .push("Settings incomplete. Check read access to .env and its parent folder.".into());
-        return report.write(out);
+        return Ok(report);
     };
 
     // Some optional settings fall back with a warning. Keep just that signal,
@@ -142,7 +168,7 @@ pub fn check_publication(app_root: &Path, out: impl Write) -> io::Result<u8> {
     if let Some(check) = descriptions {
         check.report(&mut report);
     }
-    report.write(out)
+    Ok(report)
 }
 
 fn check_privacy(root: &Path, captions: Option<&mut photos::CaptionIndex>, report: &mut Report) {
