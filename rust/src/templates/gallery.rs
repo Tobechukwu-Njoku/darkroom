@@ -272,14 +272,19 @@ pub(super) fn render(
         .enumerate()
         .map(|(i, p)| Photo::new(p, i, site, &mut seen))
         .collect();
-    let layout = text(category, "layout");
+    let id = text(category, "id");
+    let layout = site
+        .appearance
+        .galleries
+        .get(id)
+        .and_then(|g| g.layout.as_deref())
+        .unwrap_or_else(|| text(category, "layout"));
     let tiles = if layout == "film" {
         film(&photos)
     } else {
         book::render(&photos, layout, site.appearance.gallery_spacing)
     };
     let preload = photos.first().map_or_else(|| html! {}, hint);
-    let id = text(category, "id");
     (
         preload,
         html! {

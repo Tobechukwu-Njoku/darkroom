@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="customiser/editor.css">
   <script defer src="customiser/editor.js"></script>
   <script defer src="customiser/preview.js"></script>
+  <script defer src="customiser/organiser.js"></script>
 </head>
 <body>
   <header class="top">
@@ -43,11 +44,48 @@
         </div>
       </div>
       <div class="stage">
-        <div class="screen"><iframe title="Featured gallery sample · scroll to see more"></iframe></div>
+        <div class="screen"><iframe title="Gallery preview · scroll to see more"></iframe></div>
       </div>
     </section>
 
     <section class="controls" aria-label="Appearance settings">
+      <div class="group" id="organiser">
+        <details>
+          <summary>Organise galleries</summary>
+          <p>Copy a gallery link from your site map, or type its ID. Add only galleries you want to change. This list can’t publish or hide anything.</p>
+          <label for="galleryId">Gallery link or ID</label>
+          <div class="actions">
+            <input id="galleryId" list="builtins" placeholder="e.g. featured" autocomplete="off" spellcheck="false">
+            <datalist id="builtins"></datalist>
+            <button id="addGallery">Add</button>
+          </div>
+          <p id="galleryStatus" role="status"></p>
+          <div id="gallerySettings" hidden>
+            <ol id="galleryList" aria-label="Galleries to customise"></ol>
+            <div class="actions">
+              <button id="earlier">Move up</button>
+              <button id="later">Move down</button>
+              <button id="forget">Remove</button>
+            </div>
+            <label class="sample"><input type="checkbox" id="useGalleryOrder"> Show these galleries first</label>
+            <p>Moving a gallery turns this on. The first published gallery becomes Home. Others follow in their usual order. Remove clears just that gallery’s choices.</p>
+            <h3 id="editing"></h3>
+            <label class="position" for="layout">Layout
+              <select id="layout"><option value="">Site default</option></select>
+            </label>
+            <p>Try Desktop and Mobile. This sample uses up to three photos and estimates the default layout.</p>
+            <h3>Gallery cover</h3>
+            <p>Pick up to three photos from this gallery, then select a thumbnail. Only the chosen filename goes into your settings. Keep the same spelling on the site.</p>
+            <div class="actions">
+              <button id="chooseCovers">Choose photos</button>
+              <button id="clearCover">Use default</button>
+            </div>
+            <div id="covers" role="group" aria-label="Choose a gallery cover"></div>
+            <p id="currentCover" role="status"></p>
+            <p>Darkroom checks the published photos. Without a match it tries <code>cover.jpg</code>, then picks automatically.</p>
+          </div>
+        </details>
+      </div>
       <div class="group">
         <h2 id="font-label">Typography</h2>
         <div class="picker">
@@ -58,7 +96,7 @@
         <fieldset>
           <legend>Theme</legend>
           <div id="swatches"></div>
-          <p id="autoHelp" hidden>Auto estimates colours from the closest landscape to 3:2, or the first photo. The site samples a resized WebP, so colours may differ. Grey or unavailable covers use neutral colours.</p>
+          <p id="autoHelp" hidden>Auto estimates colours from the cover among your preview photos. The site samples a resized WebP, so colours may differ. Grey or unavailable covers use neutral colours.</p>
         </fieldset>
       </div>
       <div class="group">
@@ -100,10 +138,10 @@
         <div class="actions">
           <button id="photos">Choose photos</button>
           <button id="logo">Choose logo</button>
-          <input type="file" id="pictures" accept="image/jpeg,image/png,image/webp,image/avif" multiple hidden>
+          <input type="file" id="pictures" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple hidden>
           <input type="file" id="mark" accept="image/png" hidden>
         </div>
-        <p>Up to three JPEG, PNG, WebP or AVIF photos and a PNG logo.</p>
+        <p>Up to three JPEG, PNG, WebP, AVIF or GIF photos and a PNG logo.</p>
         <button id="samples" hidden>Restore sample images</button>
       </div>
       <div class="group">
@@ -130,6 +168,8 @@
       * { animation: none !important; transition: none !important; }
       button.menu { cursor: default; }
       .watermark { position: absolute; background: center / 100% 100% no-repeat; pointer-events: none; }
+      .strip .frame { container-type: size; display: grid; place-items: center; }
+      .strip .exposure { position: relative; width: min(100cqw, 100cqh * var(--r)); aspect-ratio: var(--r); }
     </style>
     <div class="ambient" aria-hidden="true">
       <span class="blob blob--1"></span><span class="blob blob--2"></span><span class="blob blob--3"></span>
@@ -142,14 +182,7 @@
           <span class="brand__slogan">Landscape photography</span>
         </div>
         <nav inert>
-          <ul class="nav__list">
-            <li><span class="nav__link" aria-current="page">Featured</span></li>
-            <li><span class="nav__link">Landscape</span></li>
-            <li><span class="nav__link">Urban</span></li>
-            <li><span class="nav__link">Film</span></li>
-            <li><span class="nav__link">About</span></li>
-            <li><span class="nav__link">Contact</span></li>
-          </ul>
+          <ul class="nav__list"></ul>
           <button class="menu">☰</button>
         </nav>
       </div>
@@ -160,7 +193,7 @@
         <h1 class="intro__title">Featured</h1>
         <p class="intro__tagline">“Along the Pacific coast”</p>
       </header>
-      <div class="book featured"></div>
+      <div id="tiles" class="book featured"></div>
     </main>
   </template>
 </body>

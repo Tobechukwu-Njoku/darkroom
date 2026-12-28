@@ -41,6 +41,17 @@ const title = text => text[0].toUpperCase() + text.slice(1);
 const storageKey = 'darkroom.appearance.v1';
 const maxBytes = 16 * 1024;
 let settings = {};
+const layouts = ['featured', 'fauna', 'people', 'landscape', 'urban', 'film'];
+
+function galleryId(value) {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]+$/.test(value) &&
+    !['about', 'contact', 'thanks', 'healthz', 'sitemap', 'images', 'api', 'assets'].includes(value);
+}
+
+function coverName(value) {
+  return typeof value === 'string' && !value.startsWith('.') &&
+    !/[/\\\p{Cc}\p{Cs}]/u.test(value) && /\.(jpe?g|png|webp|avif|gif)$/i.test(value);
+}
 
 function notice(message, error = false) {
   byId('notice').textContent = message;
@@ -54,10 +65,20 @@ function validate(text) {
   const data = JSON.parse(text);
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
   const structure = text.replace(/"(?:[^"\\]|\\.)*"/gu, '""').replace(/\b(true|false)\b/g, '');
-  if (structure.split(':').length - 1 !== Object.keys(data).length ||
-      /[-.eE]/.test(structure)) throw new Error();
+  let fields = Object.keys(data).length;
   for (const [key, value] of Object.entries(data)) {
-    if (key === 'protectOriginals') {
+    if (key === 'galleries') {
+      if (!Array.isArray(value)) throw new Error();
+      const seen = new Set();
+      for (const gallery of value) {
+        if (!galleryId(gallery?.id) || seen.has(gallery.id) ||
+            Object.keys(gallery).some(k => !['id', 'layout', 'cover'].includes(k)) ||
+            ('layout' in gallery && !layouts.includes(gallery.layout)) ||
+            ('cover' in gallery && !coverName(gallery.cover))) throw new Error();
+        fields += Object.keys(gallery).length;
+        seen.add(gallery.id);
+      }
+    } else if (key === 'protectOriginals' || key === 'useGalleryOrder') {
       if (typeof value !== 'boolean') throw new Error();
     } else if (key === 'theme' || key === 'typography' || key === 'watermarkPosition') {
       if (typeof value !== 'string') throw new Error();
@@ -71,13 +92,14 @@ function validate(text) {
       if (!Number.isInteger(value) || value < min || value > max) throw new Error();
     }
   }
+  if (structure.split(':').length - 1 !== fields || /[-.eE]/.test(structure)) throw new Error();
   return data;
 }
 
 function updateStorage(action) {
   try {
     action(localStorage);
-    byId('storage').textContent = 'Only appearance settings are remembered in this browser. Keep a downloaded copy.';
+    byId('storage').textContent = 'This browser remembers settings, including gallery IDs and chosen cover filenames. Keep a downloaded copy.';
   } catch {
     byId('storage').textContent = 'Browser storage unavailable. Download your settings before closing this tab.';
   }
@@ -308,6 +330,7 @@ byId('settings').onchange = async event => {
     failedImport = false;
     settings = data;
     refresh();
+    openOrganiser();
     save();
     notice('Imported appearance settings. Preview images stay in this tab.');
   } catch {
@@ -320,13 +343,18 @@ byId('settings').onchange = async event => {
 };
 
 byId('download').onclick = () => {
+  let file = new Blob([JSON.stringify(settings, null, 2) + '\n'], { type: 'application/json' });
+  if (file.size > maxBytes) file = new Blob([JSON.stringify(settings)], { type: 'application/json' });
+  if (file.size > maxBytes) {
+    notice('Your settings exceed 16 KiB. Remove a few gallery entries before downloading.', true);
+    return;
+  }
   const warning = [
     failedImport && 'The last import failed. This download uses the settings in the editor instead.',
     !settings.protectOriginals && exposure,
   ].filter(Boolean).join('\n');
   if (warning && !confirm(warning + '\n\nDownload these settings?')) return;
   const link = document.createElement('a');
-  const file = new Blob([JSON.stringify(settings, null, 2) + '\n'], { type: 'application/json' });
   link.href = URL.createObjectURL(file);
   link.download = 'appearance.json';
   link.click();
@@ -348,6 +376,7 @@ byId('reset').onclick = () => {
     ? storage.setItem(storageKey, JSON.stringify(settings))
     : storage.removeItem(storageKey));
   refresh();
+  openOrganiser();
   restoreImages();
   notice(protectedReset
     ? 'Editor reset. Protection and watermark settings kept. Preview images cleared.'
@@ -356,7 +385,7 @@ byId('reset').onclick = () => {
 
 updateStorage(storage => {
   const saved = storage.getItem(storageKey);
-  if (saved && saved.length <= maxBytes) {
+  if (saved) {
     try { settings = validate(saved); }
     catch { storage.removeItem(storageKey); }
   }

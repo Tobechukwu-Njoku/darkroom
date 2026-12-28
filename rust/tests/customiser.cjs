@@ -66,6 +66,10 @@ async function renderer(browser, json, desktop, mobile, marked) {
       const dir = path.join(cwd, 'photos/featured');
       await fs.mkdir(dir, { recursive: true });
       await fs.writeFile(path.join(dir, 'black.png'), marked.photo.buffer);
+      if (marked.cover) {
+        env.GALLERIES = 'people,featured';
+        await fs.writeFile(path.join(dir, 'cover.png'), marked.cover.buffer);
+      }
     } else if (desktop[2].logo) await fs.copyFile(logo, path.join(cwd, 'logo.png'));
     const child = spawn(binary, [], { cwd, env, stdio: ['ignore', 'ignore', 'pipe'] });
     const stopped = once(child, 'exit');
@@ -80,7 +84,17 @@ async function renderer(browser, json, desktop, mobile, marked) {
       assert.ok(port, 'renderer did not start');
       const base = 'http://127.0.0.1:' + port;
       if (marked) {
-        await checkMarkedCopy(browser, base);
+        await checkMarkedCopy(browser, base, marked.cover);
+        if (marked.cover) {
+          const page = await browser.newPage({ javaScriptEnabled: false });
+          await page.goto(base);
+          assert.equal(await page.locator('.roll .ph').count(), 2);
+          await page.goto(base + '/sitemap');
+          const link = page.locator('.cover').first();
+          assert.equal(await link.getAttribute('href'), '/featured');
+          assert.match(await link.locator('img').getAttribute('src'), /^\/images\/featured\/black\.png\?/);
+          await page.close();
+        }
         return;
       }
       for (const [width, height, expected] of [desktop, mobile]) {
@@ -99,17 +113,22 @@ async function renderer(browser, json, desktop, mobile, marked) {
   }
 }
 
-async function checkMarkedCopy(browser, base) {
+async function checkMarkedCopy(browser, base, cover) {
   const page = await browser.newPage();
   // Protected originals return 404 until a marked WebP is ready.
-  const url = base + '/images/featured/black.png?original';
-  let response = await page.request.get(url);
-  for (let attempt = 0; response.status() === 404 && attempt < 120; attempt++) {
-    await new Promise(resolve => setTimeout(resolve, 250));
-    response = await page.request.get(url);
+  async function ready(filename) {
+    const url = base + '/images/featured/' + filename + '?original';
+    let response = await page.request.get(url);
+    for (let attempt = 0; response.status() === 404 && attempt < 120; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      response = await page.request.get(url);
+    }
+    assert.equal(response.status(), 200);
+    assert.equal(response.headers()['content-type'], 'image/webp');
+    return response;
   }
-  assert.equal(response.status(), 200);
-  assert.equal(response.headers()['content-type'], 'image/webp');
+  if (cover) await ready('cover.png');
+  const response = await ready('black.png');
   const [inside, outside, corner] = await page.evaluate(async src => {
     const image = new Image();
     image.src = src;
@@ -306,6 +325,74 @@ async function checkWatermark(browser, page, load) {
   await page.locator('#reset').click();
 }
 
+async function checkOrganiser(browser, page, load) {
+  const preview = await load();
+  const initial = { ...protectedFile, theme: 'auto', watermarkSize: 50, watermarkPosition: 'center' };
+  await importSettings(page, initial);
+  await page.getByText(/Imported appearance/).waitFor();
+  await page.locator('#organiser summary').press('Enter');
+  const input = page.locator('#galleryId');
+  await input.fill('https://photos.example');
+  await input.press('Enter');
+  assert.equal(await page.locator('#galleryList button').count(), 0);
+  for (const value of ['people', 'https://photos.example/featured?private#photo-id']) {
+    await input.fill(value);
+    await input.press('Enter');
+  }
+  assert.equal(await page.locator('#useGalleryOrder').isChecked(), false);
+  await page.locator('#earlier').press('Enter');
+  assert.deepEqual(await page.locator('#galleryList button').allTextContents(), ['featured', 'people']);
+  assert.equal(await page.locator('#useGalleryOrder').isChecked(), true);
+  const create = makePhoto(page);
+  const photo = await create('black', 600, 400);
+  const cover = { ...await create('red', 300, 400), name: 'cover.png' };
+  await page.locator('#pictures').setInputFiles([photo, cover, await create('blue', 300, 200)]);
+  await page.locator('#covers button').last().waitFor();
+  assert.equal((await inspect(preview)).background, 'rgb(24, 8, 8)');
+  await page.locator('#covers button').first().press('Space');
+  assert.equal((await inspect(preview)).background, 'rgb(6, 6, 8)');
+  for (const name of ['featured', 'people', 'landscape', 'fauna', 'urban', 'film']) {
+    await page.locator('#layout').selectOption(name);
+    const tiles = preview.locator(name === 'film' ? '.roll .ph' : '.book.' + name + ' .ph');
+    assert.equal(await tiles.count(), 3);
+    assert.ok(await tiles.evaluateAll(list => list.every(tile => tile.offsetWidth > 0)));
+  }
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.locator('#mobile').click();
+  assert.equal(await preview.evaluate(() => innerWidth), 390);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.ok(await preview.locator('.strip .watermark').first().isVisible());
+  const json = await download(page, null);
+  const expected = { ...initial, useGalleryOrder: true,
+    galleries: [{ id: 'featured', layout: 'film', cover: 'black.png' }, { id: 'people' }] };
+  assert.deepEqual(JSON.parse(json), expected);
+  assert.deepEqual(await page.evaluate(() => Object.values(localStorage).map(JSON.parse)), [expected]);
+  await renderer(browser, json, null, null, { photo, cover, png: await create('rgba(255,255,255,0.5)', 80, 40) });
+  await page.locator('#clearCover').press('Enter');
+  await page.locator('#forget').press('Enter');
+  await importSettings(page, expected);
+  await page.getByText(/Imported appearance/).waitFor();
+  assert.equal(await page.locator('#layout').inputValue(), 'film');
+  assert.match(await page.locator('#currentCover').textContent(), /black\.png/);
+  assert.equal(await page.locator('#covers button').count(), 0);
+  for (const invalid of [
+    '{"galleries":[{"id":"film","id":"urban"}]}',
+    '{"galleries":[{"id":"featured","cover":"../private.jpg"}]}',
+    '{"galleries":[{"id":"featured","layout":"other"}]}',
+    '{"galleries":[{"id":"featured"},{"id":"featured"}]}',
+  ]) {
+    await page.locator('#notice').evaluate(message => message.replaceChildren());
+    await page.locator('#settings').setInputFiles({
+      name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(invalid),
+    });
+    await page.getByText(/Could not import/).waitFor();
+  }
+  assert.deepEqual(JSON.parse(await download(page, /last import failed/)), expected);
+  await page.locator('#reset').press('Enter');
+  assert.ok(await page.locator('#protectOriginals').isChecked());
+  assert.equal(await page.locator('#galleryList button').count(), 0);
+}
+
 async function check(browser, screenshots) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
   page.setDefaultTimeout(30000);
@@ -432,6 +519,7 @@ async function check(browser, screenshots) {
   assert.equal(await page.evaluate(() => localStorage.length), 0);
 
   await checkWatermark(browser, page, load);
+  await checkOrganiser(browser, page, load);
   await page.addInitScript(() => Object.defineProperty(window, 'localStorage', {
     get() { throw new DOMException('denied', 'SecurityError'); },
   }));
