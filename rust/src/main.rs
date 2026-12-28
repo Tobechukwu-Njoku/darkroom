@@ -62,11 +62,18 @@ fn main() -> ExitCode {
     }
 
     if publication {
-        if args.next().is_some() {
-            tracing::error!("usage: darkroom check-publication (uses PHOTOS_DIR)");
-            return ExitCode::from(2);
-        }
-        let Ok(status) = darkroom::check_publication(&app_root, std::io::stdout().lock()) else {
+        let out = std::io::stdout().lock();
+        let result = match args.next() {
+            None => darkroom::check_publication(&app_root, out),
+            Some(flag) if flag == "--html" && args.next().is_none() => {
+                darkroom::check_publication_html(&app_root, out)
+            }
+            _ => {
+                tracing::error!("usage: darkroom check-publication [--html] (uses PHOTOS_DIR)");
+                return ExitCode::from(2);
+            }
+        };
+        let Ok(status) = result else {
             tracing::error!("Incomplete publication check. Cannot write the report.");
             return ExitCode::from(2);
         };

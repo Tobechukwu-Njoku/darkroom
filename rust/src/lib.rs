@@ -23,7 +23,7 @@ use std::sync::LazyLock;
 
 pub use favicon::check_favicon;
 pub use pages::AppState;
-pub use publication::check_publication;
+pub use publication::{check_publication, check_publication_html};
 
 use axum::Router;
 
