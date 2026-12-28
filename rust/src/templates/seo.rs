@@ -111,7 +111,9 @@ impl Site<'_> {
             .photographer()
             .map_or_default(|name| format!(" by {name}"));
         if let Some(category) = gallery {
-            if let Some(description) = nonempty(category, "description") {
+            if let Some(description) = nonempty(category, "description")
+                .or_else(|| nonempty(category, "folderIntroduction"))
+            {
                 return description.to_owned();
             }
             let mut description = format!("{title} photography{byline}.");

@@ -165,17 +165,24 @@ impl Library {
         Ok(())
     }
 
-    pub(crate) fn populate(&self, model: &mut Value, folders: &HashMap<String, String>) {
+    pub(crate) fn populate(
+        &self,
+        model: &mut Value,
+        folders: &HashMap<String, String>,
+        show_gallery_intros: bool,
+    ) {
         let auto = model["autoScanFolders"] == true;
         for category in model["categories"]
             .as_array_mut()
             .expect("validated categories")
         {
             let id = category["id"].as_str().expect("validated id").to_owned();
+            let folder = folders.get(&id).unwrap_or(&id);
             let photos = category["photos"].as_array_mut().expect("validated photos");
             // Local tiles and their preloads require a discovered, ready image
             // even when scanning for additional photos is disabled.
             let mut configured = HashSet::new();
+            let mut has_folder_photo = false;
             for photo in &mut *photos {
                 // Only discovery supplies these rendering fields.
                 let fields = photo.as_object_mut().expect("validated photo");
@@ -193,18 +200,24 @@ impl Library {
                 ImageRoute::Local(path) => {
                     let source = &self.photos[&path];
                     source.populate(photo, &path, self.protected());
-                    let name = path.rsplit('/').next().expect("photo filename");
+                    let (parent, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
                     source.apply_text(photo, filename_alt(name, None));
+                    // Keep stand-ins in the deduplication set, but never let
+                    // them authorise publishing the folder's introduction.
+                    if parent == folder && photo["placeholder"] != true {
+                        has_folder_photo = true;
+                    }
                     configured.insert(path);
                     true
                 }
             });
-            if !auto {
-                continue;
-            }
             let mut found = vec![];
-            let folder = folders.get(&id).unwrap_or(&id);
-            for name in self.ordered_images(folder, self.photo_order) {
+            let names = if auto {
+                self.ordered_images(folder, self.photo_order)
+            } else {
+                Vec::new()
+            };
+            for name in names {
                 let path = format!("{folder}/{name}");
                 let photo = &self.photos[&path];
                 if !self.displayable(photo) || configured.contains(&path) {
@@ -219,8 +232,18 @@ impl Library {
                 found.push(tile);
             }
             if !found.is_empty() {
+                has_folder_photo = true;
                 photos.retain(|photo| photo["placeholder"] != true);
                 photos.extend(found);
+            }
+            let fields = category.as_object_mut().expect("validated category");
+            fields.remove("folderIntroduction");
+            if show_gallery_intros
+                && has_folder_photo
+                && !fields.contains_key("description")
+                && let Some(text) = self.gallery_introduction(folder)
+            {
+                fields.insert("folderIntroduction".into(), Value::String(text));
             }
         }
         let about = &mut model["about"];
@@ -500,7 +523,7 @@ mod tests {
                     ]}]
                 });
                 let mut rendered = source.clone();
-                library.populate(&mut rendered, &HashMap::new());
+                library.populate(&mut rendered, &HashMap::new(), false);
                 let photos = rendered["categories"][0]["photos"]
                     .as_array()
                     .expect("photos");
@@ -556,7 +579,7 @@ mod tests {
                 "full":true,"feature":true,"isolate":true,"originalBytes":1
             }]}]
         });
-        library.populate(&mut model, &HashMap::new());
+        library.populate(&mut model, &HashMap::new(), false);
         let photo = &model["categories"][0]["photos"][0];
         assert_eq!(photo["w"], 16);
         assert_eq!(photo["h"], 32);

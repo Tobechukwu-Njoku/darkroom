@@ -328,7 +328,11 @@ impl AppState {
             Some(content) if !needs_inventory => content,
             _ => content::load(cfg, photos).map_err(io::Error::other)?,
         };
-        photos.populate(&mut content.model, &content.folders);
+        photos.populate(
+            &mut content.model,
+            &content.folders,
+            cfg.show_gallery_intros,
+        );
         Ok(content)
     }
 
