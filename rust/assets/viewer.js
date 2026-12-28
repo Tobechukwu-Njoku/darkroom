@@ -76,6 +76,117 @@
   window.addEventListener('resize', previewVisible);
   window.addEventListener('pagehide', clearPreview);
 
+  function rememberGallery() {
+    const gallery = document.querySelector('.gallery[data-gallery]');
+    const id = gallery?.dataset.gallery;
+    if (!id || id.length > 256) return;
+    const key = 'darkroom.positions.v1';
+    const limit = 12;
+    const valid = value => value === null ||
+      (typeof value === 'string' && /^photo-[a-f0-9]{32}(-\d{1,10})?$/.test(value));
+    function read() {
+      const raw = localStorage.getItem(key);
+      if (!raw || raw.length > 8192) return [];
+      let entries;
+      try { entries = JSON.parse(raw); } catch { return []; }
+      if (!Array.isArray(entries) || entries.length > limit) return [];
+      return entries.filter(e => e && typeof e.id === 'string' && /^[\w-]{1,256}$/.test(e.id) &&
+        valid(e.photo) && valid(e.anchor) && Number.isFinite(e.offset) && e.offset >= 0 && e.offset <= 1)
+        .map(({ id, photo, anchor, offset }) => ({ id, photo, anchor, offset }));
+    }
+
+    // Use only this gallery's rendered links. The same gallery can appear
+    // at home, at its named path and on a shared photo page.
+    const tile = photo => photo && gallery.querySelector('.frame[href="#' + photo + '"]');
+    let last, resume, changed = false;
+    function current() {
+      const shot = visible();
+      if (shot) {
+        last = shot.id;
+        changed = true;
+      }
+    }
+
+    // Track the tile nearest the viewport centre independently of the
+    // last full view. The fraction is 0 on entry and 1 on leaving the
+    // viewport, so the same point survives a different tile size.
+    function position() {
+      const shot = visible();
+      if (shot) return { anchor: shot.id, offset: 0.5 };
+      let anchor = null, offset = 0;
+      if (scrollY > 0) {
+        for (const frame of gallery.querySelectorAll('.frame')) {
+          const { top, height } = frame.getBoundingClientRect();
+          const fraction = (innerHeight - top) / (innerHeight + height);
+          if (Math.abs(fraction - 0.5) < Math.abs(offset - 0.5)) {
+            anchor = frame.hash.slice(1);
+            offset = fraction;
+          }
+        }
+      }
+      return { anchor, offset };
+    }
+    function save() {
+      if (!changed || document.prerendering) return;
+      try {
+        const entries = read().filter(e => e.id !== id);
+        const { anchor, offset } = position();
+        const photo = visible()?.id || last || null;
+        if (anchor || photo) entries.unshift({ id, photo, anchor, offset });
+        if (entries.length) localStorage.setItem(key, JSON.stringify(entries.slice(0, limit)));
+        else localStorage.removeItem(key);
+        changed = false;
+      } catch { /* Storage may be unavailable or full. */ }
+    }
+
+    // Never race native history restoration, a deep link or someone
+    // already interacting while the page loads. Leave focus and URL alone.
+    let interrupted = location.href.includes('#');
+    const interrupt = () => { interrupted = true; };
+    for (const event of ['pointerdown', 'wheel', 'keydown', 'focusin']) {
+      window.addEventListener(event, interrupt, { once: true, passive: true });
+    }
+    window.addEventListener('scroll', () => { interrupted = changed = true; });
+    viewer.addEventListener('scroll', current);
+    window.addEventListener('hashchange', () => {
+      interrupted = true;
+      if (viewer.clientWidth) resume?.remove();
+      current();
+    });
+    window.addEventListener('pagehide', save);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+
+    function restore() {
+      let saved;
+      try { saved = read().find(e => e.id === id); } catch { return; }
+      current();
+      if (!saved || viewer.clientWidth) return;
+      const previous = tile(saved.photo);
+      // A visitor can open and close a newer photo before pageshow.
+      if (previous && !last) last = previous.hash.slice(1);
+      if (interrupted || scrollY || location.href.includes('#') || viewer.querySelector('[autofocus]') ||
+          performance.getEntriesByType('navigation')[0]?.type !== 'navigate') return;
+      if (previous) {
+        resume = document.createElement('a');
+        resume.className = 'resume';
+        resume.href = previous.hash;
+        resume.textContent = 'Resume photo ' + previous.id.slice('tile-'.length);
+        gallery.prepend(resume);
+      }
+      const frame = tile(saved.anchor);
+      if (frame) {
+        const { top, height } = frame.getBoundingClientRect();
+        window.scrollBy(0, top - innerHeight + saved.offset * (innerHeight + height));
+      }
+    }
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) return;
+      if (document.prerendering) document.addEventListener('prerenderingchange', restore, { once: true });
+      else restore();
+    }, { once: true });
+  }
+  rememberGallery();
+
   let active, drag, gesture, tap;
   const failed = new Set();
   const label = button => {

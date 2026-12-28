@@ -2,8 +2,8 @@
 
 Darkroom serves a photography portfolio from a folder of photos. One Rust binary renders
 six gallery layouts, a photo viewer, About and Contact pages. Browsing, sharing and
-contact work with JavaScript disabled. Zoom, slideshows and favourites use bundled scripts.
-Favourites also need browser storage.
+contact work with JavaScript disabled. Zoom, slideshows, favourites and remembering
+your place use bundled scripts. Favourites and saved positions also need browser storage.
 Fonts, styles and placeholder images ship with the site.
 
 Run one container per portfolio. If you're coming from the Node image, read
@@ -1030,6 +1030,22 @@ If you remove a photo, its `/photo/…` share link returns 404. A link like
 gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
 a gallery while another still has photos can make its URL return 404.
 Older links like `/urban#shot-2` still open the photo currently in that position.
+
+### Return to a gallery
+
+When you come back to a gallery, Darkroom scrolls to where you stopped
+browsing. Choose **Resume photo** to reopen your last full photo. You can
+close a photo and scroll further down the gallery without losing that link.
+If you leave with the viewer open, the gallery returns to that photo’s tile.
+Shared links and explicit fragments still take you to their own destinations.
+Back, Forward and reload keep the browser’s usual scroll behaviour.
+
+Your browser keeps the gallery ID, photo IDs and a relative scroll position
+for up to 12 galleries in this site's local storage. Reordering photos keeps
+your place. Removed photos are skipped. Darkroom never sends these saved
+positions to the server or syncs them across devices. Clear site data to
+forget them on a shared device. This also clears favourites. With scripts
+or storage blocked, galleries still work without this feature.
 
 ### Favourites
 

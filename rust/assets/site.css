@@ -396,6 +396,27 @@ body:has(:popover-open) { overflow: hidden; }
   :root { --header-h: 8px; }
 }
 
+/* Resume comes first for Skip to content. Place it after the tiles
+   visually so it sticks to the viewport until the footer comes up. */
+.gallery:has(> .resume) { display: flex; flex-direction: column; gap: 16px; }
+.gallery:has(> .resume) > .roll { width: 100%; }
+.resume {
+  order: 1;
+  align-self: flex-end;
+  position: sticky;
+  z-index: 2;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  margin-right: max(0px, env(safe-area-inset-right) - var(--gutter));
+  padding: 10px 16px;
+  line-height: 22px;
+  font-size: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-2);
+}
+.resume:hover, .resume:focus-visible { text-decoration: underline; }
+body:has(:popover-open) .resume { visibility: hidden; }
+
 .ph { position: relative; min-width: 0; margin: 0; }
 .frame { display: block; position: relative; }
 .frame:focus-visible { border-radius: 0; outline-offset: -4px; box-shadow: 0 0 0 3px #060608; z-index: 1; }

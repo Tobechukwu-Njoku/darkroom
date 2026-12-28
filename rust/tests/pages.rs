@@ -74,7 +74,7 @@ async fn request(app: &Router, method: &str, path: &str, fields: &[(&str, &str)]
     let policy = parts.headers[header::CONTENT_SECURITY_POLICY]
         .to_str()
         .expect("policy");
-    let hash = "'sha256-hz8svaPZMDqRZ6izU7AgeU90Di8v8LPbmCgdP2+XqfM=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8=' ";
+    let hash = "'sha256-BzKdA4Ns8iDYAvEK4i8dtoSuW6yxVIhA/0P0vbGimcE=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8=' ";
     assert_eq!(
         policy.replacen(hash, "", 1),
         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -284,6 +284,10 @@ async fn shell_and_gallery_contents_are_in_the_document() {
         let title = category["title"].as_str().expect("title");
         let page = get(&app, &format!("/{id}")).await;
         assert!(sitemap.text().contains(&format!("href=\"/{id}\"")));
+        assert!(
+            page.text()
+                .contains(&format!("<section class=\"gallery\" data-gallery=\"{id}\""))
+        );
         assert!(
             page.text()
                 .contains(&format!("href=\"/{id}\" aria-current=\"page\""))

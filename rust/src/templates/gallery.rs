@@ -321,7 +321,7 @@ pub(super) fn render(
     (
         preload,
         html! {
-            section.gallery aria-label={(text(category,"title")) " gallery"} { (tiles) }
+            section.gallery data-gallery=(id) aria-label={(text(category,"title")) " gallery"} { (tiles) }
             @if !photos.is_empty() {
                 div.viewer role="region" aria-label="Photo viewer" {
                     @for photo in &photos {
