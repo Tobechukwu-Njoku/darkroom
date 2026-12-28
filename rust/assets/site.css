@@ -515,6 +515,11 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   object-fit: contain;
   pointer-events: auto;
 }
+/* Follow the rendered layout, including gallery overrides. */
+.gallery:has(> .book) + .viewer:not(:fullscreen) .shot:not(.magnified) img {
+  border-radius: min(8px, var(--corner-radius, 8px));
+  corner-shape: squircle;
+}
 /* Both images share the same viewport. The fitted picture keeps handling
    gestures while a decoded original is painted over it. */
 .shot.magnified img {

@@ -14,12 +14,25 @@ const cases = {
 
 // A source in a display:contents picture can take the first grid row,
 // pushing the image against the controls. Placeholders have no sources.
-async function checkViewer(page) {
+async function checkViewer(page, layout, javaScriptEnabled) {
   await page.locator('#tile-1').click();
   const shot = page.locator('.shot:target');
   await shot.locator('picture source').first().waitFor({ state: 'attached' });
   await shot.locator('img').waitFor();
-  assert.equal(await shot.locator('img').evaluate(img => getComputedStyle(img).borderRadius), '0px');
+  const radius = () => shot.locator('picture img').evaluate(img => getComputedStyle(img).borderRadius);
+  const fitted = layout === 'film' ? '0px' : '8px';
+  assert.equal(await radius(), fitted);
+  if (javaScriptEnabled) {
+    for (const size of [0, 4, 32]) {
+      await page.evaluate(px => document.documentElement.style.setProperty('--corner-radius', px + 'px'), size);
+      assert.equal(await radius(), layout === 'film' ? '0px' : Math.min(size, 8) + 'px');
+    }
+    await page.evaluate(() => document.documentElement.style.removeProperty('--corner-radius'));
+    await shot.locator('.zoom').click();
+    assert.equal(await radius(), '0px');
+    await page.keyboard.press('0');
+    assert.equal(await radius(), fitted);
+  }
   const { dx, dy, fits, x, y } = await shot.evaluate(el => {
     const img = el.querySelector('img');
     const box = img.getBoundingClientRect();
@@ -96,7 +109,9 @@ async function check(browser, layout, width, javaScriptEnabled) {
     await shot.waitFor({ state: 'visible', timeout: 5000 });
     assert.equal('#' + await shot.getAttribute('id'), href);
   }
-  if (layout === 'landscape' && width === 390) await checkViewer(page);
+  if (width === 390 && ['landscape', 'film'].includes(layout)) {
+    await checkViewer(page, layout, javaScriptEnabled);
+  }
   await page.close();
 }
 

@@ -82,7 +82,7 @@ async function check(page, width) {
   const shot = page.locator('.shot').first();
   await shot.locator('.enquire').waitFor();
   if (appearance) {
-    assert.equal(await shot.locator('img').evaluate(img => getComputedStyle(img).borderRadius), '0px');
+    assert.equal(await shot.locator('img').evaluate(img => getComputedStyle(img).borderRadius), '8px');
   }
   await family('.legend', body);
   await fits('.shot:first-child :is(.close, .controls a, .legend)');

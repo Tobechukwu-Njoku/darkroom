@@ -55,6 +55,7 @@ async function checkMouse(browser) {
   assert.match(requests[0].search, /^\?original&v=[a-f0-9]{32}&photo=[a-f0-9]{32}$/);
   assert.equal(requests[0].href, await img.evaluate(e => e.src));
   assert.equal(await page.locator('.detail img').evaluate(e => e.naturalWidth), 3000);
+  assert.equal(await page.locator('.detail img').evaluate(e => getComputedStyle(e).borderRadius), '0px');
   assert.equal(await img.evaluate(e => getComputedStyle(e).opacity), '0');
   await page.getByRole('button', { name: 'Reset photo zoom' }).click();
   await page.locator('.detail').waitFor({ state: 'detached' });
