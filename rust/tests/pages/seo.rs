@@ -518,8 +518,10 @@ async fn organiser_uses_only_published_galleries_and_photos() -> std::io::Result
         .set("GALLERIES", "auto");
     let mut settings = json!({"galleries":[
         {"id":"_private","cover":"secret.jpg","photoOrder":["secret.jpg"]},
-        {"id":"City-Lights","cover":"my #1.png","layout":"film","photoOrder":["river.jpg"]},
-        {"id":"featured","cover":"secret.jpg","photoOrder":["secret.jpg"]}
+        {"id":"City-Lights","cover":"my #1.png","layout":"film","photoOrder":["river.jpg"],
+         "focalPoints":{"my #1.png":[25,70]}},
+        {"id":"featured","cover":"secret.jpg","photoOrder":["secret.jpg"],
+         "focalPoints":{"secret.jpg":[0,0]}}
     ]});
     let start = |settings: &serde_json::Value| -> std::io::Result<_> {
         fs::write(
@@ -558,6 +560,11 @@ async fn organiser_uses_only_published_galleries_and_photos() -> std::io::Result
         )));
         let map = get(&app, "/sitemap").await;
         assert!(map.text().contains(&format!(r#"src="{image}?"#)));
+        assert_eq!(
+            map.text().contains("--focus:25% 70%"),
+            filename == "my #1.png"
+        );
+        assert!(!map.text().contains("--focus:0% 0%"));
         assert!(map.text().contains(r#"src="/images/featured/river.jpg?"#));
         assert!(!map.text().contains("secret.jpg"));
         assert_eq!(get(&app, "/_private").await.code, 404);

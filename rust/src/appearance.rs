@@ -114,6 +114,8 @@ struct GallerySettings {
     cover: Option<String>,
     #[serde(default)]
     photo_order: Vec<String>,
+    #[serde(default, deserialize_with = "focal_points")]
+    focal_points: HashMap<String, [u8; 2]>,
 }
 
 #[derive(Clone, Debug)]
@@ -121,6 +123,7 @@ pub(crate) struct Gallery {
     pub layout: Option<String>,
     pub cover: Option<String>,
     pub photo_order: HashMap<String, usize>,
+    pub focal_points: HashMap<String, [u8; 2]>,
     pub rank: usize,
 }
 
@@ -129,12 +132,35 @@ fn photo_name(name: &str) -> io::Result<String> {
         || name.contains(['/', '\\'])
         || name.chars().any(char::is_control)
     {
-        return Err(invalid(
-            "use just the photo filename for a cover or photo order",
-        ));
+        return Err(invalid("use just the photo filename in gallery settings"));
     }
     // Match the canonical last segment supplied by discovery. Never open a file.
     Ok(crate::content::encode_uri_component(name))
+}
+
+// Read entries individually so duplicate filenames cannot silently overwrite a point.
+fn focal_points<'de, D: Deserializer<'de>>(d: D) -> Result<HashMap<String, [u8; 2]>, D::Error> {
+    use serde::de::{Error, MapAccess, Visitor};
+    struct Points;
+    impl<'de> Visitor<'de> for Points {
+        type Value = HashMap<String, [u8; 2]>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("filenames mapped to horizontal and vertical percentages")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut points = HashMap::new();
+            while let Some((name, [x, y])) = map.next_entry::<String, [u8; 2]>()? {
+                let key = photo_name(&name).map_err(A::Error::custom)?;
+                if x > 100 || y > 100 || points.insert(key, [x, y]).is_some() {
+                    return Err(A::Error::custom("invalid or duplicate focal point"));
+                }
+            }
+            Ok(points)
+        }
+    }
+    d.deserialize_map(Points)
 }
 
 fn galleries(entries: Vec<GallerySettings>) -> io::Result<HashMap<String, Gallery>> {
@@ -171,6 +197,7 @@ fn galleries(entries: Vec<GallerySettings>) -> io::Result<HashMap<String, Galler
                 layout: entry.layout,
                 cover: entry.cover.as_deref().map(photo_name).transpose()?,
                 photo_order,
+                focal_points: entry.focal_points,
             },
         );
     }
@@ -655,6 +682,16 @@ mod tests {
             r#"{"galleries":[{"id":"film","photoOrder":["private\\x.png"]}]}"#,
             r#"{"galleries":[{"id":"film","photoOrder":["private\nx.jpg"]}]}"#,
             r#"{"galleries":[{"id":"film","photoOrder":["private.svg"]}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":null}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":[]}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"../private.jpg":[0,50]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":[0,1],"private.jpg":[2,3]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":[101,50]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":[0,-1]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":[50,50.5]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":[50]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":[0,1,2]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":["10%",90]}}]}"#,
             r#"{"galleries":[{"id":"film","src":"private"}]}"#,
         ] {
             let mut style = Appearance::from_env(&env);

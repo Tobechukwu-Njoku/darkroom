@@ -151,7 +151,8 @@ impl<'a> Photo<'a> {
                         }
                     } {
                     (picture(self.data, &attr, &html! {
-                        img loading=(loading) src=(&self.src) alt=(alt) width=(self.data["w"]) height=(self.data["h"]);
+                        img loading=(loading) src=(&self.src) alt=(alt) width=(self.data["w"]) height=(self.data["h"])
+                            style=[self.data["cropStyle"].as_str().filter(|_| self.panorama)];
                     }))
                     @if self.marked { span.ph__tag { "Placeholder" } }
                 }

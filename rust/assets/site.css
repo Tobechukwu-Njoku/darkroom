@@ -251,6 +251,7 @@ body { isolation: isolate; overflow-wrap: anywhere; }
   height: auto;
   aspect-ratio: 3 / 2;
   object-fit: cover;
+  object-position: var(--focus, center);
   border-radius: var(--radius-md);
   background: var(--glass-bg);
 }
@@ -472,7 +473,7 @@ figcaption { font-size: 13px; text-align: center; margin: 14px auto 0; color: va
 /* Keep the crop inside the existing link. The viewer uses the original ratio. */
 @media (width < 700px) and (orientation: portrait) {
   .strip .panorama { flex-basis: 100%; }
-  .panorama .frame img { aspect-ratio: 3 / 2; object-fit: cover; }
+  .panorama .frame img { aspect-ratio: 3 / 2; object-fit: cover; object-position: var(--focus, center); }
   .panorama .frame::after {
     content: "View full panorama";
     position: absolute;

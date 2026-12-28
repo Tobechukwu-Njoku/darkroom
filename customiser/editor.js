@@ -71,12 +71,21 @@ function validate(text) {
       const seen = new Set();
       for (const gallery of value) {
         if (!galleryId(gallery?.id) || seen.has(gallery.id) ||
-            Object.keys(gallery).some(k => !['id', 'layout', 'cover', 'photoOrder'].includes(k)) ||
+            Object.keys(gallery).some(k => !['id', 'layout', 'cover', 'photoOrder', 'focalPoints'].includes(k)) ||
             ('layout' in gallery && !layouts.includes(gallery.layout)) ||
             ('cover' in gallery && !photoName(gallery.cover))) throw new Error();
         const names = gallery.photoOrder;
         if (names !== undefined && (!Array.isArray(names) || !names.every(photoName) ||
             new Set(names).size !== names.length)) throw new Error();
+        const points = gallery.focalPoints;
+        if (points !== undefined) {
+          if (!points || typeof points !== 'object' || Array.isArray(points)) throw new Error();
+          for (const [name, pair] of Object.entries(points)) {
+            if (!photoName(name) || !Array.isArray(pair) || pair.length !== 2 ||
+                !pair.every(n => Number.isInteger(n) && n >= 0 && n <= 100)) throw new Error();
+            fields++;
+          }
+        }
         fields += Object.keys(gallery).length;
         seen.add(gallery.id);
       }
@@ -363,7 +372,7 @@ byId('download').onclick = () => {
   let file = new Blob([JSON.stringify(settings, null, 2) + '\n'], { type: 'application/json' });
   if (file.size > maxBytes) file = new Blob([JSON.stringify(settings)], { type: 'application/json' });
   if (file.size > maxBytes) {
-    notice('Your settings exceed 16 KiB. Shorten a photo order or remove a gallery entry before downloading.', true);
+    notice('Your settings exceed 16 KiB. Shorten a photo order, reset some focal points or remove a gallery entry before downloading.', true);
     return;
   }
   const warning = [

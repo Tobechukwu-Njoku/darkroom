@@ -20,12 +20,19 @@ fn fixtures(root: &Path) -> std::io::Result<()> {
             image.save(dir.join(format!("{width}.png"))).expect("png");
             photos.push(json!({
                 "src":format!("images/{id}/{width}.png"), "caption":format!("Frame {width}"),
-                "alt":"Colour bands", "w":width, "h":200
+                "alt":"Colour bands", "w":width, "h":200, "cropStyle":"--focus:1% 2%"
             }));
         }
         categories.push(json!({"id":id, "title":id, "layout":id, "photos":photos}));
     }
     fs::create_dir_all(root.join("config"))?;
+    fs::write(
+        root.join("config/appearance.json"),
+        r#"{"galleries":[
+            {"id":"urban","cover":"470.png","focalPoints":{"470.png":[90,20],"469.png":[0,100]}},
+            {"id":"film","cover":"470.png"}
+        ]}"#,
+    )?;
     fs::write(
         root.join("config/content.json"),
         serde_json::to_vec(&json!({"autoScanFolders":false, "categories":categories}))?,
@@ -34,7 +41,8 @@ fn fixtures(root: &Path) -> std::io::Result<()> {
 
 fn gallery(root: &Path, setting: &str) -> std::io::Result<AppState> {
     let mut env = Env::empty();
-    env.set("MOBILE_PANORAMA", setting);
+    env.set("MOBILE_PANORAMA", setting)
+        .set("HOME_PAGE", "covers");
     let (cfg, content) = startup_at(&env, root).expect("gallery");
     AppState::new(&cfg, content, 2026)
 }
@@ -60,6 +68,13 @@ async fn only_opted_in_wide_tiles_change() -> std::io::Result<()> {
         let html = String::from_utf8(bytes.to_vec()).expect("html");
         let (tiles, viewer) = html.split_once("class=\"viewer\"").expect("viewer");
         assert_eq!(tiles.matches("<figcaption>").count(), 3);
+        assert_eq!(
+            tiles.matches("--focus:90% 20%").count(),
+            usize::from(setting == "true")
+        );
+        assert!(!tiles.contains("--focus:0% 100%"));
+        assert!(!html.contains("--focus:1% 2%"));
+        assert!(!viewer.contains("--focus:"));
         assert_eq!(
             tiles.matches("class=\"ph panorama\"").count(),
             if setting == "true" { 2 } else { 0 }

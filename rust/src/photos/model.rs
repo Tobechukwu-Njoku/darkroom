@@ -193,6 +193,7 @@ impl Library {
                 fields.remove("viewerDescription");
                 fields.remove("tint");
                 fields.remove("namedCover");
+                fields.remove("cropStyle");
                 fields.remove("contextualAlt");
             }
             photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
