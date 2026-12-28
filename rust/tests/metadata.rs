@@ -91,6 +91,56 @@ fn xmp(properties: &str) -> Vec<u8> {
     app1(&[b"http://ns.adobe.com/xap/1.0/\0", packet.as_bytes()].concat())
 }
 
+#[test]
+fn publication_reviews_gps_and_only_counts_enabled_unsuppressed_captions() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let folder = root.join("photos/fauna");
+    fs::create_dir_all(&folder)?;
+    fs::create_dir(root.join("config"))?;
+    let packet = xmp("<d:title>PRIVATE</d:title>");
+    let gps = jpeg(&tagged());
+    let bytes = [&gps[..2], &packet, &gps[2..]].concat();
+    let file = folder.join("IMG_1234.jpg");
+    fs::write(&file, &bytes)?;
+    let check = |captions: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_darkroom"))
+            .env_clear()
+            .current_dir(root)
+            .env("SHOW_PHOTO_CAPTIONS", captions)
+            .env("PROTECT_ORIGINALS", "unmarked")
+            .arg("check-publication")
+            .output()
+            .expect("offline check");
+        let out = String::from_utf8(output.stdout).expect("summary");
+        assert_eq!(output.status.code(), Some(1), "{out}");
+        assert_eq!(output.stderr, b"");
+        assert!(!out.contains("PRIVATE") && !out.contains("1234"));
+        assert!(
+            out.contains("GPS metadata") && out.contains("1 flagged"),
+            "{out}"
+        );
+        out
+    };
+    assert!(check("false").contains("add alt text"));
+    let out = check("true");
+    assert!(
+        out.contains("public display") && !out.contains("add alt text"),
+        "{out}"
+    );
+    fs::write(
+        root.join("config/content.json"),
+        json!({"categories":[{"id":"fauna","title":"PRIVATE","layout":"featured","photos":[
+            {"src":"images/fauna/IMG_1234.jpg","w":1,"h":1,"caption":""}
+        ]}]})
+        .to_string(),
+    )?;
+    assert!(check("true").contains("add alt text"));
+    assert_eq!(fs::read(file)?, bytes);
+    assert!(!root.join(".cache").exists());
+    Ok(())
+}
+
 fn iptc(data: &[u8]) -> Vec<u8> {
     let mut payload = b"Photoshop 3.0\x008BIM\x04\x04\x02ab\0".to_vec();
     let length = u32::try_from(data.len()).expect("small dataset");

@@ -1,26 +1,83 @@
 //! Offline only. Never forward settings diagnostics, file reports or errors.
+mod descriptions;
+
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::appearance::Copies;
 use crate::config::{self, Config};
 use crate::content::{Content, Diagnostic};
 use crate::photos::{self, DirPhotos, Photos, QualityReport};
 use crate::{StartupError, check_favicon, contact, environment_at, startup_at};
+use descriptions::Descriptions;
+
+#[derive(Default)]
+struct Report {
+    summary: Vec<String>,
+    problems: Vec<String>,
+    gaps: Vec<String>,
+    review: Vec<String>,
+    advice: Vec<String>,
+    photo_findings: bool,
+}
+
+impl Report {
+    fn write(&self, mut out: impl Write) -> io::Result<u8> {
+        let (status, conclusion) = if !self.gaps.is_empty() {
+            (
+                2,
+                "Check incomplete. Resolve the gaps and run again before sharing.",
+            )
+        } else if !self.problems.is_empty() || !self.review.is_empty() || !self.advice.is_empty() {
+            (1, "Review the findings before sharing.")
+        } else {
+            (
+                0,
+                "No issues found in these checks. Preview your site before sharing.",
+            )
+        };
+        writeln!(out, "Portfolio health (offline) — {conclusion}")?;
+        for line in &self.summary {
+            writeln!(out, "{line}")?;
+        }
+        for (heading, actions) in [
+            ("Fix confirmed problems", &self.problems),
+            ("Finish incomplete checks", &self.gaps),
+            ("Review before sharing", &self.review),
+            ("Advice", &self.advice),
+        ] {
+            if !actions.is_empty() {
+                writeln!(out, "\n{heading}")?;
+                for action in actions {
+                    writeln!(out, "- {action}")?;
+                }
+            }
+        }
+        if self.photo_findings {
+            writeln!(
+                out,
+                "\nFor file names, run check-quality or check-metadata privately on the Photos folder."
+            )?;
+        }
+        out.flush()?;
+        Ok(status)
+    }
+}
 
 /// Check the configured site and all staged originals, without rendering or serving.
 /// Returns 0 for no findings, 1 for review and 2 for incomplete checks.
 ///
 /// # Errors
 /// Returns an error if the summary cannot be written.
-pub fn check_publication(app_root: &Path, mut out: impl Write) -> io::Result<u8> {
+pub fn check_publication(app_root: &Path, out: impl Write) -> io::Result<u8> {
+    let mut report = Report::default();
     let Ok(env) = environment_at(app_root) else {
-        writeln!(
-            out,
-            "Settings incomplete. Check read access to .env and its parent folder."
-        )?;
-        return Ok(2);
+        report
+            .gaps
+            .push("Settings incomplete. Check read access to .env and its parent folder.".into());
+        return report.write(out);
     };
 
     // Some optional settings fall back with a warning. Keep just that signal,
@@ -35,12 +92,17 @@ pub fn check_publication(app_root: &Path, mut out: impl Write) -> io::Result<u8>
         })
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
-    let status = match startup_at(&env, app_root) {
+    let site = startup_at(&env, app_root);
+    let (protected, read_captions, mut descriptions) = match &site {
         Ok((cfg, content)) => {
-            check_favicon(&cfg);
-            let review = settings(&cfg, &content, warning.load(Ordering::Relaxed), &mut out)?;
-            let mail = check_contact(&cfg, &mut out)?;
-            u8::from(review || mail)
+            check_favicon(cfg);
+            settings(cfg, content, warning.load(Ordering::Relaxed), &mut report);
+            check_contact(cfg, &mut report);
+            (
+                delivery(cfg, &mut report)?,
+                cfg.show_photo_captions,
+                Some(Descriptions::new(content)),
+            )
         }
         Err(error) => {
             let action = match error {
@@ -52,46 +114,79 @@ pub fn check_publication(app_root: &Path, mut out: impl Write) -> io::Result<u8>
                     "Check appearance.json, watermark.png and PROTECT_ORIGINALS."
                 }
             };
-            writeln!(out, "Settings prevent startup. {action}")?;
-            writeln!(
-                out,
-                "Contact and original protection unverified. Fix settings and retry."
-            )?;
-            2
+            report
+                .problems
+                .push(format!("Settings prevent startup. {action}"));
+            report.gaps.push(
+                "Contact and original protection unverified. Fix settings and run again to check gallery descriptions too.".into(),
+            );
+            (false, false, None)
         }
     };
     let root = config::photos_dir(&env, app_root);
-    let quality = check_photos(&root, &mut out)?;
-    let privacy = check_privacy(&root, &mut out)?;
-    if quality != 0 || privacy != 0 {
-        writeln!(
-            out,
-            "For file names, run check-quality or check-metadata privately on the Photos folder."
-        )?;
+    let mut captions = photos::CaptionIndex::new();
+    check_privacy(&root, read_captions.then_some(&mut captions), &mut report);
+    let mut unavailable = 0;
+    let quality = photos::quality_report(&root, io::sink(), |path| {
+        if protected
+            && path.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("gif") || ext.eq_ignore_ascii_case("avif")
+            })
+        {
+            unavailable += 1;
+        } else if let Some(check) = &mut descriptions {
+            check.inspect(path, captions.get(path));
+        }
+    });
+    check_photos(quality, unavailable, &mut report);
+    if let Some(check) = descriptions {
+        check.report(&mut report);
     }
-    let status = status.max(quality).max(privacy);
-    let conclusion = match status {
-        0 => "No issues found in these checks. Preview your site before sharing.",
-        1 => "Review the findings before sharing.",
-        _ => "Check incomplete. Resolve the gaps and run again before sharing.",
-    };
-    writeln!(out, "{conclusion}")?;
-    out.flush()?;
-    Ok(status)
+    report.write(out)
 }
 
-fn settings(
-    cfg: &Config,
-    content: &Content,
-    warning: bool,
-    out: &mut impl Write,
-) -> io::Result<bool> {
-    let mut review = warning;
+fn check_privacy(root: &Path, captions: Option<&mut photos::CaptionIndex>, report: &mut Report) {
+    let Ok(data) = photos::metadata_report(root, io::sink(), captions) else {
+        report.photo_findings = true;
+        report.gaps.push(
+            "Privacy check incomplete. Check the Photos mapping and folder permissions.".into(),
+        );
+        return;
+    };
+    report.photo_findings = data.flagged > 0 || data.incomplete > 0 || data.checked == 0;
+    report.summary.push(format!(
+        "Metadata — {} inspected, {} flagged.",
+        data.checked, data.flagged
+    ));
+    if data.gps > 0 {
+        report.review.push(format!(
+            "Originals with GPS metadata: {}. Check for private locations and turn off location data when exporting.",
+            data.gps
+        ));
+    }
+    if data.flagged > 0 {
+        report.review.push(
+            "Review metadata and remove private fields from exported copies. Flags can include dates, credits and text.".into(),
+        );
+    }
+    if data.incomplete > 0 {
+        report.gaps.push(format!(
+            "Privacy check incomplete. Review skipped entries separately ({}). Check hidden files, sidecars and unsupported formats.",
+            data.incomplete
+        ));
+    } else if data.checked == 0 {
+        report
+            .gaps
+            .push("Privacy check incomplete. No originals found.".into());
+    }
+}
+
+fn settings(cfg: &Config, content: &Content, warning: bool, report: &mut Report) {
     if warning {
-        writeln!(
-            out,
+        report.review.push(
             "Settings warning. Run darkroom check privately to see which settings were ignored."
-        )?;
+                .into(),
+        );
     }
     for diagnostic in &content.diagnostics {
         let action = match diagnostic {
@@ -101,8 +196,7 @@ fn settings(
             Diagnostic::LegacyContentJs(_) => "Convert legacy content.js to content.json.",
             Diagnostic::AllGalleriesEmpty | Diagnostic::ContentJsonApplied(_) => continue,
         };
-        writeln!(out, "Settings warning. {action}")?;
-        review = true;
+        report.review.push(format!("Settings warning. {action}"));
     }
     let model = &content.model;
     if model["name"]
@@ -110,50 +204,49 @@ fn settings(
         .is_none_or(|v| matches!(v.trim(), "" | "[Your Name]"))
         || model["about"]["bio"] == config::DEFAULT_BIO
     {
-        writeln!(
-            out,
-            "Advice. Replace sample text in your site name or About biography."
-        )?;
-        review = true;
+        report.advice.push(
+            "Replace sample text in your site name or About biography (SITE_NAME and ABOUT_BIO)."
+                .into(),
+        );
     }
     if !has_gallery_photos(cfg, content) {
-        writeln!(
-            out,
-            "Galleries look empty. Put photos directly in enabled gallery folders or check GALLERIES."
-        )?;
-        review = true;
+        report.review.push(
+            "Galleries look empty. Put photos directly in enabled gallery folders or check GALLERIES.".into(),
+        );
     }
-    if !review {
-        writeln!(out, "Site settings accepted.")?;
+    if report.review.is_empty() && report.advice.is_empty() {
+        report.summary.push("Site settings accepted.".into());
     }
+}
+
+fn delivery(cfg: &Config, report: &mut Report) -> io::Result<bool> {
     let copies = cfg.appearance.copies()?;
     if copies.protected() {
-        let kind = if copies == crate::appearance::Copies::Unmarked {
+        let kind = if copies == Copies::Unmarked {
             "unmarked"
         } else {
             "watermarked"
         };
-        writeln!(
-            out,
+        report.summary.push(format!(
             "At startup these settings would protect originals. Visitors can still copy displayed photos, including {kind} zoom copies. Previous downloads cannot be revoked."
-        )?;
+        ));
+        report.summary.push(
+            "Only display copies without embedded metadata are served. Photos wait for processing and filenames remain public.".into(),
+        );
     } else {
-        writeln!(
-            out,
-            "At startup these settings would make originals and their metadata public. Keep private files out of Photos."
-        )?;
+        report.summary.push(
+            "At startup these settings would make originals and their metadata public. A watermark alone does not protect originals. Keep private files out of Photos. To share copies without a watermark, set PROTECT_ORIGINALS=unmarked before publishing.".into(),
+        );
     }
-    writeln!(
-        out,
-        "This check cannot verify protection on a running site. Restart Darkroom after changing protection settings."
-    )?;
+    report.summary.push(
+        "This check cannot verify protection on a running site. Restart Darkroom after changing protection settings.".into(),
+    );
     if cfg.show_exif || cfg.show_photo_captions {
-        writeln!(
-            out,
-            "Review embedded photo details enabled for public display."
-        )?;
+        report.summary.push(
+            "Review embedded photo details enabled for public display. Captions or camera settings can appear even with original protection.".into(),
+        );
     }
-    Ok(review)
+    Ok(copies.protected())
 }
 
 // As in the settings check, use the preliminary folder list. A curated
@@ -175,105 +268,72 @@ fn has_gallery_photos(cfg: &Config, content: &Content) -> bool {
         })
 }
 
-fn check_contact(cfg: &Config, out: &mut impl Write) -> io::Result<bool> {
+fn check_contact(cfg: &Config, report: &mut Report) {
     let mail = &cfg.mail;
     if mail.user.is_empty() && mail.password.is_empty() && cfg.contact_to.is_empty() {
-        writeln!(out, "Contact off (optional).")?;
+        report.summary.push("Contact off (optional).".into());
     } else if !contact::has_mail_settings(cfg) {
-        writeln!(
-            out,
+        report.problems.push(
             "Contact off. Check CONTACT_TO, GMAIL_USER and GMAIL_APP_PASSWORD or clear all three."
-        )?;
-        return Ok(true);
+                .into(),
+        );
     } else if mail.port == 0 || url::Host::parse(&mail.host).is_err() || !mail.secure {
-        writeln!(
-            out,
-            "Contact needs review. Check SMTP_HOST and SMTP_PORT and enable SMTP_SECURE for encrypted mail."
-        )?;
-        return Ok(true);
+        report.review.push(
+            "Contact needs review. Check SMTP_HOST and SMTP_PORT and enable SMTP_SECURE for encrypted mail.".into(),
+        );
     } else {
-        writeln!(out, "Contact settings present. Delivery not tested.")?;
+        report
+            .summary
+            .push("Contact settings present. Delivery not tested.".into());
     }
-    Ok(false)
 }
 
-fn check_photos(root: &Path, out: &mut impl Write) -> io::Result<u8> {
-    let Ok(report) = photos::quality_report(root, io::sink()) else {
-        writeln!(
-            out,
-            "Photo check incomplete. Check the Photos mapping and folder permissions."
-        )?;
-        return Ok(2);
+fn check_photos(quality: io::Result<QualityReport>, unavailable: usize, report: &mut Report) {
+    let Ok(data) = quality else {
+        report.photo_findings = true;
+        report.gaps.push(
+            "Photo check incomplete. Check the Photos mapping and folder permissions.".into(),
+        );
+        return;
     };
-    if report == QualityReport::default() {
-        writeln!(
-            out,
-            "No photos found. Check the Photos mapping and file extensions."
-        )?;
-        return Ok(2);
+    if data == QualityReport::default() {
+        report.photo_findings = true;
+        report
+            .gaps
+            .push("No photos found. Check the Photos mapping and file extensions.".into());
+        return;
     }
-    writeln!(out, "Photo quality — {} inspected.", report.inspected)?;
-    if report.small > 0 {
-        writeln!(
-            out,
+    report.photo_findings |= data.status() != 0 || unavailable > 0;
+    report
+        .summary
+        .push(format!("Photo quality — {} inspected.", data.inspected));
+    if data.small > 0 {
+        report.advice.push(format!(
             "Advice for small photos ({}). For sharper images try at least 800 px on the long edge.",
-            report.small
-        )?;
+            data.small
+        ));
     }
-    if report.unreadable > 0 {
-        writeln!(
-            out,
+    if data.unreadable > 0 {
+        report.problems.push(format!(
             "{} unreadable or corrupt. Check permissions or export fresh copies.",
-            report.unreadable
-        )?;
+            data.unreadable
+        ));
     }
-    if report.unsupported > 0 {
-        writeln!(
-            out,
+    if data.unsupported > 0 {
+        report.problems.push(format!(
             "{} unsupported or mismatched. Export as JPEG, PNG or WebP.",
-            report.unsupported
-        )?;
+            data.unsupported
+        ));
     }
-    if report.incomplete > 0 {
-        writeln!(
-            out,
+    if unavailable > 0 {
+        report.problems.push(format!(
+            "{unavailable} GIF or AVIF files cannot be displayed with original protection. Export as JPEG, PNG or WebP."
+        ));
+    }
+    if data.incomplete > 0 {
+        report.gaps.push(format!(
             "{} incomplete. Finish copying and check access and inspection limits.",
-            report.incomplete
-        )?;
+            data.incomplete
+        ));
     }
-    Ok(report.status())
-}
-
-fn check_privacy(root: &Path, out: &mut impl Write) -> io::Result<u8> {
-    let Ok(report) = photos::metadata_report(root, io::sink()) else {
-        writeln!(
-            out,
-            "Privacy check incomplete. Check the Photos mapping and folder permissions."
-        )?;
-        return Ok(2);
-    };
-    writeln!(
-        out,
-        "Metadata — {} inspected, {} flagged.",
-        report.checked, report.flagged
-    )?;
-    if report.flagged > 0 {
-        writeln!(
-            out,
-            "Review metadata and remove private fields from exported copies."
-        )?;
-    }
-    if report.incomplete > 0 {
-        writeln!(
-            out,
-            "Privacy check incomplete. Review skipped entries separately ({}).",
-            report.incomplete
-        )?;
-        return Ok(2);
-    }
-    if report.checked == 0 {
-        writeln!(out, "Privacy check incomplete. No originals found.")?;
-        return Ok(2);
-    }
-    Ok(u8::from(report.flagged > 0))
 }
