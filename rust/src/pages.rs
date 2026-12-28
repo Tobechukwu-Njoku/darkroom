@@ -328,6 +328,7 @@ impl AppState {
             Some(content) if !needs_inventory => content,
             _ => content::load(cfg, photos).map_err(io::Error::other)?,
         };
+        content.model["mobilePanorama"] = cfg.mobile_panorama.into();
         photos.populate(
             &mut content.model,
             &content.folders,
