@@ -39,8 +39,15 @@ jobs:
           set -euo pipefail
           revision=$(git rev-parse HEAD)
           version="sha-${revision:0:7}"
-          if [[ $GITHUB_REF =~ ^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+([-+][a-zA-Z0-9.+-]+)?)$ ]]; then
-            version=${BASH_REMATCH[1]}
+          # SemVer forbids leading zeros in core numbers and numeric prerelease
+          # identifiers. Build identifiers may contain any number of zeros.
+          export LC_ALL=C
+          number='(0|[1-9][0-9]*)'
+          identifier='[a-zA-Z0-9-]+'
+          pre="($number|[0-9]*[a-zA-Z-][a-zA-Z0-9-]*)"
+          semver="$number[.]$number[.]$number(-$pre([.]$pre)*)?([+]$identifier([.]$identifier)*)?"
+          if [[ $GITHUB_REF =~ ^refs/tags/v${semver}$ ]]; then
+            version=${GITHUB_REF#refs/tags/v}
           fi
           # Use the source timestamp so both architectures and retries agree.
           day=$(date -u -d "@$(git show -s --format=%ct HEAD)" +%F)
