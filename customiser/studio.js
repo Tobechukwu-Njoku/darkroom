@@ -70,10 +70,10 @@ function showUnraid() {
   if (!output.childElementCount) output.textContent = 'No Unraid changes to copy.';
 }
 
-function restoreSetup({ name, slogan, galleries } = { name: '', slogan: '', galleries: '' }) {
-  byId('siteName').value = name;
-  byId('siteSlogan').value = slogan;
-  byId('name').value = '';
+function restoreSetup({ name = '', slogan = '', galleries = '' }) {
+  freshTextField(byId('siteName'), name);
+  freshTextField(byId('siteSlogan'), slogan);
+  freshTextField(byId('name'));
   publishing.value = galleries && galleries !== 'auto' ? 'builtins' : galleries;
   const selected = galleries.split(',');
   for (const folder of folders) folder.checked = selected.includes(folder.value);

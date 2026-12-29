@@ -3,7 +3,7 @@
 // Keep the destination out of Studio settings, previews and exports.
 (() => {
   const dialog = byId('qr');
-  const input = byId('qrUrl');
+  let input = byId('qrUrl');
   const status = byId('qrStatus');
   const result = byId('qrResult');
   const destination = byId('qrDestination');
@@ -67,7 +67,7 @@
   }
 
   function clear() {
-    input.value = '';
+    input = freshTextField(input);
     clearResult();
   }
 

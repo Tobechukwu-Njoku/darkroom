@@ -1,5 +1,6 @@
 // From the project root, with Playwright and its browsers installed:
 // node rust/tests/customiser.cjs rust/target/debug/darkroom
+// node rust/tests/customiser.cjs --settings-only  (no server binary needed)
 // Run in an isolated network. Only the renderer round trip needs loopback.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -1163,6 +1164,310 @@ async function checkBundle(page, load) {
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
 }
 
+async function checkProfileUndo(page, load) {
+  const preview = await load();
+  const field = id => page.locator('#' + id);
+  const press = id => field(id).press('Enter');
+  const save = async name => {
+    await field('profileName').fill(name);
+    await press('saveProfile');
+  };
+  const erase = async id => {
+    await field(id).press('Control+a');
+    await field(id).press('Backspace');
+    assert.equal(await field(id).inputValue(), '');
+  };
+  const undo = async (id, expected = '') => {
+    await field(id).press('Control+z');
+    assert.equal(await field(id).inputValue(), expected, id);
+  };
+  const changeSite = async action => {
+    page.once('dialog', dialog => dialog.accept());
+    await press(action);
+  };
+  await page.locator('#profiles summary').click();
+  await save('Blue');
+  await field('siteSlogan').fill('Red private');
+  await save('Red');
+  await erase('siteSlogan');
+  await field('profileList').selectOption('Blue');
+  await changeSite('switchProfile');
+  await undo('siteSlogan');
+  const blue = JSON.parse(await download(page, /make originals public/, 'downloadBundle'));
+  assert.equal(blue.site.slogan, '');
+
+  await step(page, 'galleries');
+  await page.locator('#organiser summary').click();
+  await field('galleryId').fill('BlueGallery');
+  await erase('galleryId');
+  await step(page, 'style');
+  await field('name').fill('Blue trial');
+  await erase('name');
+  await step(page, 'identity');
+  await erase('profileName');
+  await field('siteName').fill('Blue private');
+  await erase('siteName');
+  await press('openQr');
+  await field('qrUrl').fill('https://photos.example/blue');
+  await erase('qrUrl');
+  await press('closeQr');
+  await changeSite('newProfile');
+  await undo('siteName');
+  await undo('profileName');
+  await press('openQr');
+  await undo('qrUrl');
+  await field('qrUrl').fill('https://photos.example/green');
+  await press('makeQr');
+  assert.equal(await field('qrDestination').textContent(), 'https://photos.example/green');
+  await field('qrUrl').press('End');
+  await field('qrUrl').press('Backspace');
+  assert.ok(await field('qrResult').isHidden());
+  await press('closeQr');
+  await step(page, 'style');
+  await undo('name');
+  await field('name').fill('Green trial');
+  assert.equal(await preview.locator('.brand__name').textContent(), 'Green trial');
+  await step(page, 'galleries');
+  await page.locator('#organiser summary').click();
+  await undo('galleryId');
+  await field('galleryId').fill('GreenGallery');
+  await press('galleryId');
+  assert.equal(await field('editing').textContent(), 'Editing GreenGallery');
+  await step(page, 'identity');
+  await field('siteName').fill('Green');
+  await field('siteSlogan').fill('New slogan');
+  await erase('siteSlogan');
+  await undo('siteSlogan', 'New slogan');
+  assert.equal(await preview.locator('.brand__name').textContent(), 'Green');
+  assert.equal(await preview.locator('.brand__slogan').textContent(), 'New slogan');
+  await save('Green');
+  await Promise.all([page.waitForEvent('download'), press('backupProfiles')]);
+  await press('confirmBackup');
+}
+
+async function checkProfiles(page, load) {
+  const preview = await load();
+  const press = id => page.locator('#' + id).press('Enter');
+  const name = page.locator('#profileName');
+  const list = page.locator('#profileList');
+  const wouldWarn = () => page.evaluate(() =>
+    !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  const confirm = async (action, ...answers) => {
+    const messages = [];
+    const reply = dialog => {
+      messages.push(dialog.message());
+      return answers[messages.length - 1] ? dialog.accept() : dialog.dismiss();
+    };
+    page.on('dialog', reply);
+    await action();
+    page.off('dialog', reply);
+    assert.equal(messages.length, answers.length);
+    return messages;
+  };
+  const backup = async () => {
+    const [file] = await Promise.all([page.waitForEvent('download'), press('backupProfiles')]);
+    assert.equal(file.suggestedFilename(), 'darkroom-profiles.json');
+    return JSON.parse(await fs.readFile(await file.path(), 'utf8'));
+  };
+  const north = {
+    format: 'darkroom-studio', version: 1,
+    site: { name: 'Winter', slogan: 'In the snow', galleries: 'film' },
+    appearance: { ...protectedFile, theme: 'auto', useGalleryOrder: true,
+      galleries: [{ id: 'film', layout: 'film', cover: 'ice.png', photoOrder: ['ice.png'],
+        focalPoints: { 'frost.png': [3, 88] } }],
+      photoText: [{ gallery: 'film', file: 'ice.png', caption: 'Glacier', alt: 'Ridge' },
+        { gallery: 'film', file: 'wind.png', description: 'Blizzard' }] },
+  };
+  const south = { ...north, site: { name: 'Summer', slogan: '', galleries: '' }, appearance: {} };
+  const saved = { format: 'darkroom-profiles', version: 1, profiles: [
+    { name: 'North', bundle: north }, { name: 'South', bundle: south },
+  ] };
+  const open = async value => {
+    await importSettings(page, value);
+    await page.locator('#saveProfile:enabled').waitFor({ state: 'attached' });
+  };
+  await confirm(() => open(north), true);
+  await page.locator('#profiles summary').click();
+  await name.fill('   ');
+  await press('saveProfile');
+  assert.equal(await list.locator('option').count(), 0);
+  await name.fill(' North ');
+  await press('saveProfile');
+  assert.ok(await wouldWarn());
+  // Simulate a download that starts but never writes a file.
+  await page.evaluate(() => {
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = () => {};
+    try { document.getElementById('backupProfiles').click(); }
+    finally { HTMLAnchorElement.prototype.click = click; }
+  });
+  assert.ok(await wouldWarn());
+  assert.ok(await page.locator('#confirmBackup').isVisible());
+  await step(page, 'galleries');
+  const photo = { ...await makePhoto(page)('blue', 80, 40), name: 'ice.png' };
+  await page.locator('#pictures').setInputFiles(photo);
+  await preview.getByText('Glacier').waitFor();
+  await page.locator('#covers .editText').press('Enter');
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill('New glacier caption');
+  await press('applyText');
+  await page.locator('#layout').selectOption('urban');
+  await page.locator('#missingPoints button').press('Enter');
+  await press('cancelPoint');
+  await step(page, 'protect');
+  await page.locator('#mark').setInputFiles(photo);
+  await preview.locator('.brand__logo').waitFor();
+  await page.locator('#watermark').setInputFiles(photo);
+  await page.getByText('Preview my watermark').waitFor();
+  await step(page, 'style');
+  await page.locator('#name').fill('Trial');
+  await page.locator('#template').selectOption('Still waters');
+  await press('applyTemplate');
+  await step(page, 'export');
+  await step(page, 'identity');
+  await page.locator('#siteName').fill('Unsaved');
+  if (await page.locator('#openQr').count()) {
+    await press('openQr');
+    await page.locator('#qrUrl').fill('https://photos.example/winter');
+    await press('makeQr');
+    assert.ok(await page.locator('#qrResult').isVisible());
+    await press('closeQr');
+  }
+  assert.match((await confirm(() => press('saveProfile'), false))[0], /Overwrite.*North/s);
+  assert.match((await confirm(() => press('newProfile'), true, false))[1], /make originals public/);
+  assert.equal(await preview.locator('.brand__name').textContent(), 'Unsaved');
+  assert.ok(await preview.locator('.brand__logo').isVisible());
+  await confirm(() => press('newProfile'), true, true);
+  assert.equal(await name.inputValue(), '');
+  assert.equal(await page.locator('#protectOriginals').inputValue(), 'false');
+  assert.equal(await page.locator('#folders :checked, #unraid input, #covers li, #galleryList li').count(), 0);
+  const stale = /Glacier|New glacier caption|ice\.png|wind\.png|frost\.png/;
+  assert.deepEqual((await page.locator('body').textContent()).split('\n').filter(line => stale.test(line)), []);
+  assert.equal(await preview.locator('[src^="blob:"], [style*="blob:"], figcaption').count(), 0);
+  assert.ok(await page.locator('#useSample').isHidden());
+  assert.ok(await page.locator('#undoTemplate').isDisabled());
+  assert.equal(await page.locator('#name').inputValue(), '');
+  if (await page.locator('#openQr').count()) {
+    await press('openQr');
+    assert.equal(await page.locator('#qrUrl').inputValue(), '');
+    assert.equal(await page.locator('#qrDestination').textContent(), '');
+    assert.equal(await page.locator('#qrPreview').evaluate(canvas => canvas.width), 0);
+    await press('closeQr');
+  }
+  await page.locator('#siteName').fill('Summer');
+  await name.fill('South');
+  await press('saveProfile');
+  assert.ok(await page.locator('#confirmBackup').isHidden());
+  assert.deepEqual(await backup(), saved);
+  assert.ok(await wouldWarn());
+  await press('confirmBackup');
+  assert.equal(await wouldWarn(), false);
+  await page.locator('#siteName').fill('Summer II');
+  assert.ok(await wouldWarn());
+  await page.locator('#siteName').fill('Summer');
+  await confirm(() => press('saveProfile'), true);
+  assert.ok(await wouldWarn());
+  assert.ok(await page.locator('#confirmBackup').isHidden());
+  await list.selectOption('North');
+  assert.equal(await page.locator('#siteName').inputValue(), 'Summer');
+  await confirm(() => press('switchProfile'), true);
+  assert.deepEqual(JSON.parse(await download(page, null, 'downloadBundle')), north);
+  assert.deepEqual(JSON.parse(await download(page, null)), north.appearance);
+  await step(page, 'galleries');
+  await page.locator('#layout').selectOption('people');
+  await step(page, 'identity');
+  await list.selectOption('South');
+  assert.match((await confirm(() => press('switchProfile'), false))[0], /Discard unsaved/);
+  assert.equal(await page.locator('#layout').inputValue(), 'people');
+  await confirm(() => press('switchProfile'), true, true);
+  assert.deepEqual(JSON.parse(await download(page, /make originals public/, 'downloadBundle')), south);
+  assert.deepEqual(await backup(), saved);
+  assert.ok(await wouldWarn());
+  await press('confirmBackup');
+  assert.equal(await wouldWarn(), false);
+  assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+
+  await load();
+  assert.equal(await list.locator('option').count(), 0);
+  await page.locator('#siteName').fill('Keep draft');
+  await open(saved);
+  assert.equal(await page.locator('#siteName').inputValue(), 'Keep draft');
+  assert.deepEqual(await backup(), saved);
+  const changed = { ...saved, profiles: [{ name: 'Third', bundle: south }, { name: 'North', bundle: south }] };
+  assert.match((await confirm(() => open(changed), false))[0], /North.*public/);
+  for (const text of [
+    JSON.stringify({ ...saved, profiles: [saved.profiles[0], saved.profiles[0]] }),
+    JSON.stringify(changed).replace('"North"', '" North "'),
+    JSON.stringify(changed).replace('"North"', '"North","extra":true'),
+    JSON.stringify(changed).replace('"North"', '"North","n\\u0061me":"Other"'),
+    JSON.stringify({ ...changed, profiles: [changed.profiles[0],
+      { name: 'North', bundle: { ...south, appearance: { protectOriginals: 0 } } }] }),
+    JSON.stringify(saved).replace('"watermarkSize":20', '"watermarkSize":20.0'),
+    ' '.repeat(1024 * 1024) + JSON.stringify(saved),
+  ]) {
+    await page.locator('#notice').evaluate(node => node.replaceChildren());
+    await page.locator('#settings').setInputFiles({
+      name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(text),
+    });
+    await page.getByText(/Could not import/).waitFor();
+  }
+  assert.deepEqual(await backup(), saved);
+  assert.equal(await page.locator('#siteName').inputValue(), 'Keep draft');
+  assert.match(await page.locator('#profileStatus').textContent(), /Unsaved changes/);
+  assert.ok(await wouldWarn());
+  await checkPendingProfileSwitch(page, photo, changed);
+  assert.deepEqual(await backup(), saved);
+  assert.deepEqual(JSON.parse(await download(page, null, 'downloadBundle')), north);
+  await page.locator('#siteName').fill('Winter II');
+  await confirm(() => press('saveProfile'), true);
+  saved.profiles[0].bundle.site.name = 'Winter II';
+  assert.deepEqual(await backup(), saved);
+  await confirm(() => press('reset'), false);
+  assert.equal(await page.locator('#siteName').inputValue(), 'Winter II');
+  await confirm(() => open(changed), true);
+  assert.equal(await page.locator('#siteName').inputValue(), 'Winter II');
+  assert.deepEqual((await backup()).profiles, [changed.profiles[1], saved.profiles[1], changed.profiles[0]]);
+  await list.selectOption('South');
+  await confirm(() => press('switchProfile'), true, true);
+  await backup();
+  await press('confirmBackup');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
+async function checkPendingProfileSwitch(page, photo, changed) {
+  // Release real image decodes, a folder scan and a backup read only
+  // after the switch. None may publish its result in the new editor.
+  await page.evaluate(([bytes, changed]) => {
+    const png = new File([Uint8Array.from(bytes)], 'late.png', { type: 'image/png' });
+    const backup = new File([JSON.stringify(changed)], 'pending.json');
+    const gate = new Promise(resolve => { window.resumeReads = resolve; });
+    const decode = Image.prototype.decode;
+    Image.prototype.decode = async function () {
+      await gate;
+      return decode.call(this);
+    };
+    const read = backup.arrayBuffer.bind(backup);
+    backup.arrayBuffer = () => gate.then(read);
+    const choose = (id, file) => document.getElementById(id).onchange({ target: { files: [file] } });
+    window.reads = Promise.all([
+      choose('settings', backup), choose('pictures', png), choose('mark', png), choose('watermark', png),
+      scanFolder(async add => { await gate; add('late', png.name, () => png); }),
+    ]).finally(() => { Image.prototype.decode = decode; });
+  }, [[...photo.buffer], changed]);
+  await page.locator('#profileList').selectOption('North');
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#switchProfile').press('Enter');
+  const dialogs = [];
+  const unexpected = dialog => { dialogs.push(dialog.message()); return dialog.dismiss(); };
+  page.on('dialog', unexpected);
+  await page.evaluate(() => { window.resumeReads(); return window.reads; });
+  page.off('dialog', unexpected);
+  assert.deepEqual(dialogs, []);
+  assert.equal(await page.locator('#folderStatus').textContent(), '');
+  assert.ok(await page.locator('#samples').isHidden());
+  assert.equal(await page.frameLocator('iframe').locator('[src^="blob:"]').count(), 0);
+  assert.equal(await page.locator('#notice').textContent(), '');
+}
+
 async function checkTemplates(browser, page, load) {
   const preview = await load();
   await page.locator('#siteName').fill('Studio North');
@@ -1361,6 +1666,13 @@ async function check(browser, screenshots) {
 
   const setup = await checkStudio(page, load);
   await checkBundle(page, load);
+  await checkProfileUndo(page, load);
+  await checkProfiles(page, load);
+  if (process.argv[2] === '--settings-only') {
+    assert.deepEqual(errors, []);
+    await page.close();
+    return;
+  }
   await renderer(browser, exported, desktop, mobile, null, setup);
   await checkWatermark(browser, page, load);
   await checkImportedPoints(page, load);

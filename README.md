@@ -709,7 +709,8 @@ dark theme, Inter and the original spacing and corners for each gallery.
 
 **Darkroom Studio** is an optional offline editor. It gives you an appearance
 file and separate values to copy into Unraid. You can also [save a Studio
-bundle](#save-and-reopen-a-studio-bundle) to continue later on another computer.
+bundle](#save-and-reopen-a-studio-bundle) to continue later on another computer
+or [keep separate profiles](#keep-separate-profiles) for several sites.
 Studio can't read or change a running site. Visitors never load Studio.
 
 **Already have an appearance file?** Import your current `appearance.json`
@@ -806,6 +807,34 @@ Supply your Photos folder, `logo.png`, any required `watermark.png`,
 `content.json` and other container settings separately. The bundle contains
 no image files, folder paths, mail settings or credentials. Enter only public
 text in Studio. Anyone with the bundle can read it.
+
+### Keep separate profiles
+
+1. Set up one site or import its Studio bundle. In **Site → Profiles for
+   multiple sites**, give it a private name and choose **Save profile**.
+   This saves a copy in the current tab. Save again after edits. A new
+   name saves another copy of the open site.
+2. To set up a different site, choose **Start blank** before entering its
+   details or importing its `appearance.json`. A blank site starts with
+   protection off. **Reset** keeps active protection and watermark settings,
+   so use it only for the same site.
+3. Pick a saved name and choose **Switch to saved profile**. Confirm to
+   discard unsaved edits and clear local previews. Choose images again if
+   needed. **Export** uses the open draft only. Check the site name, galleries
+   and protection before installing its files.
+4. **Back up all profiles** before refreshing or closing. Keep
+   `darkroom-profiles.json` private and outside Config. It contains every
+   saved name and [Studio bundle](#save-and-reopen-a-studio-bundle),
+   including filenames and captions. It excludes unsaved edits and images.
+   Check that the download finished before choosing **I saved the backup**
+   to dismiss the close reminder. Saving a profile again restores the reminder.
+   Browsers can skip close warnings, so always check your files.
+5. On any computer, open Studio and **Import** the backup. Studio validates
+   the whole file and asks before overwriting matching names. Other profiles
+   and the open draft stay unchanged. Switch to the profile you want to edit.
+
+Version 1 backups can hold up to 50 profiles in 1 MiB. Names are case
+sensitive. Profiles disappear when the tab closes or reloads.
 
 ### Organise galleries
 
