@@ -1,4 +1,4 @@
-//! Offline only. Never forward settings diagnostics, file reports or errors.
+//! Offline only. Keep paths separate from the summary and HTML report.
 mod descriptions;
 mod html;
 
@@ -64,8 +64,20 @@ impl Report {
 ///
 /// # Errors
 /// Returns an error if the summary cannot be written.
-pub fn check_publication(app_root: &Path, mut out: impl Write) -> io::Result<u8> {
-    let report = inspect(app_root)?;
+pub fn check_publication(app_root: &Path, out: impl Write) -> io::Result<u8> {
+    write_text(app_root, out, false)
+}
+
+/// Like [`check_publication`], appending private relative paths grouped by identical content.
+///
+/// # Errors
+/// Returns an error if the report cannot be written.
+pub fn check_publication_with_duplicates(app_root: &Path, out: impl Write) -> io::Result<u8> {
+    write_text(app_root, out, true)
+}
+
+fn write_text(app_root: &Path, mut out: impl Write, private_paths: bool) -> io::Result<u8> {
+    let (report, groups) = inspect(app_root)?;
     let (status, conclusion) = report.outcome();
     writeln!(out, "Portfolio health (offline) — {conclusion}")?;
     for line in &report.summary {
@@ -80,6 +92,15 @@ pub fn check_publication(app_root: &Path, mut out: impl Write) -> io::Result<u8>
     if let Some(note) = report.follow_up() {
         writeln!(out, "\n{note}")?;
     }
+    if private_paths && !groups.is_empty() {
+        writeln!(out, "\nPrivate duplicate paths (relative to Photos)")?;
+        for (i, group) in groups.iter().enumerate() {
+            writeln!(out, "Group {} ({} files)", i + 1, group.len())?;
+            for path in group {
+                writeln!(out, "  {path:?}")?;
+            }
+        }
+    }
     out.flush()?;
     Ok(status)
 }
@@ -89,7 +110,7 @@ pub fn check_publication(app_root: &Path, mut out: impl Write) -> io::Result<u8>
 /// # Errors
 /// Returns an error if the report cannot be written.
 pub fn check_publication_html(app_root: &Path, mut out: impl Write) -> io::Result<u8> {
-    let report = inspect(app_root)?;
+    let (report, _) = inspect(app_root)?;
     let (status, conclusion) = report.outcome();
     let document = html::document(&report, status, conclusion).into_string();
     writeln!(out, "{document}")?;
@@ -97,13 +118,13 @@ pub fn check_publication_html(app_root: &Path, mut out: impl Write) -> io::Resul
     Ok(status)
 }
 
-fn inspect(app_root: &Path) -> io::Result<Report> {
+fn inspect(app_root: &Path) -> io::Result<(Report, Vec<Vec<String>>)> {
     let mut report = Report::default();
     let Ok(env) = environment_at(app_root) else {
         report
             .gaps
             .push("Settings incomplete. Check read access to .env and its parent folder.".into());
-        return Ok(report);
+        return Ok((report, Vec::new()));
     };
 
     // Some optional settings fall back with a warning. Keep just that signal,
@@ -153,7 +174,8 @@ fn inspect(app_root: &Path) -> io::Result<Report> {
     let mut captions = photos::CaptionIndex::new();
     check_privacy(&root, read_captions.then_some(&mut captions), &mut report);
     let mut unavailable = 0;
-    let quality = photos::quality_report(&root, io::sink(), |path| {
+    let mut duplicates = photos::Duplicates::default();
+    let quality = photos::quality_report(&root, io::sink(), Some(&mut duplicates), |path| {
         if protected
             && path.extension().is_some_and(|ext| {
                 ext.eq_ignore_ascii_case("gif") || ext.eq_ignore_ascii_case("avif")
@@ -164,11 +186,40 @@ fn inspect(app_root: &Path) -> io::Result<Report> {
             check.inspect(path, captions.get(path));
         }
     });
+    let groups = check_duplicates(duplicates, &quality, &mut report);
     check_photos(quality, unavailable, &mut report);
     if let Some(check) = descriptions {
         check.report(&mut report);
     }
-    Ok(report)
+    Ok((report, groups))
+}
+
+fn check_duplicates(
+    duplicates: photos::Duplicates,
+    quality: &io::Result<QualityReport>,
+    report: &mut Report,
+) -> Vec<Vec<String>> {
+    let checked = duplicates.checked;
+    if duplicates.incomplete
+        || !matches!(quality, Ok(q) if q.inspected > 0 && q.unreadable == 0 && q.unsupported == 0 && q.incomplete == 0)
+    {
+        report.gaps.push(
+            "Duplicate check incomplete. Only verified photos count. Check access, finish copying, fix failed exports or check smaller batches.".into(),
+        );
+    }
+    let groups = duplicates.groups();
+    let files: usize = groups.iter().map(Vec::len).sum();
+    report.summary.push(format!(
+        "Exact duplicates — Photos checked: {checked}. Groups: {}. Photos in groups: {files}. Extra copies: {}.",
+        groups.len(),
+        files - groups.len()
+    ));
+    if !groups.is_empty() {
+        report.review.push(
+            "Check whether repeated photos are intentional. Run check-publication --duplicates privately to see matching file names. Moving a photo can break links.".into(),
+        );
+    }
+    groups
 }
 
 fn check_privacy(root: &Path, captions: Option<&mut photos::CaptionIndex>, report: &mut Report) {

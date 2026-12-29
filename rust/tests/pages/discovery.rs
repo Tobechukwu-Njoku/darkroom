@@ -621,17 +621,8 @@ async fn incompatible_or_truncated_variants_fall_back_even_with_matching_hashes(
     Ok(())
 }
 
-#[tokio::test]
-async fn partial_ladder_survives_restart_and_never_requires_encoding() -> std::io::Result<()> {
-    let root = tempfile::tempdir()?;
-    let path = "featured/tall.png";
-    let dir = root.path().join("photos/featured");
-    fs::create_dir_all(&dir)?;
-    fs::write(dir.join("tall.png"), TALL)?;
-    let (cfg, state) = site(root.path());
-    let app = router_with(state.clone());
-    let original = get(&app, "/").await;
-    let mut manifest = index(&cfg);
+fn cache_tall_webps(cfg: &Config, path: &str) -> std::io::Result<String> {
+    let mut manifest = index(cfg);
     let photo = &mut manifest[path];
     let key = hash(&serde_json::to_vec(&("v3", path, &photo["source"]))?);
     let mut variants = vec![];
@@ -646,6 +637,20 @@ async fn partial_ladder_survives_restart_and_never_requires_encoding() -> std::i
         cfg.cache_dir.join("manifest.json"),
         serde_json::to_vec(&manifest)?,
     )?;
+    Ok(key)
+}
+
+#[tokio::test]
+async fn partial_ladder_survives_restart_and_never_requires_encoding() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = "featured/tall.png";
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("tall.png"), TALL)?;
+    let (cfg, state) = site(root.path());
+    let app = router_with(state.clone());
+    let original = get(&app, "/").await;
+    let key = cache_tall_webps(&cfg, path)?;
     refresh(root.path(), &state);
     assert_ne!(original.tag(), get(&app, "/").await.tag());
     let (_, warm) = site(root.path());
@@ -1170,6 +1175,156 @@ fn add_gallery(root: &Path, name: &str) -> std::io::Result<()> {
     fs::write(folder.join("sky.jpg"), JPEG)
 }
 
+async fn assert_draft_absent(app: &axum::Router) {
+    for path in [
+        "/",
+        "/film",
+        "/about",
+        "/sitemap",
+        "/sitemap.xml",
+        "/images/",
+    ] {
+        let page = get(app, path).await;
+        assert_eq!(page.code, 200, "{path}");
+        for marker in ["Wildlife", "heron.png", "Private location"] {
+            assert!(!page.text().contains(marker), "{path} includes {marker}");
+        }
+    }
+    for path in [
+        "/Wildlife",
+        "/images/Wildlife",
+        "/images/Wildlife/",
+        "/images/Wildlife/heron.png",
+        "/images/Wildlife/heron.png?original",
+        "/images/Wildlife/heron.png?w=400&format=webp",
+        "/images/Drafts/Wildlife/heron.png",
+        "/images/%2E%2E/Drafts/Wildlife/heron.png",
+    ] {
+        assert_eq!(get(app, path).await.code, 404, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn draft_gallery_is_public_only_while_in_photos() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    add_gallery(root.path(), "film")?;
+    // A pre-existing public gallery with this name still publishes normally.
+    add_gallery(root.path(), "Drafts")?;
+    let draft = root.path().join("Drafts/Wildlife");
+    let live = root.path().join("photos/Wildlife");
+    fs::create_dir_all(&draft)?;
+    fs::write(draft.join("heron.png"), TALL)?;
+    fs::write(draft.join("description.txt"), "Private location")?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "auto")
+        .set("HOME_PAGE", "covers")
+        .set("SHOW_GALLERY_INTROS", "true")
+        .set("PUBLIC_URL", "https://photos.example");
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let reload = || state.refresh(&cfg, content.clone(), 2026);
+    let path = "Wildlife/heron.png";
+    assert_draft_absent(&app).await;
+    assert_eq!(get(&app, "/Drafts").await.code, 200);
+    assert_eq!(get(&app, "/images/Drafts/sky.jpg").await.body, JPEG);
+    assert!(index(&cfg).get(path).is_none());
+
+    // Simulate the photographer publishing the finished folder.
+    fs::rename(&draft, &live)?;
+    reload()?;
+    let key = cache_tall_webps(&cfg, path)?;
+    reload()?;
+    for url in ["/", "/sitemap", "/sitemap.xml", "/images/"] {
+        assert!(get(&app, url).await.text().contains("Wildlife"), "{url}");
+    }
+    let listing = get(&app, "/images/Wildlife/").await;
+    assert!(listing.text().contains("heron.png"));
+    let gallery = get(&app, "/Wildlife").await;
+    let (share, fragment) = photo_link(gallery.text(), 1)
+        .split_once('#')
+        .expect("share");
+    let preview = get(&app, share).await;
+    assert!(preview.text().contains("Private location"));
+    assert!(preview.text().contains(
+        r#"property="og:image" content="https://photos.example/images/Wildlife/heron.png"#
+    ));
+    let enquiry = format!("/contact?photo=Wildlife.{fragment}");
+    let contact = get(&app, &enquiry).await;
+    assert!(contact.text().contains("Wildlife · Photo 1"));
+    let source = "/images/Wildlife/heron.png?original";
+    let original = get(&app, source).await;
+    assert_eq!(original.body, TALL);
+    let id = fragment.strip_prefix("photo-").expect("photo ID");
+    let url = webp_url("/images/Wildlife/heron.png", 400, SMALL, id);
+    assert!(gallery.text().contains(&url.replace('&', "&amp;")));
+    let cached = get(&app, &url).await;
+    assert_eq!(cached.body, SMALL);
+    assert_eq!(
+        cached.headers["cache-control"],
+        "public, max-age=31536000, immutable"
+    );
+
+    // Withdrawal must work even when another producer delays cache cleanup.
+    let lock = fs::File::open(&cfg.cache_dir)?;
+    lock.lock()?;
+    fs::rename(&live, &draft)?;
+    for refreshed in [false, true] {
+        if refreshed {
+            reload()?;
+            assert_draft_absent(&app).await;
+        }
+        for (link, old) in [(source, &original), (&url, &cached), (share, &preview)] {
+            let res = request(&app, "GET", link, &[("if-none-match", old.tag())]).await;
+            assert_eq!(res.code, 404, "{link}");
+            assert_eq!(request(&app, "HEAD", link, &[]).await.code, 404, "{link}");
+        }
+        let contact = get(&app, &enquiry).await;
+        assert!(contact.text().contains("photo is unavailable"));
+        assert!(!contact.text().contains(fragment));
+    }
+    let file = cfg.cache_dir.join(format!("v3-{key}-400.webp"));
+    assert_eq!(fs::read(&file)?, SMALL);
+    assert!(index(&cfg).get(path).is_some());
+    lock.unlock()?;
+    let restarted = router_with(AppState::new(&cfg, content, 2026)?);
+    assert_draft_absent(&restarted).await;
+    assert_eq!(get(&restarted, &url).await.code, 404);
+    assert!(index(&cfg).get(path).is_none());
+    assert!(!file.exists());
+    assert_eq!(fs::read(draft.join("heron.png"))?, TALL);
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_links_cannot_publish_a_sibling_draft() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    add_gallery(root.path(), "film")?;
+    let draft = root.path().join("Drafts/Wildlife");
+    fs::create_dir_all(&draft)?;
+    fs::write(draft.join("heron.png"), TALL)?;
+    symlink(&draft, root.path().join("photos/Wildlife"))?;
+    fs::create_dir(root.path().join("config"))?;
+    fs::write(
+        root.path().join("config/content.json"),
+        r#"{"autoScanFolders":false,"categories":[
+            {"id":"film","title":"Film","layout":"film","photos":[
+                {"src":"images/Wildlife/heron.png","alt":"Private location","w":1,"h":1},
+                {"src":"images/film/sky.jpg","w":1,"h":1}
+            ]}
+        ]}"#,
+    )?;
+    let mut env = Env::empty();
+    env.set("ABOUT_PHOTO", "Wildlife/heron.png")
+        .set("PUBLIC_URL", "https://photos.example");
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    let app = router_with(AppState::new(&cfg, content, 2026)?);
+    assert_draft_absent(&app).await;
+    assert!(get(&app, "/film").await.text().contains("sky.jpg"));
+    assert!(index(&cfg).get("Wildlife/heron.png").is_none());
+    Ok(())
+}
+
 #[tokio::test]
 async fn gallery_intro_follows_the_discovered_folder_and_text_only_edits() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
@@ -1360,6 +1515,92 @@ async fn gallery_intro_respects_curated_photos_and_authored_descriptions() -> st
     for path in ["/night", "/dawn", "/other"] {
         assert!(!get(&app, path).await.text().contains("Text from"));
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn smart_layouts_follow_ready_photos_and_preserve_order_and_links() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/Street Photos");
+    fs::create_dir_all(&dir)?;
+    for name in ["a.jpg", "b.jpg", "c.jpg"] {
+        fs::write(dir.join(name), oriented(6))?;
+    }
+    fs::create_dir(root.path().join("config"))?;
+    fs::write(
+        root.path().join("config/appearance.json"),
+        r#"{"galleries":[{"id":"Street-Photos","photoOrder":["c.jpg","a.jpg"]}]}"#,
+    )?;
+    fs::write(root.path().join("config/content.json"), r#"{"name":"Sky"}"#)?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "auto")
+        .set("PUBLIC_URL", "https://photos.example");
+    let (cfg, model) = startup_at(&env, root.path()).expect("config");
+    let state = AppState::new(&cfg, model, 2026)?;
+    let app = router_with(state.clone());
+    let route = "/Street-Photos";
+    let usual = get(&app, route).await;
+    assert!(usual.text().contains(r#"class="book featured""#));
+    assert!(viewer_src(usual.text()).contains("/c.jpg?"));
+
+    let (cfg, model) = startup_at(env.set("SMART_LAYOUTS", "true"), root.path()).expect("smart");
+    state.refresh(&cfg, model.clone(), 2026)?;
+    let smart = get(&app, route).await;
+    assert!(smart.text().contains(r#"class="book people""#));
+    for n in 1..=3 {
+        assert_eq!(photo_link(smart.text(), n), photo_link(usual.text(), n));
+    }
+    fs::remove_file(dir.join("b.jpg"))?;
+    state.refresh(&cfg, model, 2026)?;
+    let small = get(&app, route).await;
+    assert!(small.text().contains(r#"class="book featured""#));
+    assert_eq!(photo_link(small.text(), 1), photo_link(usual.text(), 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn smart_layouts_respect_built_in_flags_and_authored_layouts() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    for id in ["urban", "film", "featured"] {
+        let dir = root.path().join("photos").join(id);
+        fs::create_dir_all(&dir)?;
+        for name in ["a.jpg", "b.jpg", "c.jpg"] {
+            fs::write(dir.join(name), JPEG)?;
+        }
+    }
+    fs::write(root.path().join("photos/film/d--feature.jpg"), JPEG)?;
+    let config = root.path().join("config");
+    fs::create_dir(&config)?;
+    fs::write(
+        config.join("appearance.json"),
+        r#"{"galleries":[{"id":"urban","layout":"people"}]}"#,
+    )?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "featured,film,urban")
+        .set("SMART_LAYOUTS", "true");
+    let app = || {
+        let (cfg, model) = startup_at(&env, root.path()).expect("config");
+        AppState::new(&cfg, model, 2026).map(router_with)
+    };
+    let automatic = app()?;
+    for (path, class) in [
+        ("/featured", "book landscape"),
+        ("/film", "print"),
+        ("/urban", "book people"),
+    ] {
+        let page = get(&automatic, path).await;
+        assert!(
+            page.text().contains(&format!("class=\"{class}\"")),
+            "{path}"
+        );
+    }
+    fs::write(
+        config.join("content.json"),
+        r#"{"categories":[{"id":"featured","title":"Sea","layout":"featured","photos":[]}]}"#,
+    )?;
+    let curated = get(&app()?, "/featured").await;
+    assert!(curated.text().contains(r#"class="book featured""#));
+    assert_eq!(curated.text().matches(r#"class="shot""#).count(), 3);
     Ok(())
 }
 

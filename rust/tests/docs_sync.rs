@@ -104,6 +104,7 @@ fn unraid_choices(target: &str) -> String {
         | "SHOW_EXIF"
         | "SHOW_PHOTO_CAPTIONS"
         | "MOBILE_PANORAMA"
+        | "SMART_LAYOUTS"
         | "SHOW_GALLERY_INTROS" => "false|true".into(),
         "RESOURCE_PROFILE" => "balanced|low-power|performance".into(),
         "ENCODE_CONCURRENCY" => format!("profile|{}", numbers(1, 8)),
@@ -192,6 +193,7 @@ fn unraid_selects_the_first_choice_and_passes_only_that_value() {
     assert!(!selected.show_photo_captions);
     assert!(!selected.show_gallery_intros);
     assert!(!selected.mobile_panorama);
+    assert!(!selected.smart_layouts && !defaults.smart_layouts);
     assert_eq!(selected.mail.secure, defaults.mail.secure);
     assert_eq!(selected.trust_proxy, defaults.trust_proxy);
     assert_eq!(selected.http.hsts_enabled, defaults.http.hsts_enabled);

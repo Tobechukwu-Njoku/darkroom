@@ -36,6 +36,8 @@ Open http://localhost:8080. Create a folder such as `photos/Wildlife` and put
 a photo inside. Darkroom replaces the demo galleries as soon as a gallery is ready.
 For guided setup and a local preview, try [Darkroom Studio](#preview-changes-offline).
 You can keep publishing from folders without it.
+To work on unpublished galleries, [keep private drafts](#private-draft-galleries)
+in a separate folder.
 Before sharing, you can [check publication readiness](#check-publication-readiness).
 
 For **Unraid**, update the Darkroom image before applying the new template.
@@ -105,6 +107,70 @@ describe what the binary supports. Check your settings to see what's enabled.
 
 ## Photos
 
+### Private draft galleries
+
+**Keep Drafts beside Photos, outside every folder the site can read.**
+The folder name has no special meaning. Anything inside Photos may be public
+by direct link, even if it's hidden from the menu, unlisted or watermarked.
+An existing gallery called `photos/Drafts` still works like any other gallery.
+
+1. **Set up once.** In Unraid, open **Docker → Darkroom → Edit** and check
+   **Path 01: Photos**. In **Advanced View**, also check Photo Cache, Config
+   and any extra paths. With the default paths, use your file manager to
+   create `Drafts` alongside `photos` as shown below. Keep it private to
+   your account and trusted devices. Never map Drafts or the parent folder
+   into the site container, link files between folders or share Drafts
+   through another web server.
+
+   ```text
+   /mnt/user/appdata/darkroom/
+     Drafts/Wildlife/fox.jpg     private, no site mapping
+     photos/Street/bus.jpg       public, mapped to /photos
+     config/                     site settings
+     cache/                      site cache
+   ```
+
+2. **Preview privately.** In a fresh tab of [offline Studio](#preview-changes-offline),
+   open **Galleries → Choose Photos folder** and select **Drafts** on your
+   computer or private file share. Select **Wildlife** and try Desktop and
+   Mobile. Studio reads the pictures locally. Keep exported settings outside
+   the site too. Edits can include gallery names and filenames.
+3. **Check the exports.** With Darkroom already downloaded, open the Unraid
+   **Terminal** and run this one-off check. Adjust the source path if needed.
+   It reads all of Drafts without starting a site, using the network or
+   writing to your files. Give user `99:100` read and directory traversal
+   access for the check.
+
+   ```bash
+   docker run --rm --pull=never --network none --read-only --no-healthcheck \
+     --mount "type=bind,src=/mnt/user/appdata/darkroom/Drafts,dst=/drafts,readonly" \
+     -e PHOTOS_DIR=/drafts -e GALLERIES=auto \
+     ghcr.io/tobechukwu-njoku/darkroom:latest check-publication
+   ```
+
+   Alternatively, save [compose.drafts.yml](compose.drafts.yml) beside
+   `Drafts` and run `docker compose -f compose.drafts.yml run --rm check-drafts`
+   from that directory. Use this file on its own. Both examples use default
+   site settings with automatic galleries, without your live config, cache
+   or mail credentials. Expect advice about sample settings. Review the
+   [report and exit codes](#check-publication-readiness), including any
+   skipped files. Check visible details, metadata and `description.txt`
+   yourself before sharing.
+4. **Publish deliberately.** Put only the finished gallery in Photos,
+   for example `photos/Wildlife/fox.jpg`. Direct links can work immediately.
+   With [automatic galleries](#automatic-galleries), check the menu and
+   `/sitemap` after refresh. For a fixed or curated site, update your gallery
+   selection or links as usual. Darkroom never moves your files.
+5. **Withdraw a gallery.** Move it out of Photos into private storage.
+   Remove any other public copies, explicit links and published text.
+   After the site refreshes, check the old links directly at the server.
+   Direct image links and `/photo/…` share links should return **404**.
+   A link like `/urban#photo-…` may still open the gallery. Check that
+   it no longer shows the withdrawn photo. Restart if the site hasn't
+   refreshed. A cached display copy alone cannot serve a missing original.
+   Purge any proxy or CDN caches you control. Previous downloads, browser
+   caches, saved favourites and shared previews may remain.
+
 ### Automatic galleries
 
 With `GALLERIES=auto`, put photos directly inside each gallery folder.
@@ -134,6 +200,28 @@ Darkroom skips empty folders, nested folders, symlinks, reserved page names,
 common system folders and names starting with `.`, `_`, `@`, `#` or `$`.
 Keep `about/` for your profile photo. With original protection on, a gallery
 appears once it has a display copy ready.
+
+### Smart layouts
+
+To let Darkroom choose a layout for each folder, set **Var 53: Smart layouts**
+to **true** in Unraid and click **Apply**, or set `SMART_LAYOUTS=true` and
+recreate the container. This works with both built-in and automatic galleries.
+Choose **false** to return to the usual layouts.
+
+Darkroom looks at the photos ready to show, after camera rotation. With at
+least three photos, it chooses the first matching layout below.
+
+- **Landscape** gives wide shots their own rows when more than half the
+  photos are wider than tall, or at least a third are panoramas (2.35 times
+  as wide as tall or wider).
+- **People** pairs portraits when more than half the photos are taller than wide.
+- **Featured** handles other mixes, including square photos.
+
+The choice can change as you add or remove photos. Small sets, placeholders,
+unknown dimensions and [filename flags](#built-in-galleries) such as `--full`,
+`--isolate` or `--feature` keep the usual layout. A layout you set in
+`appearance.json` or a `categories` list in `content.json` takes priority.
+Photo order, links and original protection stay the same.
 
 ### Choose the home page
 
@@ -335,6 +423,27 @@ again to share the new selection. A removed or replaced photo returns
 fragment still open the viewer. Without a valid public address, Darkroom
 keeps those links and omits the preview tags.
 
+### Print a QR code
+
+For a gallery card, copy the address of the published gallery. For a print
+label, open the photograph and copy the link from **Share**. Keep the whole
+address, including any `#photo-…` ending. Anyone with the code can read
+the link. Leave out passwords, private tokens and unpublished addresses.
+
+1. Open [Darkroom Studio](#preview-changes-offline) and choose **QR code**.
+   You can skip setup and import.
+2. Paste one complete HTTP or HTTPS link and choose **Create QR code**.
+   Studio checks the format offline. It can't confirm the page is public or
+   still exists. For links over 512 UTF-8 bytes, try the gallery address.
+3. Check **Destination**, then choose **Download QR PNG**. Place
+   `darkroom-qr.png` on your card or label. Keep it square with the full
+   white border. Scan a proof at the final size with a phone and check it
+   opens the intended gallery or photograph before printing the batch.
+
+Closing the dialog clears the link. Studio keeps it out of configuration
+files. A printed code always points to the same address, so check your
+labels again if you move or replace a photograph.
+
 ### Check publication readiness
 
 Run this optional check after copying your photos and before opening your
@@ -352,8 +461,8 @@ but the server keeps its previous settings. Restart Darkroom after changing
 protection settings. If you changed container variables, apply the changes
 in Unraid to recreate the container.
 
-**Files in a live Photos folder may already be public.** To check privately first, use an
-unpublished container with your intended settings and staged photos. On
+**Files in a live Photos folder may already be public.** To check privately first, use
+the [isolated draft check](#private-draft-galleries). On
 Linux you can also run `rust/target/release/darkroom check-publication`
 from your site folder. Use the same `--app-root` before the command if
 you set one at startup. Leave the folders unchanged during the check.
@@ -364,6 +473,33 @@ files outside selected galleries. It prints counts and advice without photo
 names, addresses or setting values. It starts no server, makes no network
 requests, sends no mail and changes neither the photos nor the cache.
 It does not control what gets published.
+
+**Exact duplicates** are groups of photos with identical file bytes anywhere
+in Photos, including outside selected galleries. Three paths with the same
+photo count as one group, three photos in groups and two extra copies.
+Different edits, metadata or compression can make similar pictures distinct.
+Using the same path in two galleries counts only once.
+
+To see which files match, run this command **in a private terminal**.
+
+```bash
+docker exec Darkroom /darkroom check-publication --duplicates
+```
+
+This adds a sorted list of matching paths relative to Photos, grouped by
+content. Keep this output private. Names are quoted and special characters
+such as line breaks are escaped. The default report and `--html` omit paths.
+Use one option at a time. Repeated photos may be intentional. Check gallery
+settings and existing links before moving anything. Darkroom never moves
+or deletes duplicates.
+
+The comparison uses photos that pass the quality check, including small
+photos. It uses a digest to find candidates and compares their bytes before
+counting a match. In addition to the quality limits below, it checks up to
+64 GiB of photo data and stores up to 16 MiB of relative path text in memory.
+If a file fails inspection, a comparison fails or a limit is reached, the
+counts may be partial. Fix access or export problems and check again. If
+you split the folder into smaller batches, matches across batches won't show.
 
 **To save a private HTML report**, add `--html` after `check-publication`.
 The command prints a complete web page to standard output. Your shell can
@@ -402,7 +538,7 @@ in a new export’s name or add alternative text without changing an existing li
 | Exit | What to do |
 |---|---|
 | `0` | No findings in these checks. Preview the site and confirm you want to share everything in Photos. |
-| `1` | Review the advice or findings. Small images can be intentional. Replace broken exports and remove any private metadata. |
+| `1` | Review the advice or findings. Small images and duplicate photos can be intentional. Replace broken exports and remove any private metadata. |
 | `2` | The check could not finish, the settings prevent startup or no photos were found. Fix these gaps and run it again, even if other findings are listed. |
 
 Contact is optional. Leave the three contact fields blank to keep it off.
@@ -955,6 +1091,7 @@ fallback fonts for missing characters.
 | `SOCIAL_EMAIL` | *(empty)* | An address shown as an email icon |
 | `GALLERIES` | `featured,fauna,people,landscape,urban,film` | Built-in galleries in order, or `auto` alone for [automatic galleries](#automatic-galleries) |
 | `HOME_PAGE` | `gallery` | Open the first gallery or choose `covers` for a [grid of gallery covers](#choose-the-home-page) |
+| `SMART_LAYOUTS` | `false` | Set to `true` for [smart layouts](#smart-layouts) based on each folder’s photos |
 | `PHOTO_ORDER` | `filename` | [Photo order](#photo-order) inside each gallery. Choose `filename`, `newest`, `oldest` or `date-taken` |
 | `GALLERY_<ID>_TITLE` | per gallery | Rename a built-in gallery, e.g. `GALLERY_FAUNA_TITLE=Wildlife` |
 | `GALLERY_<ID>_TAGLINE` | per gallery | The quote under a built-in gallery's title |
@@ -1114,6 +1251,25 @@ With reduced motion enabled, controls disappear without fading.
 If your browser offers **Enter fullscreen**, you can choose it before
 pressing Play. Choose **Exit fullscreen** to return to the window. Playback
 also works in the usual viewer. Both features need JavaScript.
+
+### Run an exhibition on a TV or gallery display
+
+Open the first photo you want to show and choose **Exhibition**. In a
+gallery with at least two photos, this starts the seven-second loop and
+asks the browser for fullscreen. If fullscreen is unavailable or refused,
+the show continues in the window. It needs JavaScript and never starts
+automatically.
+
+Each photo fits the display against black, with the same protection and
+watermark as the viewer. Captions and thumbnails stay hidden. The cursor
+and controls disappear when idle. Move the pointer to show the controls.
+Slide changes are instant and the viewer respects reduced motion.
+
+Choose **Pause**, tap the photo or press Space to pause. Choose **Resume**
+or press Space again to continue. Switching tabs pauses the show too.
+Choose **Exit exhibition** or press Escape to return to the current photo
+with playback stopped. An open thumbnail strip returns. If you entered
+fullscreen before starting, use **Exit exhibition** to keep it.
 
 ### Zoom and photo enquiries
 

@@ -260,6 +260,32 @@ dialog::backdrop { background: #0c161acc; }
 #resetPoint { margin-right: auto; }
 #currentCover { color: var(--ink); font-weight: 500; }
 #samples { margin-top: 1rem; }
+#qr {
+  width: min(94vw, 34rem);
+  max-height: 94svh;
+  padding: 1.2rem;
+  border: 0;
+  border-radius: 14px;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+#qr::backdrop { background: #0c161acc; }
+#qr label { display: block; margin: 1rem 0 .45rem; font-weight: 500; }
+#qrUrl {
+  display: block;
+  width: 100%;
+  margin-bottom: .8rem;
+  padding: .65rem .95rem;
+  border: 1px solid var(--quiet);
+  border-radius: 9px;
+  font: inherit;
+  font-size: 16px;
+  resize: vertical;
+}
+#qrStatus { color: #79290c; }
+#qrResult { text-align: center; }
+#qrDestination { color: var(--ink); font-weight: 500; }
+#qrPreview { display: block; width: min(100%, 18rem); height: auto; margin: .6rem auto; image-rendering: pixelated; }
 .preview {
   position: sticky;
   top: 0;
@@ -306,7 +332,7 @@ iframe { position: absolute; border: none; transform-origin: top left; }
   .top, .top .actions { justify-content: center; gap: .4rem; }
   .top { gap: .8rem; }
   #download { font-size: .85rem; }
-  .toolbar h2 { display: none; }
+  .preview .toolbar h2 { display: none; }
 }
 @media (max-height: 560px) {
   .preview { position: static; height: auto; min-height: 0; }

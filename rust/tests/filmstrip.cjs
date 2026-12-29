@@ -35,7 +35,7 @@ module.exports = async function filmstrip(browser, base) {
   try {
     await page.goto(new URL('/fauna#shot-1', base).href);
     await page.locator('.zoom:enabled').waitFor();
-    assert.equal(await page.locator('.thumbnails').count(), 0);
+    assert.equal(await page.locator('.thumbnails, .exhibit').count(), 0);
     // Record attempted downloads too, including those satisfied from cache.
     await page.addInitScript(() => {
       window.added = [];

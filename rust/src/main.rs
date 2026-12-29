@@ -68,8 +68,13 @@ fn main() -> ExitCode {
             Some(flag) if flag == "--html" && args.next().is_none() => {
                 darkroom::check_publication_html(&app_root, out)
             }
+            Some(flag) if flag == "--duplicates" && args.next().is_none() => {
+                darkroom::check_publication_with_duplicates(&app_root, out)
+            }
             _ => {
-                tracing::error!("usage: darkroom check-publication [--html] (uses PHOTOS_DIR)");
+                tracing::error!(
+                    "usage: darkroom check-publication [--html | --duplicates] (uses PHOTOS_DIR)"
+                );
                 return ExitCode::from(2);
             }
         };

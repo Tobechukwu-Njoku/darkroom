@@ -343,14 +343,15 @@
 
   const scale = () => active?.scale || 1;
   const toggle = point => change(scale() > 1 ? 1 : 2, point);
-  const photo = e => e.target.matches('picture img') && e.target.closest('.shot') === visible();
+  const photo = e => !exhibition && e.target.matches('picture img') && e.target.closest('.shot') === visible();
   const modified = e => e.ctrlKey || e.metaKey || e.altKey;
 
   // Keep the fitted picture in place while the controls fade.
-  let playing, interval, idle;
+  let playing, interval, idle, exhibition;
   function reveal() {
     clearTimeout(idle);
     viewer.classList.remove('idle');
+    if (exhibition && !playing) return;
     idle = setTimeout(() => {
       if (!viewer.clientWidth) return;
       if (!playing && viewer.querySelector('.close:focus-visible, .controls :focus-visible, .filmstrip :focus-visible')) return;
@@ -364,11 +365,18 @@
   window.addEventListener('pageshow', showPhoto);
   window.addEventListener('hashchange', showPhoto);
   viewer.addEventListener('focusin', showPhoto);
-  viewer.addEventListener('pointermove', reveal);
+  // WebKit can report a pointer move at the last tap position when a
+  // slide changes under it. Keep the exhibition dark until real input.
+  let pointer;
+  viewer.addEventListener('pointermove', e => {
+    if (!exhibition || pointer?.x !== e.x || pointer.y !== e.y) reveal();
+    pointer = { x: e.x, y: e.y };
+  });
   // A touch click can be hit-tested again after reveal() or pause() has
   // put a control under the finger. Capture the original target first.
   let idleTouch;
   viewer.addEventListener('pointerdown', e => {
+    pointer = { x: e.x, y: e.y };
     idleTouch = e.pointerType === 'touch' && viewer.classList.contains('idle') ? e.target : null;
     reveal();
   }, true);
@@ -437,7 +445,7 @@
     change(scale() * Math.exp(-e.deltaY * unit * 0.002), e);
   }, { passive: false });
   document.addEventListener('keydown', e => {
-    if (modified(e) || e.defaultPrevented || !visible() || document.querySelector('dialog[open]')) return;
+    if (exhibition || modified(e) || e.defaultPrevented || !visible() || document.querySelector('dialog[open]')) return;
     const step = Math.SQRT2;
     switch (e.key) {
       case '+': case '=': change(scale() * step); break;
@@ -546,6 +554,13 @@
     control.title = title;
     control.setAttribute('aria-label', title);
   }
+  function textButton(name, text) {
+    const control = document.createElement('button');
+    control.type = 'button';
+    control.className = name;
+    control.textContent = text;
+    return control;
+  }
   const fullscreen = document.fullscreenEnabled && viewer.requestFullscreen && document.exitFullscreen;
   for (const legend of viewer.querySelectorAll('.legend')) {
     legend.append(button('play', '<path d="M6 3v18l14-9Z"/><path d="M5 4h5v16H5zm9 0h5v16h-5z"/>', 'Play slideshow'));
@@ -553,6 +568,9 @@
     const thumbnails = button('thumbnails', '<path fill="none" stroke="currentColor" stroke-width="1.7" d="M1 6h5v12H1zM9.5 6h5v12h-5zM18 6h5v12h-5z"/>', 'Show thumbnails');
     thumbnails.setAttribute('aria-expanded', 'false');
     legend.append(thumbnails);
+    const start = textButton('exhibit', 'Exhibition');
+    setLabel(start, 'Start exhibition');
+    legend.append(start);
   }
 
   // One strip follows the visible slide. Never build a second gallery of
@@ -663,18 +681,62 @@
     }
   });
 
+  // Move one pair of controls with the show. Keep the ordinary controls
+  // out of the tab order, including the Close link behind the photo.
+  const panel = document.createElement('div');
+  panel.className = 'exhibition-controls';
+  const playback = textButton('play', 'Pause');
+  const exit = textButton('end-exhibition', 'Exit exhibition');
+  exit.setAttribute('aria-keyshortcuts', 'Escape');
+  panel.append(playback, exit);
+
+  function endExhibition() {
+    if (!exhibition) return;
+    const { restoreStrip, requested } = exhibition;
+    pause();
+    exhibition = null;
+    panel.remove();
+    viewer.classList.remove('exhibition');
+    const shot = visible();
+    if (shot) {
+      if (restoreStrip) moveStrip(shot);
+      // The scroll timeline can still hide the controls for one frame.
+      // Give focus back synchronously, before the next keyboard action.
+      const start = shot.querySelector('.exhibit');
+      start.style.visibility = 'visible';
+      start.focus({ preventScroll: true });
+      requestAnimationFrame(() => start.style.removeProperty('visibility'));
+      reveal();
+    }
+    if ((requested || !shot) && document.fullscreenElement === viewer) toggleFullscreen();
+  }
+
   function pause() {
     if (!playing) return;
     clearInterval(interval);
-    setLabel(playing, 'Play slideshow');
+    if (exhibition) playback.textContent = 'Resume';
+    else setLabel(playing, 'Play slideshow');
     playing = null;
     reveal();
   }
   function select(shot) {
-    if (playing) setLabel(playing, 'Play slideshow');
-    playing = shot.querySelector('.play');
-    setLabel(playing, 'Pause slideshow');
+    if (exhibition) {
+      exhibition.shot = shot;
+      shot.append(panel);
+      playback.textContent = 'Pause';
+      playing = playback;
+    } else {
+      if (playing) setLabel(playing, 'Play slideshow');
+      playing = shot.querySelector('.play');
+      setLabel(playing, 'Pause slideshow');
+    }
     playing.focus({ preventScroll: true });
+  }
+  function play() {
+    leave();
+    select(visible());
+    reveal();
+    interval = setInterval(advance, 7000);
   }
   function advance() {
     const shot = visible();
@@ -686,40 +748,70 @@
     select(next);
   }
 
-  viewer.addEventListener('click', async e => {
-    if (e.target.closest('.play')) {
-      if (playing) return pause();
-      leave();
-      select(visible());
-      reveal();
-      interval = setInterval(advance, 7000);
-    } else if (e.target.closest('.fullscreen')) {
-      try {
-        if (document.fullscreenElement === viewer) await document.exitFullscreen();
-        else await viewer.requestFullscreen();
-      } catch {
-        // A browser or embedding policy can still refuse the request.
-        for (const control of viewer.querySelectorAll('.fullscreen')) control.hidden = true;
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement === viewer) await document.exitFullscreen();
+      else {
+        const show = exhibition;
+        await viewer.requestFullscreen();
+        // An exit can beat an asynchronous fullscreen request.
+        if (show && !exhibition && document.fullscreenElement === viewer) await document.exitFullscreen();
       }
+    } catch {
+      // A browser or embedding policy can still refuse the request.
+      for (const control of viewer.querySelectorAll('.fullscreen')) control.hidden = true;
+    }
+  }
+  viewer.addEventListener('click', e => {
+    if (e.target.closest('.exhibit')) {
+      const requested = !!fullscreen && !document.fullscreenElement;
+      exhibition = { restoreStrip: strip.isConnected, requested };
+      moveStrip(null);
+      viewer.classList.add('exhibition');
+      play();
+      if (requested) toggleFullscreen();
+    } else if (e.target === exit) endExhibition();
+    else if (e.target.closest('.play')) {
+      if (playing) pause();
+      else play();
+    } else if (e.target.closest('.fullscreen')) {
+      toggleFullscreen();
     }
   });
   document.addEventListener('fullscreenchange', () => {
-    pause();
-    reveal();
     const full = document.fullscreenElement === viewer;
+    if (!full) endExhibition();
+    if (!exhibition) pause();
+    reveal();
     // Close navigates to a tile that is inert until fullscreen ends.
     if (!full) document.querySelector('.frame:target')?.focus();
     for (const control of viewer.querySelectorAll('.fullscreen')) {
       setLabel(control, full ? 'Exit fullscreen' : 'Enter fullscreen');
     }
   });
+  // On Back, restore the normal layout before other hash listeners read
+  // geometry. Otherwise WebKit can reopen with both control rows hidden.
   window.addEventListener('hashchange', () => {
+    if (exhibition && !exhibition.shot.matches(':target')) return endExhibition();
     if (playing && !playing.closest('.shot').matches(':target')) pause();
-    if (document.fullscreenElement === viewer && !viewer.clientWidth) document.exitFullscreen();
+    if (document.fullscreenElement === viewer && !viewer.clientWidth) toggleFullscreen();
+  }, true);
+  window.addEventListener('pagehide', () => {
+    if (exhibition) exhibition.restoreStrip = false;
+    endExhibition();
+    pause();
   });
-  window.addEventListener('pagehide', pause);
   document.addEventListener('visibilitychange', pause);
   document.addEventListener('keydown', e => {
+    if (exhibition && e.key === 'Escape') {
+      e.preventDefault();
+      return endExhibition();
+    }
+    if (exhibition && !modified(e) && e.key === ' ' && e.target !== exit) {
+      e.preventDefault();
+      if (!e.repeat) playback.click();
+      return;
+    }
     if (e.target !== playing || !['Enter', ' '].includes(e.key)) pause();
   });
   viewer.addEventListener('wheel', pause, { passive: true });

@@ -332,6 +332,7 @@ impl AppState {
             _ => content::load(cfg, photos).map_err(io::Error::other)?,
         };
         content.model["mobilePanorama"] = cfg.mobile_panorama.into();
+        content.model["smartLayouts"] = (cfg.smart_layouts && !content.authored_categories).into();
         content.model["homeCovers"] = cfg.home_covers.into();
         photos.populate(
             &mut content.model,
@@ -510,7 +511,7 @@ const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 static GALLERY_CSP: LazyLock<HeaderValue> = LazyLock::new(|| {
     CSP.replace(
         "script-src",
-        "script-src 'sha256-/vTF8UWZUUapw84KDpzAm+XV31hYtRQqsb1d4AN2BWs=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8='",
+        "script-src 'sha256-CfNYiS38IT5k23BZ/D1rt/6vTqFmbbrfhkp3xdR/jZ0=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8='",
     )
     .parse()
     .expect("gallery policy")

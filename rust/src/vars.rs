@@ -206,6 +206,11 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
+        name: "SMART_LAYOUTS",
+        default: "false",
+        exempt: &[],
+    },
+    Var {
         name: "PHOTO_ORDER",
         default: "filename",
         exempt: &[],

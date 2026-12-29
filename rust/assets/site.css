@@ -566,7 +566,7 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
    a responsive copy can change its intrinsic ratio slightly. */
 .shot source ~ img, .preview canvas { aspect-ratio: var(--r); }
 /* Follow the rendered layout, including gallery overrides. */
-.gallery:has(> .book) + .viewer:not(:fullscreen) .shot:not(.magnified) :is(img, canvas) {
+.gallery:has(> .book) + .viewer:not(:fullscreen, .exhibition) .shot:not(.magnified) :is(img, canvas) {
   border-radius: min(8px, var(--corner-radius, 8px));
   corner-shape: squircle;
 }
@@ -603,7 +603,16 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   justify-content: center;
   min-width: 0;
 }
-.legend:has(.play) p { flex-basis: 100%; order: 1; min-width: 0; }
+.legend:has(.play) p { flex-basis: 100%; order: 2; min-width: 0; }
+.legend .exhibit, .exhibition-controls button {
+  width: auto;
+  min-height: 44px;
+  padding-inline: 14px;
+  border-radius: 22px;
+  background: #16161c;
+  color: var(--text);
+  font-size: 14px;
+}
 .play[aria-label="Play slideshow"] path:last-child,
 .play[aria-label="Pause slideshow"] path:first-child { display: none; }
 /* The next slide's scroll timeline may still be hiding its controls
@@ -647,9 +656,10 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   border-radius: 3px;
   pointer-events: none;
 }
-@media (width <= 420px) {
+@media (width <= 500px) {
   .legend:has(.thumbnails) button { margin-left: 0; }
-  .legend:has(.thumbnails) > span { flex-basis: 100%; }
+  .legend:has(.thumbnails) > span, .legend .exhibit { order: 1; }
+  .legend:has(.thumbnails) > span { padding-inline: 10px; }
 }
 @media (height <= 380px) {
   .shot:has(.filmstrip) { grid-template-rows: 54px minmax(0,1fr) auto auto; padding-bottom: 0; }
@@ -720,6 +730,25 @@ body:not(:has(:target)) .shot[autofocus] :is(.close,.controls) { visibility: vis
 .legend span { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .legend p { margin: 4px 0 0; max-height: 20dvh; overflow: auto; }
 .legend .exif { display: block; font-size: 13px; line-height: 1.45; }
+
+/* Exhibition uses the same fitted picture, with no space reserved for
+   controls. Only the slideshow advances the snap position in this mode. */
+body .viewer.exhibition:has(.shot) { overflow: hidden; background: black; }
+.exhibition .shot { grid-template-rows: 0 minmax(0, 1fr); padding: 0; outline: none; }
+.exhibition :is(.controls, .close) { display: none; }
+.exhibition-controls {
+  position: absolute;
+  justify-self: center;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 30px;
+  background: #060608cc;
+}
+.exhibition-controls button:hover { background: #30303a; }
+.exhibition.idle { cursor: none; }
+.exhibition.idle .exhibition-controls { opacity: 0; pointer-events: none; }
 
 /* Keep the heart in each slide's own control group, including after a swipe. */
 .favourite {

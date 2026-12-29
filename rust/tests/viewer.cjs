@@ -101,7 +101,14 @@ async function checkExif(browser, javaScriptEnabled) {
       await shot.locator('img').tap();
       assert.equal(await shot.locator('.zoom').count(), Number(javaScriptEnabled));
       assert.equal(await shot.locator('.thumbnails').count(), Number(javaScriptEnabled));
+      assert.equal(await shot.locator('.exhibit').count(), Number(javaScriptEnabled));
       if (javaScriptEnabled) {
+        await shot.locator('.exhibit').tap();
+        await shot.locator('.exhibition-controls').waitFor();
+        assert.equal(await shot.locator('.legend p').isVisible(), false);
+        await shot.locator('.end-exhibition').tap();
+        await page.waitForFunction(() => !document.fullscreenElement);
+        await shot.locator('.legend p').waitFor();
         await shot.locator('.thumbnails').tap();
         const strip = await shot.locator('.filmstrip').boundingBox();
         const caption = await shot.locator('.legend p').boundingBox();
@@ -513,7 +520,7 @@ async function check(page, width) {
   await page.goto(new URL('/urban', process.argv[2]).href);
   assert.equal(await page.locator('#show-favourites:visible, .favourite:visible').count(), 0);
   assert.equal(await page.locator('.zoom').count(), 0);
-  assert.equal(await page.locator('.play, .fullscreen').count(), 0);
+  assert.equal(await page.locator('.play, .fullscreen, .exhibit').count(), 0);
   if (width === 1440) {
     for (const panel of ['about', 'contact']) {
       const trigger = 'nav [popovertarget="panel-' + panel + '"]';
