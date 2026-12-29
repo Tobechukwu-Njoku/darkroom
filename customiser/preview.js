@@ -207,14 +207,15 @@ function showImages() {
   const book = preview.querySelector('#tiles');
   book.className = layout === 'film' ? 'roll' : 'book ' + layout;
   book.replaceChildren();
-  const tiles = visible.map(({ src, ratio, alt }) => {
+  const tiles = visible.map(({ src, ratio, alt, name }) => {
+    const text = name && activeGallery && savedText(name);
     const tile = preview.createElement('figure');
     tile.className = 'ph';
     tile.style.setProperty('--r', ratio);
     const container = preview.createElement('div');
     container.className = 'frame';
     const img = preview.createElement('img');
-    img.alt = alt;
+    img.alt = text?.alt || text?.description || text?.caption || alt;
     img.onload = () => placeWatermark(img);
     img.src = src;
     const layer = preview.createElement('span');
@@ -222,6 +223,11 @@ function showImages() {
     layer.hidden = true;
     container.append(img, layer);
     tile.append(container);
+    if (text?.caption) {
+      const caption = preview.createElement('figcaption');
+      caption.textContent = text.caption;
+      tile.append(caption);
+    }
     return tile;
   });
 

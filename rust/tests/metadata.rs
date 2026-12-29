@@ -136,6 +136,11 @@ fn publication_reviews_gps_and_only_counts_enabled_unsuppressed_captions() -> st
         .to_string(),
     )?;
     assert!(check("true").contains("add alt text"));
+    fs::write(
+        root.join("config/appearance.json"),
+        r#"{"photoText":[{"gallery":"fauna","file":"IMG_1234.jpg","alt":"PRIVATE"}]}"#,
+    )?;
+    assert!(!check("false").contains("add alt text"));
     assert_eq!(fs::read(file)?, bytes);
     assert!(!root.join(".cache").exists());
     Ok(())
@@ -320,6 +325,93 @@ async fn studio_photo_order_keeps_the_configured_tail_on_refresh() -> std::io::R
         tile_names(&page(&state, "/film").await),
         ["a.jpg", "e.jpg", "d.jpg", "c.jpg", "b.jpg"]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn studio_text_preserves_discovery_links_and_field_precedence() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let config = root.join("config");
+    fs::create_dir(&config)?;
+    let packet = xmp("<d:title>Embedded</d:title><d:description>Lightroom note</d:description>");
+    let image = [&JPEG[..2], &packet, &JPEG[2..]].concat();
+    for folder in ["film", "Night Walk"] {
+        let dir = root.join("photos").join(folder);
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("雪 #1.jpg"), &image)?;
+    }
+    let mut env = Env::empty();
+    env.set("GALLERIES", "auto");
+    let render = || {
+        let (cfg, content) = startup_at(&env, root).expect("site");
+        AppState::new(&cfg, content, 2026)
+    };
+    let original = page(&render()?, "/film").await;
+    fs::write(
+        config.join("appearance.json"),
+        json!({"photoText":[
+            {"gallery":"film","file":"雪 #1.jpg","caption":"Dawn <&>","alt":"Shore \"A\""},
+            {"gallery":"Night-Walk","file":"雪 #1.jpg","description":"Blue <sky>"},
+            {"gallery":"film","file":"missing.jpg","caption":"PRIVATE"},
+            {"gallery":"film","file":"other.jpg","caption":"","description":""}
+        ]})
+        .to_string(),
+    )?;
+    let site = render()?;
+    let film = page(&site, "/film").await;
+    let link = original
+        .split_once(r#"class="permalink" href=""#)
+        .expect("link")
+        .1;
+    assert!(film.contains(link.split_once('"').expect("photo id").0));
+    assert!(film.contains("<figcaption>Dawn &lt;&amp;&gt;</figcaption>"));
+    assert!(film.contains(r#"alt="Shore &quot;A&quot;""#));
+    assert!(!film.contains("PRIVATE") && !film.contains("Lightroom note"));
+    let night = page(&site, "/Night-Walk").await;
+    assert!(night.contains(r#"<p tabindex="0">Blue &lt;sky&gt;</p>"#));
+    assert!(!night.contains("Dawn") && !night.contains("Embedded"));
+
+    let mut enabled = Env::empty();
+    enabled
+        .set("GALLERIES", "auto")
+        .set("SHOW_PHOTO_CAPTIONS", "true");
+    let (cfg, content) = startup_at(&enabled, root).expect("JPEG import");
+    let enabled_site = AppState::new(&cfg, content, 2026)?;
+    let enabled_film = page(&enabled_site, "/film").await;
+    let enabled_night = page(&enabled_site, "/Night-Walk").await;
+    assert!(enabled_film.contains("Dawn &lt;&amp;&gt;<br>Lightroom note"));
+    assert!(enabled_night.contains("Embedded<br>Blue &lt;sky&gt;"));
+    assert!(enabled_night.contains(r#"alt="Blue &lt;sky&gt;""#));
+
+    fs::write(root.join("photos/film/other.jpg"), &image)?;
+    fs::write(
+        config.join("content.json"),
+        json!({"categories":[{"id":"film","title":"Film","layout":"film","photos":[
+            {"src":"images/film/%E9%9B%AA%20%231.jpg","w":1,"h":1,"caption":"Old","description":"Authored"}
+        ]}]}).to_string(),
+    )?;
+    let off = page(&render()?, "/film").await;
+    assert!(!off.contains("<br>Authored"));
+    env.set("SHOW_PHOTO_CAPTIONS", "true");
+    let (cfg, content) = startup_at(&env, root).expect("curated");
+    let site = AppState::new(&cfg, content, 2026)?;
+    let on = page(&site, "/film").await;
+    assert!(on.contains("Dawn &lt;&amp;&gt;<br>Authored"));
+    assert!(!on.contains("Embedded") && !on.contains("Lightroom note"));
+    assert_eq!(tile_names(&on), ["%E9%9B%AA%20%231.jpg", "other.jpg"]);
+
+    // A second published use of that name is ambiguous. Neither receives the edit.
+    fs::write(
+        config.join("content.json"),
+        json!({"categories":[{"id":"film","title":"Film","layout":"film","photos":[
+            {"src":"images/Night%20Walk/%E9%9B%AA%20%231.jpg","w":1,"h":1,"caption":"Old","alt":"My alt"}
+        ]}]}).to_string(),
+    )?;
+    let (cfg, content) = startup_at(&env, root).expect("ambiguous");
+    let ambiguous = page(&AppState::new(&cfg, content, 2026)?, "/film").await;
+    assert!(!ambiguous.contains("Dawn") && !ambiguous.contains("Shore"));
+    assert!(ambiguous.contains("Old<br>Lightroom note") && ambiguous.contains("My alt"));
     Ok(())
 }
 

@@ -337,6 +337,7 @@ impl AppState {
             &mut content.model,
             &content.folders,
             cfg.show_gallery_intros,
+            &appearance.photo_text,
         );
         // All consumers (including share and enquiry indices) see the same final sequence.
         for category in content.model["categories"]

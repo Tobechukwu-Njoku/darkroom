@@ -39,6 +39,8 @@ const positions = Object.fromEntries([...position.options].map(option => [option
 const watermarkKeys = ['watermarkPosition', ...Object.keys(percentages), 'protectOriginals'];
 const title = text => text[0].toUpperCase() + text.slice(1);
 const maxBytes = 16 * 1024;
+const textLabels = { caption: 'Title', description: 'Description', alt: 'Alt text for screen readers' };
+const validText = value => typeof value === 'string' && !/[\p{Cs}\p{Cc}]/u.test(value.replaceAll('\n', ''));
 let settings = {};
 const layouts = ['featured', 'fauna', 'people', 'landscape', 'urban', 'film'];
 const reservedIds = ['about', 'contact', 'thanks', 'healthz', 'sitemap', 'images', 'api', 'assets'];
@@ -67,7 +69,19 @@ function validate(text) {
   const structure = text.replace(/"(?:[^"\\]|\\.)*"/gu, '""').replace(/\b(true|false)\b/g, '');
   let fields = Object.keys(data).length;
   for (const [key, value] of Object.entries(data)) {
-    if (key === 'galleries') {
+    if (key === 'photoText') {
+      if (!Array.isArray(value)) throw new Error();
+      const seen = new Set();
+      for (const entry of value) {
+        if (!galleryId(entry?.gallery) || !photoName(entry.file)) throw new Error();
+        const id = entry.gallery + '/' + entry.file;
+        const keys = Object.keys(entry).filter(k => k !== 'gallery' && k !== 'file');
+        if (seen.has(id) || !keys.length ||
+            keys.some(k => !Object.hasOwn(textLabels, k) || !validText(entry[k]))) throw new Error();
+        seen.add(id);
+        fields += keys.length + 2;
+      }
+    } else if (key === 'galleries') {
       if (!Array.isArray(value)) throw new Error();
       const seen = new Set();
       for (const gallery of value) {
@@ -295,6 +309,7 @@ protection.onchange = () => {
 };
 
 function showPolicy() {
+  if (!byId('export').hidden) reviewPhotoText();
   byId('downloadStatus').textContent = '';
   const unmarked = settings.protectOriginals === 'unmarked';
   byId('watermarkControls').hidden = unmarked;
@@ -378,7 +393,7 @@ byId('download').onclick = () => {
   let file = new Blob([JSON.stringify(settings, null, 2) + '\n'], { type: 'application/json' });
   if (file.size > maxBytes) file = new Blob([JSON.stringify(settings)], { type: 'application/json' });
   if (file.size > maxBytes) {
-    notice('Your settings exceed 16 KiB. Shorten a photo order, reset some focal points or remove a gallery entry before downloading.', true);
+    notice('Your settings exceed 16 KiB. Shorten photo text or a photo order, reset some focal points or remove a gallery entry before downloading.', true);
     return;
   }
   const warning = [

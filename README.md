@@ -516,7 +516,8 @@ name like `IMG_1234.jpg`, it gives the position and gallery instead, such as
 “Photo 2 of 5 in Wildlife”. That helps visitors find the photo, but only you
 can describe what it shows.
 
-To keep an existing photo link, leave the filename alone. You can add
+To keep an existing photo link, leave the filename alone. Use
+[Edit text in Studio](#edit-photo-text) or add
 `"alt": "A heron spreads its wings as it lands on a wooden pier"` to the
 [photo entry in content.json](#converting-contentjs-to-contentjson), or use
 the optional JPEG captions below. Check that the text is safe to share.
@@ -544,7 +545,8 @@ Even damaged XMP prevents fallback to an older IPTC copy. Use UTF-8 text up to
 above apply. Sidecars, extended packets and other image formats aren't
 supported. Missing or invalid text leaves the usual fallbacks in place.
 
-In a curated gallery, a photo's `caption` overrides Title and `description`
+Studio edits take priority for each field you check. In a curated gallery,
+a photo's `caption` overrides Title and `description`
 overrides Caption. An empty string suppresses that import. For screen readers,
 authored alternative text, description and caption take priority, followed by
 the embedded description, title and finally the readable filename.
@@ -636,7 +638,7 @@ file changes. Environment settings take priority, including an explicit `false`.
 
 Studio keeps changes only in this tab. **Export before refreshing or closing.**
 Use **Import** to reopen your downloaded file, including gallery IDs,
-cover filenames, photo orders and focal points. Unraid values are separate and stay unchanged on
+cover filenames, photo orders, focal points and photo text. Unraid values are separate and stay unchanged on
 import. Preview images and the trial name are never exported. Studio
 doesn't access browser storage, including settings saved by older versions.
 A failed import leaves the previous settings in place. Fix the file and import
@@ -712,6 +714,34 @@ filename, Darkroom tries `cover.jpg`, then the automatic cover. This never moves
 renames or uploads photos. The organiser does not control access to files.
 Keep private files outside the photos folder.
 
+### Edit photo text
+
+1. In Studio, **Import** your current `appearance.json` first. In **Galleries**,
+   choose your Photos folder or [add a gallery and choose individual photos](#organise-galleries).
+   Check the gallery ID against your site map, especially for curated galleries.
+2. Choose **Edit text** under a thumbnail. **Title** appears under the photo,
+   **Description** in the viewer and **Alt text for screen readers** describes
+   what the picture shows. All three can be public, including in search
+   results and link previews, even with original protection on.
+3. Typing checks a field. Check an empty field to clear it, including any
+   matching text in `content.json` or enabled JPEG captions. Clearing alt
+   text restores the usual [screen reader fallback](#use-titles-and-captions-from-lightroom).
+   Uncheck a field to remove its Studio override and use the site’s own
+   text again. The preview shows your edits only. Studio never imports
+   embedded captions or turns on `SHOW_PHOTO_CAPTIONS`.
+4. Choose **Apply text**. In **Export**, review public photo text and
+   protection, then download `appearance.json` (16 KiB total). Back up the
+   existing file, copy the download to `/config/appearance.json` and restart
+   Darkroom. Use a version that supports `photoText`. Older versions reject
+   unknown settings. Reopen the download with **Import** to edit saved text
+   by filename or select your photos again for thumbnails.
+
+Edits follow the exact gallery ID and filename, including capitals, even
+if you replace the image. Remove old text before reusing a filename.
+Darkroom skips missing or ambiguous matches within each gallery. The same
+filename in another gallery has its own text. Text edits alone leave
+discovery, order and links intact. No curated gallery list is needed.
+
 ### Set up the file by hand
 
 1. Copy [appearance.example.json](appearance.example.json) into your site's
@@ -740,6 +770,7 @@ Keep private files outside the photos folder.
 | `protectOriginals` | `PROTECT_ORIGINALS` | `false` | `false` for public originals, `true` for marked copies only, `"unmarked"` for copies without a mark |
 | `galleries` | — | `[]` | One entry per gallery ID, e.g. `[{"id":"film","layout":"urban","cover":"Dawn.jpg","photoOrder":["Sunset.jpg","Dawn.jpg"]}]`. Only `id` is required. Use each filename once in `photoOrder`, without a folder path. |
 | `useGalleryOrder` | — | `false` | `true` puts published galleries in the order listed above, followed by the rest |
+| `photoText` | — | `[]` | One entry per gallery and filename, e.g. `[{"gallery":"film","file":"Dawn.jpg","caption":"First light","alt":"Sunrise over the harbour"}]`. Include at least one of `caption` (title), `description` or `alt`. [How overrides work](#edit-photo-text) |
 
 Inside a gallery entry, add `"focalPoints":{"Dawn.jpg":[80,25]}` to keep
 the point 80% from the left and 25% from the top in view. Use exact

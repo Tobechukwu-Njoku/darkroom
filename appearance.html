@@ -12,6 +12,7 @@
   <script defer src="customiser/preview.js"></script>
   <script defer src="customiser/studio.js"></script>
   <script defer src="customiser/folders.js"></script>
+  <script defer src="customiser/captions.js"></script>
   <script defer src="customiser/organiser.js"></script>
 </head>
 <body>
@@ -128,7 +129,8 @@
             </div>
             <p id="currentCover" role="status"></p>
             <p>Darkroom checks the published photos. Without a match it tries <code>cover.jpg</code>, then picks automatically.</p>
-            <h3>Photo order &amp; focal points</h3>
+            <h3>Photo text, order &amp; focal points</h3>
+            <p>Use <strong>Edit text</strong> for a public title, description or screen reader text. Match the gallery ID and filename exactly. Only unique matches in a gallery receive edits.</p>
             <p>Drag a row or use the arrows to move photos. Moving saves the whole list, including earlier choices. Other photos follow in site order. Choose the files again to see missing thumbnails.</p>
             <p>Use <strong>Focal point</strong> to keep a subject in view on covers and mobile panorama previews. This leaves the order and full photo unchanged.</p>
             <div class="actions">
@@ -136,7 +138,12 @@
               <button id="clearPhotoOrder">Clear order</button>
             </div>
             <p id="orderStatus" role="status"></p>
-            <ol id="covers" aria-label="Photo order, cover and focal points"></ol>
+            <ol id="covers" aria-label="Photo order, cover, text and focal points"></ol>
+            <div id="missingText" hidden>
+              <h3>Other saved photo text</h3>
+              <p>Choose a filename to edit its text, or select the photo again to see it.</p>
+              <div class="actions"></div>
+            </div>
             <div id="missingPoints" hidden>
               <h3>Other saved focal points</h3>
               <p>Choose these files again to see their photos.</p>
@@ -233,6 +240,11 @@
         <p>Review Desktop and Mobile. Studio can’t read your current site or apply changes for you.</p>
         <h3>1. Save the appearance file</h3>
         <p id="summary"></p>
+        <details id="reviewText" hidden>
+          <summary></summary>
+          <p>Check every entry, including files outside this preview. Text applies when a filename matches, even after replacing a photo. Return to Galleries to change it.</p>
+          <ol></ol>
+        </details>
         <p id="exportPolicy" class="hint"></p>
         <button id="download" aria-describedby="protection" class="primary">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
@@ -254,6 +266,25 @@
       </div>
     </section>
   </main>
+
+  <dialog id="captionEditor" aria-labelledby="captionTitle" aria-describedby="captionHelp">
+    <h2 id="captionTitle"></h2>
+    <p id="captionHelp">All text here is public once installed. Typing checks a field. Uncheck to keep the site’s own text. Check and leave blank to clear that field.</p>
+    <div class="captionGrid">
+      <div id="captionFields"></div>
+      <div class="textPreview">
+        <img id="captionPhoto" alt="">
+        <strong>Preview of your edits</strong>
+        <div id="captionPreview"></div>
+        <p>Studio can’t see existing site or Lightroom text. Without alt text the site uses other photo text, a filename or a position label.</p>
+      </div>
+    </div>
+    <p id="captionError" role="alert"></p>
+    <div class="actions">
+      <button id="cancelText">Cancel</button>
+      <button id="applyText" class="primary">Apply text</button>
+    </div>
+  </dialog>
 
   <dialog id="focal" aria-labelledby="focusTitle" aria-describedby="focusHelp">
     <h2 id="focusTitle"></h2>

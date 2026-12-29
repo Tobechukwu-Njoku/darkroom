@@ -89,7 +89,10 @@ function goToStep(index) {
   const next = steps[index + 1];
   byId('next').hidden = !next;
   if (next) byId('next').textContent = 'Next · ' + next.textContent + ' →';
-  else showUnraid();
+  else {
+    showUnraid();
+    reviewPhotoText();
+  }
   byId('downloadStatus').textContent = '';
   render();
   document.querySelector('.group:not([hidden]) h2').focus({ preventScroll: true });

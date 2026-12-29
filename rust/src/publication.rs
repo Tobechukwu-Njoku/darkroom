@@ -127,7 +127,7 @@ fn inspect(app_root: &Path) -> io::Result<Report> {
             (
                 delivery(cfg, &mut report)?,
                 cfg.show_photo_captions,
-                Some(Descriptions::new(content)),
+                Some(Descriptions::new(content, &cfg.appearance.photo_text)),
             )
         }
         Err(error) => {
