@@ -162,6 +162,8 @@ pub struct Content {
     pub diagnostics: Vec<Diagnostic>,
     /// Only discovery can associate a generated URL with a different on-disk name.
     pub(crate) folders: HashMap<String, String>,
+    /// A supplied categories list replaces every generated layout, even for built-in IDs.
+    pub(crate) authored_categories: bool,
 }
 
 impl Content {
@@ -208,11 +210,13 @@ pub fn load(cfg: &Config, photos: &dyn Photos) -> Result<Content, ContentError> 
     let Value::Object(fields) = parsed else {
         return Err(ContentError::NotAnObject { path });
     };
-    let allow_discovery = !fields.contains_key("categories")
+    let authored_categories = fields.contains_key("categories");
+    let allow_discovery = !authored_categories
         && fields
             .get("autoScanFolders")
             .is_none_or(|flag| flag == true);
     let mut content = generate(cfg, photos, allow_discovery);
+    content.authored_categories = authored_categories;
     let Value::Object(model) = &mut content.model else {
         unreachable!("the generated model is always an object")
     };
@@ -442,6 +446,7 @@ fn generate(cfg: &Config, photos: &dyn Photos, allow_discovery: bool) -> Content
         model: Value::Object(model),
         diagnostics,
         folders,
+        authored_categories: false,
     }
 }
 

@@ -332,6 +332,7 @@ impl AppState {
             _ => content::load(cfg, photos).map_err(io::Error::other)?,
         };
         content.model["mobilePanorama"] = cfg.mobile_panorama.into();
+        content.model["smartLayouts"] = (cfg.smart_layouts && !content.authored_categories).into();
         content.model["homeCovers"] = cfg.home_covers.into();
         photos.populate(
             &mut content.model,

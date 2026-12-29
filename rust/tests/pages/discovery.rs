@@ -1364,6 +1364,92 @@ async fn gallery_intro_respects_curated_photos_and_authored_descriptions() -> st
 }
 
 #[tokio::test]
+async fn smart_layouts_follow_ready_photos_and_preserve_order_and_links() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/Street Photos");
+    fs::create_dir_all(&dir)?;
+    for name in ["a.jpg", "b.jpg", "c.jpg"] {
+        fs::write(dir.join(name), oriented(6))?;
+    }
+    fs::create_dir(root.path().join("config"))?;
+    fs::write(
+        root.path().join("config/appearance.json"),
+        r#"{"galleries":[{"id":"Street-Photos","photoOrder":["c.jpg","a.jpg"]}]}"#,
+    )?;
+    fs::write(root.path().join("config/content.json"), r#"{"name":"Sky"}"#)?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "auto")
+        .set("PUBLIC_URL", "https://photos.example");
+    let (cfg, model) = startup_at(&env, root.path()).expect("config");
+    let state = AppState::new(&cfg, model, 2026)?;
+    let app = router_with(state.clone());
+    let route = "/Street-Photos";
+    let usual = get(&app, route).await;
+    assert!(usual.text().contains(r#"class="book featured""#));
+    assert!(viewer_src(usual.text()).contains("/c.jpg?"));
+
+    let (cfg, model) = startup_at(env.set("SMART_LAYOUTS", "true"), root.path()).expect("smart");
+    state.refresh(&cfg, model.clone(), 2026)?;
+    let smart = get(&app, route).await;
+    assert!(smart.text().contains(r#"class="book people""#));
+    for n in 1..=3 {
+        assert_eq!(photo_link(smart.text(), n), photo_link(usual.text(), n));
+    }
+    fs::remove_file(dir.join("b.jpg"))?;
+    state.refresh(&cfg, model, 2026)?;
+    let small = get(&app, route).await;
+    assert!(small.text().contains(r#"class="book featured""#));
+    assert_eq!(photo_link(small.text(), 1), photo_link(usual.text(), 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn smart_layouts_respect_built_in_flags_and_authored_layouts() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    for id in ["urban", "film", "featured"] {
+        let dir = root.path().join("photos").join(id);
+        fs::create_dir_all(&dir)?;
+        for name in ["a.jpg", "b.jpg", "c.jpg"] {
+            fs::write(dir.join(name), JPEG)?;
+        }
+    }
+    fs::write(root.path().join("photos/film/d--feature.jpg"), JPEG)?;
+    let config = root.path().join("config");
+    fs::create_dir(&config)?;
+    fs::write(
+        config.join("appearance.json"),
+        r#"{"galleries":[{"id":"urban","layout":"people"}]}"#,
+    )?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "featured,film,urban")
+        .set("SMART_LAYOUTS", "true");
+    let app = || {
+        let (cfg, model) = startup_at(&env, root.path()).expect("config");
+        AppState::new(&cfg, model, 2026).map(router_with)
+    };
+    let automatic = app()?;
+    for (path, class) in [
+        ("/featured", "book landscape"),
+        ("/film", "print"),
+        ("/urban", "book people"),
+    ] {
+        let page = get(&automatic, path).await;
+        assert!(
+            page.text().contains(&format!("class=\"{class}\"")),
+            "{path}"
+        );
+    }
+    fs::write(
+        config.join("content.json"),
+        r#"{"categories":[{"id":"featured","title":"Sea","layout":"featured","photos":[]}]}"#,
+    )?;
+    let curated = get(&app()?, "/featured").await;
+    assert!(curated.text().contains(r#"class="book featured""#));
+    assert_eq!(curated.text().matches(r#"class="shot""#).count(), 3);
+    Ok(())
+}
+
+#[tokio::test]
 async fn auto_galleries_require_opt_in_and_respect_curated_content() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     for folder in ["Wildlife", "film", "featured", "urban"] {
