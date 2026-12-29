@@ -163,8 +163,10 @@ An existing gallery called `photos/Drafts` still works like any other gallery.
    selection or links as usual. Darkroom never moves your files.
 5. **Withdraw a gallery.** Move it out of Photos into private storage.
    Remove any other public copies, explicit links and published text.
-   After a successful refresh, check the old photo and share links directly
-   at the server. They should return **404**. Restart if the site hasn't
+   After the site refreshes, check the old links directly at the server.
+   Direct image links and `/photo/…` share links should return **404**.
+   A link like `/urban#photo-…` may still open the gallery. Check that
+   it no longer shows the withdrawn photo. Restart if the site hasn't
    refreshed. A cached display copy alone cannot serve a missing original.
    Purge any proxy or CDN caches you control. Previous downloads, browser
    caches, saved favourites and shared previews may remain.
