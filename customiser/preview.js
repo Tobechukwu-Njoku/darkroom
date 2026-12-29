@@ -170,6 +170,7 @@ function updatePalette() {
 
 function previewLayout() {
   if (!activeGallery) return selectedFolders()[0] ?? 'featured';
+  if (previewTemplate() && acceptsLayout(activeGallery)) return previewTemplate().layout;
   return activeGallery.layout ?? (layouts.includes(activeGallery.id) ? activeGallery.id : 'featured');
 }
 
@@ -295,10 +296,11 @@ function arrange(book, tiles, layout, ratios) {
 function render() {
   if (!preview) return;
   const root = preview.documentElement.style;
-  const [heading, body] = presets[settings.typography ?? 'modern'];
-  const auto = settings.theme === 'auto';
-  const [bg, glass, accent] = auto ? automatic : themes[settings.theme ?? 'classic'];
-  const tinted = Boolean(settings.theme && settings.theme !== 'classic');
+  const style = { ...settings, ...previewTemplate()?.style };
+  const [heading, body] = presets[style.typography ?? 'modern'];
+  const auto = style.theme === 'auto';
+  const [bg, glass, accent] = auto ? automatic : themes[style.theme ?? 'classic'];
+  const tinted = Boolean(style.theme && style.theme !== 'classic');
   byId('autoHelp').hidden = !auto;
   const swatch = document.querySelector('.auto span').style;
   swatch.setProperty('--bg', automatic[0]);
@@ -328,10 +330,10 @@ function render() {
   root.setProperty('--glow', tinted ? glass : '');
   for (const key of Object.keys(sizes)) {
     const property = '--' + key.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
-    root.setProperty(property, settings[key] === undefined ? '' : settings[key] + 'px');
+    root.setProperty(property, style[key] === undefined ? '' : style[key] + 'px');
   }
   const gap = { fauna: 8, people: 18 }[previewLayout()] ?? 12;
-  preview.querySelector('#tiles').style.setProperty('--gap', (settings.gallerySpacing ?? gap) + 'px');
+  preview.querySelector('#tiles').style.setProperty('--gap', (style.gallerySpacing ?? gap) + 'px');
   const trial = !byId('style').hidden && byId('name').value.trim();
   preview.querySelector('.brand__name').textContent = trial || byId('siteName').value.trim() || 'Alex Rowan';
   const slogan = preview.querySelector('.brand__slogan');

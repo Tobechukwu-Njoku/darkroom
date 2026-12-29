@@ -80,6 +80,11 @@ main { display: grid; grid-template-columns: clamp(28rem, 32vw, 34rem) minmax(0,
 #steps [aria-current]::before { background: var(--ink); color: white; }
 .group { padding: 1.65rem 1.9rem; overflow-wrap: anywhere; }
 .group h2 { font-size: 1.55rem; letter-spacing: -.04em; }
+#templates { margin-top: 1rem; padding: 1rem; border-radius: 12px; background: #edf3f1; }
+#templates h3 { margin: 0; }
+#templates .actions { margin-top: .75rem; }
+#templates button:disabled { opacity: .55; cursor: default; }
+#applyTemplate:enabled { background: var(--ink); color: white; }
 .hint, #unraid { background: #edf5f1; color: var(--ink); padding: .9rem 1rem; border-radius: 9px; margin-top: 1rem; font-size: .92rem; }
 #exportPolicy { background: #fff2d5; color: #623709; }
 #download { width: 100%; margin-top: .85rem; }

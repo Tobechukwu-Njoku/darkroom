@@ -592,7 +592,18 @@ file changes. Environment settings take priority, including an explicit `false`.
    Photos before enabling discovery. A `categories` list in `content.json`
    takes priority. You can also [organise your galleries](#organise-galleries)
    independently of which ones you publish.
-3. In **Style**, pick a font pair and a theme. Switch between Desktop and
+3. In **Style**, preview a portfolio template or pick a font pair and a theme.
+   **Still waters** gives landscapes room, **Field notes** groups photos in
+   rounded rows and **After hours** pairs warm colours with a tight urban grid.
+   Choose **Apply template** to set typography, theme, spacing and corners.
+   Leaving Style or editing those settings discards an unapplied preview.
+   Only galleries already in the organiser with **Site default** take the
+   template layout. Add galleries first to include them. Switching templates
+   updates those layouts until you choose one yourself. Imported layouts
+   always count as your own. **Undo template** reverses the last application
+   in this tab, keeping subsequent adjustments. Import and reset clear undo.
+
+   Switch between Desktop and
    Mobile and scroll the sample gallery. Move a slider for a fixed size,
    or choose **Default** to leave that setting out. Try another name, photos
    or a logo in **Preview only**. The trial name appears only in Style.
