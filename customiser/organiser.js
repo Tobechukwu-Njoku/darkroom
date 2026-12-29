@@ -21,6 +21,10 @@ function clearGalleryPreviews() {
 
 function openOrganiser() {
   clearGalleryPreviews();
+  byId('captionTitle').textContent = captionError.textContent = '';
+  byId('focusTitle').textContent = byId('focusHelp').textContent = '';
+  target.style.removeProperty('--ratio');
+  setPoint(50, 50);
   entries = (settings.galleries ?? []).slice();
   explicit = new Set(entries);
   appendTextGalleries();
@@ -80,6 +84,9 @@ function selectGallery(gallery, reload = false) {
   byId('galleryStatus').textContent = '';
   byId('gallerySettings').hidden = !gallery;
   galleryList.replaceChildren();
+  order.checked = Boolean(settings.useGalleryOrder);
+  layout.value = gallery?.layout ?? '';
+  byId('editing').textContent = gallery ? 'Editing ' + gallery.id : '';
   if (gallery) {
     for (const [index, entry] of entries.entries()) {
       const item = document.createElement('li');
@@ -97,9 +104,6 @@ function selectGallery(gallery, reload = false) {
     const index = entries.indexOf(gallery);
     byId('earlier').disabled = index === 0;
     byId('later').disabled = index === entries.length - 1;
-    order.checked = Boolean(settings.useGalleryOrder);
-    layout.value = gallery.layout ?? '';
-    byId('editing').textContent = 'Editing ' + gallery.id;
     byId('galleryStatus').textContent = gallery.id + ' · ' + (index + 1) + ' of ' + entries.length;
   }
   showImages();
@@ -294,7 +298,14 @@ function showCovers() {
   focal.close();
   captionEditor.close();
   covers.replaceChildren();
-  if (!activeGallery) return photos;
+  if (!activeGallery) {
+    byId('currentCover').textContent = orderStatus.textContent = '';
+    for (const section of [missing, missingText]) {
+      section.hidden = true;
+      section.querySelector('.actions').replaceChildren();
+    }
+    return photos;
+  }
   const chosen = activeGallery.cover;
   byId('currentCover').textContent = chosen ? 'Selected · ' + chosen : 'Default cover';
   byId('clearCover').disabled = !chosen;

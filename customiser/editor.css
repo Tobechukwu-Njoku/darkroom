@@ -96,6 +96,12 @@ main { display: grid; grid-template-columns: clamp(28rem, 32vw, 34rem) minmax(0,
 input[type=text], #publishing { width: 100%; }
 input[readonly] { color: #202a28; }
 #builtInChoices, #organiser { margin-top: 1rem; }
+#currentProfile { margin: 0; padding: .65rem 1rem; color: var(--ink); background: #edf5f1; overflow-wrap: anywhere; }
+#profiles { margin-top: 1.25rem; }
+#profiles label { display: block; margin: 1rem 0 .4rem; }
+#profileList { width: 100%; }
+#profiles .actions { margin-top: .6rem; }
+#profileStatus { color: var(--ink); }
 #folders { display: grid; grid-template-columns: 1fr 1fr; }
 summary { color: var(--ink); padding: .8rem; background: #edf5f1; border-radius: 9px; }
 .picker { margin: .7rem 0 1.35rem; position: relative; }

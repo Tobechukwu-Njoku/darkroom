@@ -37,15 +37,16 @@ function studioBundle(site, appearance) {
 }
 
 function readSettings(bytes) {
-  if (bytes.byteLength > bundleLimit) throw new Error();
+  if (bytes.byteLength > backupLimit) throw new Error();
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   const data = JSON.parse(text);
-  const bundle = Object.hasOwn(data, 'format');
-  if (!bundle && bytes.byteLength > maxBytes) throw new Error();
-  const fields = bundle ? validateBundle(data) : validateAppearance(data);
+  const backup = data.format === backupFormat;
+  const standalone = !Object.hasOwn(data, 'format');
+  if (!backup && bytes.byteLength > (standalone ? maxBytes : bundleLimit)) throw new Error();
+  const fields = backup ? validateBackup(data) : standalone ? validateAppearance(data) : validateBundle(data);
   // JSON.parse collapses duplicate keys and turns 16.0 or 16e0 into integers.
   // Check the original tokens across the whole file, skipping quoted strings.
   const structure = text.replace(/"(?:[^"\\]|\\.)*"/gu, '""').replace(/\b(true|false)\b/g, '');
   if (structure.split(':').length - 1 !== fields || /[-.eE]/.test(structure)) throw new Error();
-  return bundle ? data : { appearance: data };
+  return standalone ? { appearance: data } : data;
 }

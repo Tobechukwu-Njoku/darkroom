@@ -70,7 +70,7 @@ function showUnraid() {
   if (!output.childElementCount) output.textContent = 'No Unraid changes to copy.';
 }
 
-function restoreSetup({ name, slogan, galleries } = { name: '', slogan: '', galleries: '' }) {
+function restoreSetup({ name = '', slogan = '', galleries = '' }) {
   byId('siteName').value = name;
   byId('siteSlogan').value = slogan;
   byId('name').value = '';

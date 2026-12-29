@@ -356,6 +356,28 @@ let importing = 0;
 let failedImport = false;
 function disableDownloads(disabled) {
   byId('download').disabled = byId('downloadBundle').disabled = disabled;
+  byId('saveProfile').disabled = byId('backupProfiles').disabled = disabled;
+}
+
+function cancelSettingsImport() {
+  ++importing;
+  disableDownloads(false);
+}
+
+function openSettings({ site, appearance }, name) {
+  if (site) {
+    // A pending import may finish while another tool is open.
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    labelDraft(name);
+    restoreSetup(site);
+    restoreSampleBranding();
+  }
+  settings = appearance;
+  resetTemplates();
+  refresh();
+  if (byId('export').hidden) reviewPhotoText();
+  openOrganiser();
+  save();
 }
 
 byId('import').onclick = () => byId('settings').click();
@@ -366,64 +388,69 @@ byId('settings').onchange = async event => {
   const attempt = ++importing;
   disableDownloads(true);
   try {
-    if (file.size > bundleLimit) throw new Error();
-    const { site, appearance } = readSettings(await file.arrayBuffer());
+    if (file.size > backupLimit) throw new Error();
+    const data = readSettings(await file.arrayBuffer());
     if (attempt !== importing) return;
+    if (data.format === backupFormat) {
+      restoreProfiles(data.profiles);
+      return;
+    }
+    const { site, appearance } = data;
     if (!confirmProtection(appearance.protectOriginals) ||
-        (site && !confirm('Replace all Studio settings, including site and gallery choices? This clears local previews.'))) {
+        (site ? !confirm('Replace all Studio settings, including site and gallery choices? This clears local previews.') :
+          profiles.size && !confirm('Replace appearance edits for this site? Site details and saved profiles stay unchanged.'))) {
       notice('Import cancelled. Your settings are unchanged.');
       return;
     }
     failedImport = false;
-    if (site) {
-      restoreSetup(site);
-      restoreSampleBranding();
-    }
-    settings = appearance;
-    resetTemplates();
-    refresh();
-    openOrganiser();
-    save();
+    openSettings(data);
     notice(site ? 'Imported Studio bundle. Review protection and gallery choices in Export before installing.' :
       'Imported appearance settings. Unraid values are unchanged.');
   } catch {
     if (attempt !== importing) return;
     failedImport = true;
-    notice('Could not import. Use a valid appearance.json up to 16 KiB or a complete Studio v1 bundle up to 18 KiB. Your settings are unchanged. Do not replace your site file with this earlier version.', true);
+    notice('Could not import. Use appearance.json up to 16 KiB, a Studio v1 bundle up to 18 KiB or a v1 profile backup up to 1 MiB. Your settings are unchanged. Do not replace your site file with this earlier version.', true);
   } finally {
     if (attempt === importing) disableDownloads(false);
   }
 };
+
+function currentBundle() {
+  if (publishing.value === 'builtins' && !selectedFolders().length) {
+    notice('Choose at least one built-in gallery or keep current settings before saving a bundle.', true);
+    return;
+  }
+  try {
+    return studioBundle(siteDraft(), structuredClone(settings));
+  } catch {
+    notice('Check the public name, slogan, gallery choices and 16 KiB appearance limit before saving.', true);
+  }
+}
+
+function downloadFile(file, filename) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
 
 function downloadSettings(bundle) {
   if (new Blob([JSON.stringify(settings)]).size > maxBytes) {
     notice('Your settings exceed 16 KiB. Shorten photo text or a photo order, reset some focal points or remove a gallery entry before downloading.', true);
     return;
   }
-  if (bundle && publishing.value === 'builtins' && !selectedFolders().length) {
-    notice('Choose at least one built-in gallery or keep current settings before saving a bundle.', true);
-    return;
-  }
-  let file;
-  try {
-    const value = bundle ? studioBundle(siteDraft(), settings) : settings;
-    const limit = bundle ? bundleLimit : maxBytes;
-    file = new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' });
-    if (file.size > limit) file = new Blob([JSON.stringify(value)], { type: 'application/json' });
-  } catch {
-    notice('Could not save the bundle. Check the public name, slogan, gallery choices and appearance settings.', true);
-    return;
-  }
+  const value = bundle ? currentBundle() : settings;
+  if (!value) return;
+  const limit = bundle ? bundleLimit : maxBytes;
+  let file = new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' });
+  if (file.size > limit) file = new Blob([JSON.stringify(value)], { type: 'application/json' });
   const warning = [
     failedImport && 'The last import failed. This download uses the settings in the editor instead.',
     !settings.protectOriginals && exposure,
   ].filter(Boolean).join('\n');
   if (warning && !confirm(warning + '\n\nDownload these settings?')) return;
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(file);
-  link.download = bundle ? 'darkroom-studio.json' : 'appearance.json';
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  downloadFile(file, bundle ? 'darkroom-studio.json' : 'appearance.json');
   if (bundle) byId('bundleStatus').textContent = 'Reopen darkroom-studio.json with Import. Only install appearance.json.';
   else byId('downloadStatus').textContent = 'Check your downloads for appearance.json. Copy any Unraid values below before closing.';
 }
@@ -431,17 +458,13 @@ byId('download').onclick = () => downloadSettings(false);
 byId('downloadBundle').onclick = () => downloadSettings(true);
 
 byId('reset').onclick = () => {
-  ++importing;
-  disableDownloads(false);
+  if (profiles.size && !confirm('Reset this draft and discard unsaved edits? Saved profiles stay unchanged.')) return;
+  cancelSettingsImport();
   const protectedReset = settings.protectOriginals;
-  settings = protectedReset
+  const appearance = protectedReset
     ? Object.fromEntries(Object.entries(settings).filter(([key]) => watermarkKeys.includes(key)))
     : {};
-  restoreSetup();
-  resetTemplates();
-  refresh();
-  restoreSampleBranding();
-  openOrganiser();
+  openSettings({ site: {}, appearance });
   notice(protectedReset
     ? 'Editor reset. Protection and watermark settings kept. Preview images cleared.'
     : 'Editor reset to Darkroom defaults. Your site and downloaded files are unchanged.');
