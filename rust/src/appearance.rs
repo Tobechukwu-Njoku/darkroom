@@ -102,7 +102,30 @@ struct Settings {
     protect_originals: Option<Protection>,
     galleries: Vec<GallerySettings>,
     use_gallery_order: bool,
-    photo_text: Vec<PhotoText>,
+    photo_text: Vec<PhotoTextObject>,
+}
+
+// Derived structs also accept positional arrays. Require explicit field names
+// for public text and pass the map directly to Serde so it sees duplicate keys.
+struct PhotoTextObject(PhotoText);
+
+impl<'de> Deserialize<'de> for PhotoTextObject {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+        struct Object;
+        impl<'de> Visitor<'de> for Object {
+            type Value = PhotoTextObject;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a photo text object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                PhotoText::deserialize(MapAccessDeserializer::new(map)).map(PhotoTextObject)
+            }
+        }
+        d.deserialize_map(Object)
+    }
 }
 
 // Keep this separate from gallery ranks. Adding text must never move a gallery.
@@ -139,9 +162,9 @@ impl PhotoText {
 
 pub(crate) type PhotoTexts = HashMap<String, HashMap<String, PhotoText>>;
 
-fn photo_text(entries: Vec<PhotoText>) -> io::Result<PhotoTexts> {
+fn photo_text(entries: Vec<PhotoTextObject>) -> io::Result<PhotoTexts> {
     let mut result = PhotoTexts::new();
-    for entry in entries {
+    for PhotoTextObject(entry) in entries {
         photo_name(&entry.file)?;
         if !valid_gallery_id(&entry.gallery)
             || entry.fields().next().is_none()
@@ -755,6 +778,7 @@ mod tests {
             r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":["10%",90]}}]}"#,
             r#"{"galleries":[{"id":"film","src":"private"}]}"#,
             r#"{"photoText":null}"#,
+            r#"{"photoText":[["film","a.jpg","Title","Description","Alt"]]}"#,
             r#"{"photoText":[{"gallery":"about","file":"a.jpg","alt":"private"}]}"#,
             r#"{"photoText":[{"gallery":"film","file":"../private.jpg","alt":"a"}]}"#,
             r#"{"photoText":[{"gallery":"film","file":"a.jpg"}]}"#,

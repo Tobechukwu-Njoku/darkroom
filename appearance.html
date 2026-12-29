@@ -93,18 +93,19 @@
           <input id="photoFolder" type="file" webkitdirectory multiple hidden>
           <p id="folderHelp">Drop your Photos folder here. Use the parent folder, like <code>Photos/Wildlife/fox.jpg</code>.
             This replaces local photo previews and uses automatic gallery IDs. Only edits go into your settings.
-            For custom IDs or if folders aren’t supported, add links and choose photos below.</p>
+            For custom IDs or if folders aren’t supported, enter a gallery link and choose photos below.</p>
           <p id="folderStatus" role="status"></p>
           <button id="cancelFolder" hidden>Cancel folder import</button>
         </div>
         <details id="organiser">
           <summary>Organise galleries</summary>
-          <p>Copy a gallery link from your site map, or type its ID. Add only galleries you want to change. This list can’t publish or hide anything.</p>
+          <p>Copy a gallery link from your site map, or type its ID. Choose <strong>Open for text</strong> to edit captions without changing gallery order. <strong>Add</strong> or Enter in the field saves the gallery in your list, including any custom order.</p>
           <label for="galleryId">Gallery link or ID</label>
           <div class="actions">
             <input id="galleryId" list="builtins" placeholder="e.g. featured" autocomplete="off" spellcheck="false">
             <datalist id="builtins"></datalist>
             <button id="addGallery">Add</button>
+            <button id="textGallery">Open for text</button>
           </div>
           <p id="galleryStatus" role="status"></p>
           <div id="gallerySettings" hidden>

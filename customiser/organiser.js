@@ -105,7 +105,7 @@ function selectGallery(gallery, reload = false) {
   showImages();
 }
 
-byId('addGallery').onclick = () => {
+function openGallery(forText) {
   // Read only the route. Never fetch the link or save the site address.
   const value = galleryInput.value.trim();
   const id = value.match(/^(?:https?:\/\/[^/?#]+\/|\/)?([a-z0-9_-]+)\/?(?:[?#].*)?$/i)?.[1];
@@ -117,11 +117,18 @@ byId('addGallery').onclick = () => {
   const existing = entries.find(entry => entry.id === id);
   const gallery = existing ?? { id };
   if (!existing) entries.push(gallery);
-  explicit.add(gallery);
   selectGallery(gallery);
+  if (forText) {
+    // As with a folder preview, text alone must never assign a gallery rank.
+    byId('chooseCovers').focus();
+    return;
+  }
+  explicit.add(gallery);
   saveGallery();
   galleryInput.focus();
-};
+}
+byId('addGallery').onclick = () => openGallery(false);
+byId('textGallery').onclick = () => openGallery(true);
 galleryInput.onkeydown = event => {
   if (event.key === 'Enter') byId('addGallery').click();
 };

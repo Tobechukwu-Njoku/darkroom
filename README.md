@@ -663,10 +663,13 @@ manually. Empty or oversized selections leave your previews in place.
 
 1. In **Organise galleries**, pick a gallery or add one manually. On your
    site's **Site map** (`/sitemap`), copy its link. Paste it into the editor
-   and choose **Add**. You can also type an ID such as `film`. Studio keeps
-   only the ID and never visits the link.
-2. Folder previews alone add nothing to `appearance.json`. Editing a gallery
-   includes it in the file. **Move up** or **Move down** turns on **Show
+   or type an ID such as `film`. Choose **Open for text** to edit photo text
+   without changing gallery order. **Add** or Enter in the field saves the
+   gallery to your list, including any custom order. Studio keeps only the
+   ID and never visits the link.
+2. Folder previews alone add nothing to `appearance.json`. Changing a layout,
+   cover, focal point or photo order includes the gallery in the saved list.
+   **Move up** or **Move down** turns on **Show
    these galleries first**. Moving or checking the box saves the whole list.
    Remove unwanted entries first. The first available gallery becomes
    your home page by default. In covers mode
@@ -717,8 +720,9 @@ Keep private files outside the photos folder.
 ### Edit photo text
 
 1. In Studio, **Import** your current `appearance.json` first. In **Galleries**,
-   choose your Photos folder or [add a gallery and choose individual photos](#organise-galleries).
-   Check the gallery ID against your site map, especially for curated galleries.
+   choose your Photos folder. For individual files, enter the gallery link or
+   ID in **Organise galleries**, choose **Open for text**, then **Choose photos**.
+   Check the ID against your site map, especially for curated galleries.
 2. Choose **Edit text** under a thumbnail. **Title** appears under the photo,
    **Description** in the viewer and **Alt text for screen readers** describes
    what the picture shows. All three can be public, including in search
