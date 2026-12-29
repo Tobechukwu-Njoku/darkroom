@@ -61,12 +61,10 @@ function notice(message, error = false) {
   if (message) window.scrollTo(0, 0);
 }
 
-// JSON.parse alone collapses duplicate keys and turns 16.0 or 16e0 into
-// integers. Check the original tokens too, skipping quoted strings.
-function validate(text) {
-  const data = JSON.parse(text);
+// Return the number of validated keys, including nested objects, for the
+// duplicate-key check on the original JSON (standalone or in a bundle).
+function validateAppearance(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
-  const structure = text.replace(/"(?:[^"\\]|\\.)*"/gu, '""').replace(/\b(true|false)\b/g, '');
   let fields = Object.keys(data).length;
   for (const [key, value] of Object.entries(data)) {
     if (key === 'photoText') {
@@ -120,8 +118,7 @@ function validate(text) {
       if (!Number.isInteger(value) || value < min || value > max) throw new Error();
     }
   }
-  if (structure.split(':').length - 1 !== fields || /[-.eE]/.test(structure)) throw new Error();
-  return data;
+  return fields;
 }
 
 const type = byId('type');
@@ -311,6 +308,7 @@ protection.onchange = () => {
 function showPolicy() {
   if (!byId('export').hidden) reviewPhotoText();
   byId('downloadStatus').textContent = '';
+  byId('bundleStatus').textContent = '';
   const unmarked = settings.protectOriginals === 'unmarked';
   byId('watermarkControls').hidden = unmarked;
   byId('policy').textContent = unmarked
@@ -356,44 +354,64 @@ function save() {
 
 let importing = 0;
 let failedImport = false;
+function disableDownloads(disabled) {
+  byId('download').disabled = byId('downloadBundle').disabled = disabled;
+}
+
 byId('import').onclick = () => byId('settings').click();
 byId('settings').onchange = async event => {
   const file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
   const attempt = ++importing;
-  byId('download').disabled = true;
+  disableDownloads(true);
   try {
-    if (file.size > maxBytes) throw new Error();
-    const bytes = await file.arrayBuffer();
-    if (bytes.byteLength > maxBytes) throw new Error();
-    const data = validate(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+    if (file.size > bundleLimit) throw new Error();
+    const { site, appearance } = readSettings(await file.arrayBuffer());
     if (attempt !== importing) return;
-    if (!confirmProtection(data.protectOriginals)) {
+    if (!confirmProtection(appearance.protectOriginals) ||
+        (site && !confirm('Replace all Studio settings, including site and gallery choices? This clears local previews.'))) {
       notice('Import cancelled. Your settings are unchanged.');
       return;
     }
     failedImport = false;
-    settings = data;
+    if (site) {
+      restoreSetup(site);
+      restoreSampleBranding();
+    }
+    settings = appearance;
     resetTemplates();
     refresh();
     openOrganiser();
     save();
-    notice('Imported appearance settings. Unraid values are unchanged.');
+    notice(site ? 'Imported Studio bundle. Review protection and gallery choices in Export before installing.' :
+      'Imported appearance settings. Unraid values are unchanged.');
   } catch {
     if (attempt !== importing) return;
     failedImport = true;
-    notice('Could not import. Use a valid appearance.json up to 16 KiB with supported settings and whole numbers. Your settings are unchanged. Do not replace your site file with this earlier version.', true);
+    notice('Could not import. Use a valid appearance.json up to 16 KiB or a complete Studio v1 bundle up to 18 KiB. Your settings are unchanged. Do not replace your site file with this earlier version.', true);
   } finally {
-    if (attempt === importing) byId('download').disabled = false;
+    if (attempt === importing) disableDownloads(false);
   }
 };
 
-byId('download').onclick = () => {
-  let file = new Blob([JSON.stringify(settings, null, 2) + '\n'], { type: 'application/json' });
-  if (file.size > maxBytes) file = new Blob([JSON.stringify(settings)], { type: 'application/json' });
-  if (file.size > maxBytes) {
+function downloadSettings(bundle) {
+  if (new Blob([JSON.stringify(settings)]).size > maxBytes) {
     notice('Your settings exceed 16 KiB. Shorten photo text or a photo order, reset some focal points or remove a gallery entry before downloading.', true);
+    return;
+  }
+  if (bundle && publishing.value === 'builtins' && !selectedFolders().length) {
+    notice('Choose at least one built-in gallery or keep current settings before saving a bundle.', true);
+    return;
+  }
+  let file;
+  try {
+    const value = bundle ? studioBundle(siteDraft(), settings) : settings;
+    const limit = bundle ? bundleLimit : maxBytes;
+    file = new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' });
+    if (file.size > limit) file = new Blob([JSON.stringify(value)], { type: 'application/json' });
+  } catch {
+    notice('Could not save the bundle. Check the public name, slogan, gallery choices and appearance settings.', true);
     return;
   }
   const warning = [
@@ -403,20 +421,23 @@ byId('download').onclick = () => {
   if (warning && !confirm(warning + '\n\nDownload these settings?')) return;
   const link = document.createElement('a');
   link.href = URL.createObjectURL(file);
-  link.download = 'appearance.json';
+  link.download = bundle ? 'darkroom-studio.json' : 'appearance.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-  byId('downloadStatus').textContent = 'Check your downloads for appearance.json. Copy any Unraid values below before closing.';
-};
+  if (bundle) byId('bundleStatus').textContent = 'Reopen darkroom-studio.json with Import. Only install appearance.json.';
+  else byId('downloadStatus').textContent = 'Check your downloads for appearance.json. Copy any Unraid values below before closing.';
+}
+byId('download').onclick = () => downloadSettings(false);
+byId('downloadBundle').onclick = () => downloadSettings(true);
 
 byId('reset').onclick = () => {
   ++importing;
-  byId('download').disabled = false;
+  disableDownloads(false);
   const protectedReset = settings.protectOriginals;
   settings = protectedReset
     ? Object.fromEntries(Object.entries(settings).filter(([key]) => watermarkKeys.includes(key)))
     : {};
-  resetSetup();
+  restoreSetup();
   resetTemplates();
   refresh();
   restoreSampleBranding();

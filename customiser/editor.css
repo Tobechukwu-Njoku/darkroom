@@ -87,8 +87,8 @@ main { display: grid; grid-template-columns: clamp(28rem, 32vw, 34rem) minmax(0,
 #applyTemplate:enabled { background: var(--ink); color: white; }
 .hint, #unraid { background: #edf5f1; color: var(--ink); padding: .9rem 1rem; border-radius: 9px; margin-top: 1rem; font-size: .92rem; }
 #exportPolicy { background: #fff2d5; color: #623709; }
-#download { width: 100%; margin-top: .85rem; }
-#downloadStatus { color: var(--ink); }
+#download, #downloadBundle { width: 100%; margin-top: .85rem; }
+#downloadStatus, #bundleStatus { color: var(--ink); }
 #navigation { border-top: 1px solid var(--line); padding: 1.2rem 1.9rem; }
 #next { margin-left: auto; }
 .group > label:not(.sample, .position), #unraid label { display: block; margin: 1rem 0 .45rem; font-weight: 500; }
