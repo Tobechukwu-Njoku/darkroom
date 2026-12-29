@@ -572,8 +572,9 @@ dark theme, Inter and the original spacing and corners for each gallery.
 ### Preview changes offline
 
 **Darkroom Studio** is an optional offline editor. It gives you an appearance
-file and separate values to copy into Unraid. It can't read or change a running
-site. Visitors never load Studio.
+file and separate values to copy into Unraid. You can also [save a Studio
+bundle](#save-and-reopen-a-studio-bundle) to continue later on another computer.
+Studio can't read or change a running site. Visitors never load Studio.
 
 **Already have an appearance file?** Import your current `appearance.json`
 before editing. The editor keeps your [watermark and protection settings](#watermarks-and-original-protection)
@@ -637,14 +638,38 @@ file changes. Environment settings take priority, including an explicit `false`.
    **Apply**. For file changes alone, restart Darkroom.
 
 Studio keeps changes only in this tab. **Export before refreshing or closing.**
-Use **Import** to reopen your downloaded file, including gallery IDs,
+Use **Import** to reopen `appearance.json`, including gallery IDs,
 cover filenames, photo orders, focal points and photo text. Unraid values are separate and stay unchanged on
-import. Preview images and the trial name are never exported. Studio
+appearance import. Preview images and the trial name are never exported. Studio
 doesn't access browser storage, including settings saved by older versions.
 A failed import leaves the previous settings in place. Fix the file and import
 again before replacing it. **Reset** clears Unraid drafts and previews,
 keeping protection and watermark settings if **Protect originals** is on.
 Nothing is uploaded.
+
+### Save and reopen a Studio bundle
+
+1. In **Export**, review the public text and protection choice. Choose
+   **Download Studio bundle** to keep `darkroom-studio.json` privately.
+   It includes the public name, slogan and gallery selection shown for Unraid
+   plus all appearance settings, including saved filenames, photo text,
+   watermark settings and original protection. Blank site fields and **Keep
+   current settings** still mean no change to those values on your site.
+2. In Studio, choose **Import** and select the bundle. Confirm to replace
+   all edits in this tab and clear local previews. Choose your photos again
+   to preview them. Studio checks the complete file before replacing anything
+   and asks separately before disabling protection or removing a visible mark.
+   Version 1 bundles can be up to 18 KiB, including up to 16 KiB of compact
+   appearance settings.
+3. To install, follow **Export**. Back up your existing settings, download
+   `appearance.json` to Config and copy the displayed values to the matching
+   container settings. Keep the bundle outside Config. Check gallery discovery,
+   environment overrides and protection before applying or restarting.
+
+Supply your Photos folder, `logo.png`, any required `watermark.png`,
+`content.json` and other container settings separately. The bundle contains
+no image files, folder paths, mail settings or credentials. Enter only public
+text in Studio. Anyone with the bundle can read it.
 
 ### Organise galleries
 

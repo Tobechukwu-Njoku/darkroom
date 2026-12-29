@@ -25,7 +25,7 @@ async function step(page, id) {
   assert.equal(await page.locator('#' + id + ' h2:focus').count(), 1);
 }
 
-async function download(page, expectedWarning = /make originals public/) {
+async function download(page, expectedWarning = /make originals public/, button = 'download') {
   const previous = await page.locator('#steps [aria-current=step]').getAttribute('aria-controls');
   if (previous !== 'export') await step(page, 'export');
   let warning;
@@ -36,12 +36,12 @@ async function download(page, expectedWarning = /make originals public/) {
   page.on('dialog', accept);
   const [result] = await Promise.all([
     page.waitForEvent('download'),
-    page.locator('#download').press('Enter'),
+    page.locator('#' + button).press('Enter'),
   ]);
   page.off('dialog', accept);
   if (expectedWarning) assert.match(warning, expectedWarning);
   else assert.equal(warning, undefined);
-  assert.equal(result.suggestedFilename(), 'appearance.json');
+  assert.equal(result.suggestedFilename(), button === 'download' ? 'appearance.json' : 'darkroom-studio.json');
   if (previous !== 'export') await step(page, previous);
   return fs.readFile(await result.path(), 'utf8');
 }
@@ -1028,6 +1028,141 @@ async function checkStudio(page, load) {
   return exported;
 }
 
+async function checkBundle(page, load) {
+  const preview = await load();
+  const backup = async (warning = null) => JSON.parse(await download(page, warning, 'downloadBundle'));
+  const open = async (value, expected, accept = true) => {
+    await page.locator('#notice').evaluate(message => message.replaceChildren());
+    const [message] = await Promise.all([
+      page.waitForEvent('dialog').then(async dialog => {
+        if (accept) await dialog.accept();
+        else await dialog.dismiss();
+        return dialog.message();
+      }),
+      importSettings(page, value),
+    ]);
+    assert.match(message, expected);
+    await page.getByText(accept ? /Imported Studio bundle/ : /Import cancelled/).waitFor();
+  };
+  const blank = {
+    format: 'darkroom-studio', version: 1,
+    site: { name: '', slogan: '', galleries: '' }, appearance: {},
+  };
+  assert.deepEqual(await backup(/make originals public/), blank);
+  const site = { name: 'A & B', slogan: 'Light · Montréal', galleries: 'featured,urban,film' };
+  const appearance = {
+    ...protectedFile, typography: 'natural', theme: 'auto', cornerRadius: 0, useGalleryOrder: true,
+    galleries: [{ id: 'film', layout: 'urban', cover: 'sea.png', photoOrder: ['sea.png'],
+      focalPoints: { 'sea.png': [0, 91] } }],
+    photoText: [{ gallery: 'film', file: 'sea.png', caption: '', description: 'I\nII', alt: 'Blue' }],
+  };
+  await importSettings(page, appearance);
+  await page.getByText(/Imported appearance/).waitFor();
+  await page.locator('#siteName').fill(' ' + site.name + ' ');
+  await page.locator('#siteSlogan').fill(site.slogan);
+  await step(page, 'galleries');
+  await page.locator('#publishing').selectOption('builtins');
+  await step(page, 'export');
+  await page.locator('#downloadBundle').press('Enter');
+  await page.locator('#notice').filter({ hasText: /Choose at least one/ }).waitFor();
+  await step(page, 'galleries');
+  for (const id of ['film', 'urban', 'featured']) await page.locator('#folders [value=' + id + ']').check();
+  // Opening Urban for text must leave Film as the only ranked gallery.
+  const png = await makePhoto(page)('red', 60, 40);
+  const urban = { gallery: 'urban', file: 'city.png', caption: 'City lights' };
+  await page.locator('#galleryId').fill('https://photos.example/urban');
+  await page.locator('#textGallery').press('Enter');
+  await page.locator('#pictures').setInputFiles({ ...png, name: urban.file });
+  await page.locator('#covers .editText').press('Enter');
+  const title = page.getByRole('textbox', { name: 'Title', exact: true });
+  await title.fill(urban.caption);
+  await page.locator('#applyText').press('Enter');
+  appearance.photoText.push(urban);
+  await page.locator('#galleryList button').filter({ hasText: 'film' }).press('Space');
+  await step(page, 'style');
+  await page.locator('#name').fill('Trial only');
+  await page.locator('#pictures').setInputFiles(png);
+  await preview.locator('.book img[src^="blob:"]').first().waitFor();
+  await page.locator('#mark').setInputFiles(png);
+  await preview.locator('.brand__logo').waitFor();
+  await step(page, 'protect');
+  await page.locator('#watermark').setInputFiles(png);
+  await page.getByText('Preview my watermark').waitFor();
+  const saved = await backup();
+  assert.deepEqual(saved, { ...blank, site, appearance });
+  await step(page, 'export');
+  await open(blank, /make originals public/, false);
+  const automatic = { ...blank, site: { ...blank.site, galleries: 'auto' },
+    appearance: { ...protectedFile, protectOriginals: 'unmarked' } };
+  await open(automatic, /Remove the visible watermark/, false);
+  await open({ ...saved, site: blank.site }, /Replace all Studio settings/, false);
+  assert.deepEqual(await backup(), saved);
+  assert.equal(await page.locator('#name').inputValue(), 'Trial only');
+
+  const invalid = [
+    { ...blank, version: 2 }, { ...blank, format: 'other' }, { ...blank, site: undefined },
+    { ...blank, appearance: undefined }, { ...blank, environment: {} },
+    ...[{ name: 'a\nb' }, { slogan: 'x'.repeat(161) }, { name: null }, { logo: 'preview' },
+      { galleries: 'auto,film' }, { galleries: 'film,film' }, { galleries: 'film,featured' },
+      { galleries: [] }, { galleries: undefined }].map(change => ({ ...blank, site: { ...site, ...change } })),
+    ...[{ protectOriginals: 'false' }, { galleries: [{ id: 'film', cover: '/private/a.jpg' }] },
+      { photoText: [{ gallery: 'film', file: 'a.jpg', extra: 'x' }] },
+      { photoText: [{ gallery: 'film', file: 'a.jpg', caption: 'x'.repeat(16384) }] },
+    ].map(appearance => ({ ...blank, appearance })),
+  ];
+  for (const text of [
+    ...invalid.map(value => JSON.stringify(value)),
+    JSON.stringify(saved).replace('"version":1', '"version":1.0'),
+    JSON.stringify(saved).replace('"site":', '"sit\\u0065":{},"site":'),
+    JSON.stringify(saved).replace('"protectOriginals":true', '"protectOriginals":false,"protectOriginals":true'),
+    ' '.repeat(18432) + JSON.stringify(saved),
+  ]) {
+    await page.locator('#notice').evaluate(message => message.replaceChildren());
+    await page.locator('#settings').setInputFiles({
+      name: 'darkroom-studio.json', mimeType: 'application/json', buffer: Buffer.from(text),
+    });
+    await page.getByText(/Could not import/).waitFor();
+  }
+  assert.deepEqual(await backup(/last import failed/), saved);
+  assert.equal(await page.locator('#SITE_NAME').inputValue(), site.name);
+  assert.ok(await preview.locator('.brand__logo').isVisible());
+  await open(saved, /Replace all Studio settings/);
+  assert.equal(await page.locator('#name').inputValue(), '');
+  assert.ok(await preview.locator('.brand__logo').isHidden());
+  assert.equal(await preview.locator('img[src^="blob:"]').count(), 0);
+  assert.ok(await page.locator('#useSample').isHidden());
+  await load();
+  await step(page, 'export');
+  await open(automatic, /Replace all Studio settings/);
+  assert.deepEqual(await backup(), automatic);
+  assert.equal(await page.locator('#GALLERIES').inputValue(), 'auto');
+  await open(saved, /Replace all Studio settings/);
+  assert.equal(await page.locator('#SITE_NAME').inputValue(), site.name);
+  assert.equal(await page.locator('#SITE_SLOGAN').inputValue(), site.slogan);
+  assert.equal(await page.locator('#GALLERIES').inputValue(), site.galleries);
+  assert.deepEqual(await backup(), saved);
+  await step(page, 'galleries');
+  await page.locator('#galleryList button').filter({ hasText: 'urban' }).press('Space');
+  await page.locator('#missingText button').press('Enter');
+  assert.equal(await title.inputValue(), urban.caption);
+  await page.locator('#applyText').press('Enter');
+  assert.deepEqual(JSON.parse(await download(page, null)), appearance);
+  await load();
+  await page.locator('#siteName').fill('Replace me');
+  await open(blank, /Replace all Studio settings/);
+  assert.deepEqual(await backup(/make originals public/), blank);
+  // The appearance limit still applies to the compact object on its own.
+  const full = { protectOriginals: false, useGalleryOrder: false,
+    photoText: [{ gallery: 'film', file: 'sea.png', caption: '雪' }] };
+  full.photoText[0].caption += 'x'.repeat(16384 - Buffer.byteLength(JSON.stringify(full)));
+  const complete = { ...blank, site: { ...site, name: '雪'.repeat(120), slogan: '雪'.repeat(160) },
+    appearance: full };
+  await open(complete, /Replace all Studio settings/);
+  assert.deepEqual(await backup(/make originals public/), complete);
+  assert.deepEqual(JSON.parse(await download(page)), full);
+  assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+}
+
 async function checkTemplates(browser, page, load) {
   const preview = await load();
   await page.locator('#siteName').fill('Studio North');
@@ -1225,6 +1360,7 @@ async function check(browser, screenshots) {
   assert.equal(await page.evaluate(() => localStorage.length), 0);
 
   const setup = await checkStudio(page, load);
+  await checkBundle(page, load);
   await renderer(browser, exported, desktop, mobile, null, setup);
   await checkWatermark(browser, page, load);
   await checkImportedPoints(page, load);

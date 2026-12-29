@@ -11,6 +11,7 @@
   <script defer src="customiser/templates.js"></script>
   <script defer src="customiser/preview.js"></script>
   <script defer src="customiser/studio.js"></script>
+  <script defer src="customiser/bundle.js"></script>
   <script defer src="customiser/folders.js"></script>
   <script defer src="customiser/captions.js"></script>
   <script defer src="customiser/organiser.js"></script>
@@ -25,7 +26,7 @@
       <button id="goExport" class="primary">Review &amp; export →</button>
     </div>
   </header>
-  <p id="protection"><strong id="policy"></strong> Import your current <code>appearance.json</code> before editing.
+  <p id="protection"><strong id="policy"></strong> Import your current <code>appearance.json</code> or Studio bundle before editing.
     Replacing or deleting it can make originals public. To keep them protected, keep
     <code>PROTECT_ORIGINALS=true</code> (marked) or <code>PROTECT_ORIGINALS=unmarked</code> in your site’s environment. Reset keeps active protection and its watermark settings.</p>
   <p id="notice" role="status">Extract the whole ZIP, keep the folders together and enable JavaScript to open this editor.</p>
@@ -239,7 +240,6 @@
       <section class="group" id="export" hidden>
         <h2 tabindex="-1">Apply to your portfolio</h2>
         <p>Review Desktop and Mobile. Studio can’t read your current site or apply changes for you.</p>
-        <h3>1. Save the appearance file</h3>
         <p id="summary"></p>
         <details id="reviewText" hidden>
           <summary></summary>
@@ -247,6 +247,12 @@
           <ol></ol>
         </details>
         <p id="exportPolicy" class="hint"></p>
+        <h3>Save a copy for Studio</h3>
+        <p id="bundleHelp">Keep your public name, slogan, gallery choices and appearance together. The bundle includes saved filenames and photo text. Keep it private. Choose <strong>Import</strong> to reopen it.</p>
+        <button id="downloadBundle" aria-describedby="bundleHelp exportPolicy">Download Studio bundle</button>
+        <p id="bundleStatus" role="status"></p>
+        <p>To install, follow the steps below. Keep the bundle outside Config. Supply photos, branding files, any <code>content.json</code> and other container settings separately.</p>
+        <h3>1. Save the appearance file</h3>
         <button id="download" aria-describedby="protection" class="primary">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
           Download appearance.json

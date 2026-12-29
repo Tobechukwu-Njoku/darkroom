@@ -22,6 +22,14 @@ function selectedFolders() {
     : [];
 }
 
+function siteDraft() {
+  return {
+    name: byId('siteName').value.trim(),
+    slogan: byId('siteSlogan').value.trim(),
+    galleries: publishing.value === 'auto' ? 'auto' : selectedFolders().join(','),
+  };
+}
+
 function showPublishing() {
   byId('discovery').hidden = publishing.value !== 'auto';
   byId('builtInChoices').hidden = publishing.value !== 'builtins';
@@ -50,27 +58,26 @@ function showUnraid() {
     input.onfocus = input.onclick = () => input.select();
     output.append(caption, input);
   }
-  field('Var 01: Name', 'SITE_NAME', byId('siteName').value.trim());
-  field('Var 02: Slogan', 'SITE_SLOGAN', byId('siteSlogan').value.trim());
-  if (publishing.value === 'auto') {
-    field('Var 17: Galleries', 'GALLERIES', 'auto');
-  } else if (publishing.value === 'builtins') {
-    const selected = selectedFolders();
-    field('Var 17: Galleries', 'GALLERIES', selected.join(','));
-    if (!selected.length) {
-      const warning = document.createElement('p');
-      warning.textContent = 'No gallery value to copy. Return to Galleries and choose at least one folder.';
-      output.append(warning);
-    }
+  const site = siteDraft();
+  field('Var 01: Name', 'SITE_NAME', site.name);
+  field('Var 02: Slogan', 'SITE_SLOGAN', site.slogan);
+  field('Var 17: Galleries', 'GALLERIES', site.galleries);
+  if (publishing.value === 'builtins' && !site.galleries) {
+    const warning = document.createElement('p');
+    warning.textContent = 'No gallery value to copy. Return to Galleries and choose at least one folder.';
+    output.append(warning);
   }
   if (!output.childElementCount) output.textContent = 'No Unraid changes to copy.';
 }
 
-function resetSetup() {
-  for (const id of ['siteName', 'siteSlogan', 'name']) byId(id).value = '';
-  publishing.value = '';
+function restoreSetup({ name, slogan, galleries } = { name: '', slogan: '', galleries: '' }) {
+  byId('siteName').value = name;
+  byId('siteSlogan').value = slogan;
+  byId('name').value = '';
+  publishing.value = galleries && galleries !== 'auto' ? 'builtins' : galleries;
+  const selected = galleries.split(',');
+  for (const folder of folders) folder.checked = selected.includes(folder.value);
   showPublishing();
-  for (const folder of folders) folder.checked = false;
   showUnraid();
 }
 
@@ -94,6 +101,7 @@ function goToStep(index) {
     reviewPhotoText();
   }
   byId('downloadStatus').textContent = '';
+  byId('bundleStatus').textContent = '';
   render();
   document.querySelector('.group:not([hidden]) h2').focus({ preventScroll: true });
   byId('steps').scrollIntoView({ block: 'start' });
