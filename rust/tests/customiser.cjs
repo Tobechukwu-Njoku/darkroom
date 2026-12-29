@@ -571,6 +571,67 @@ async function checkFolders(page, load) {
   }
 }
 
+async function checkFolderEdits(page, load) {
+  const preview = await load();
+  await step(page, 'galleries');
+  const original = { protectOriginals: 'unmarked', useGalleryOrder: true, galleries: [{ id: 'film' }] };
+  const image = await makePhoto(page)('red', 24, 12);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'local-galleries-'));
+  const gallery = name => page.locator('#galleryList button').filter({ hasText: name });
+  const scan = async () => {
+    await page.locator('#photoFolder').setInputFiles(root);
+    await page.locator('#covers canvas').waitFor();
+    await gallery('urban').press('Enter');
+  };
+  try {
+    for (const id of ['featured', 'urban']) {
+      await fs.mkdir(path.join(root, id));
+      await fs.writeFile(path.join(root, id, image.name), image.buffer);
+    }
+    await importSettings(page, original);
+    await page.getByText(/Imported appearance/).waitFor();
+    await scan();
+    await step(page, 'style');
+    await page.locator('#template').selectOption('Still waters');
+    assert.equal((await inspect(preview)).layout, 'urban');
+    await page.locator('#applyTemplate').press('Enter');
+    assert.equal((await inspect(preview)).layout, 'urban');
+    assert.deepEqual(JSON.parse(await download(page, null)), {
+      ...original, typography: 'gallery', theme: 'ocean', gallerySpacing: 28, cornerRadius: 0,
+      galleries: [{ id: 'film', layout: 'landscape' }],
+    });
+    await page.locator('#undoTemplate').press('Enter');
+    await step(page, 'galleries');
+
+    await page.locator('#layout').selectOption('people');
+    await step(page, 'style');
+    await page.locator('#samples').press('Enter');
+    await step(page, 'galleries');
+    assert.equal(await gallery('urban').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#layout').inputValue(), 'people');
+    assert.equal(await page.locator('#covers canvas').count(), 0);
+    await page.locator('#layout').selectOption('');
+    assert.deepEqual(JSON.parse(await download(page, null)), original);
+
+    await importSettings(page, original);
+    await page.getByText(/Imported appearance/).waitFor();
+    await scan();
+    await gallery('film').press('Enter');
+    await page.locator('#forget').press('Enter');
+    assert.equal(await page.locator('#useGalleryOrder').isChecked(), false);
+    const protection = { protectOriginals: 'unmarked' };
+    assert.deepEqual(JSON.parse(await download(page, null)), protection);
+
+    await gallery('urban').press('Enter');
+    await page.locator('#covers .cover').press('Enter');
+    assert.deepEqual(JSON.parse(await download(page, null)), {
+      ...protection, galleries: [{ id: 'urban', cover: image.name }],
+    });
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
 async function checkOrganiser(browser, page, load) {
   const preview = await load();
   await step(page, 'galleries');
@@ -995,6 +1056,7 @@ async function check(browser, screenshots) {
   await checkWatermark(browser, page, load);
   await checkImportedPoints(page, load);
   await checkFolders(page, load);
+  await checkFolderEdits(page, load);
   await checkOrganiser(browser, page, load);
   await checkTemplates(browser, page, load);
   await page.addInitScript(() => Object.defineProperty(window, 'localStorage', {

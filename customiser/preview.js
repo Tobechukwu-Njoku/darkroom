@@ -170,7 +170,9 @@ function updatePalette() {
 
 function previewLayout() {
   if (!activeGallery) return selectedFolders()[0] ?? 'featured';
-  if (previewTemplate() && acceptsLayout(activeGallery)) return previewTemplate().layout;
+  if (previewTemplate() && settings.galleries?.includes(activeGallery) && acceptsLayout(activeGallery)) {
+    return previewTemplate().layout;
+  }
   return activeGallery.layout ?? (layouts.includes(activeGallery.id) ? activeGallery.id : 'featured');
 }
 
@@ -354,7 +356,7 @@ function setWatermark(image) {
   byId('watermarkLabel').textContent = image ? 'Preview my watermark' : 'Preview sample watermark';
 }
 
-function restoreImages() {
+function restoreSampleBranding() {
   ++revision.mark;
   ++revision.watermark;
   setWatermark();
@@ -363,12 +365,15 @@ function restoreImages() {
   byId('sampleLogo').checked = false;
   byId('sampleLogo').parentElement.hidden = false;
   byId('samples').hidden = true;
-  openOrganiser();
 }
 
 byId('name').oninput = render;
 byId('sampleLogo').onchange = showImages;
-byId('samples').onclick = restoreImages;
+byId('samples').onclick = () => {
+  restoreSampleBranding();
+  clearGalleryPreviews();
+  selectGallery(activeGallery, true);
+};
 byId('showWatermark').onchange = render;
 for (const id of ['showWatermark', 'watermarkPosition', 'watermarkSize', 'watermarkOpacity', 'protectOriginals']) {
   byId(id).addEventListener('change', revealWatermark);

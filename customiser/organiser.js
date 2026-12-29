@@ -14,9 +14,13 @@ let entries = [];
 let explicit = new Set();
 let previews = new Map();
 
-function openOrganiser() {
+function clearGalleryPreviews() {
   cancelFolder();
   previews.clear();
+}
+
+function openOrganiser() {
+  clearGalleryPreviews();
   entries = (settings.galleries ?? []).slice();
   explicit = new Set(entries);
   byId('organiser').open = Boolean(entries.length);
@@ -39,7 +43,12 @@ function showFolder(found) {
 function saveGallery() {
   const saved = entries.filter(entry => explicit.has(entry) || Object.keys(entry).length > 1);
   if (saved.length) settings.galleries = saved;
-  else delete settings.galleries;
+  else {
+    // Preview-only entries cannot keep an order alive for a later edit.
+    delete settings.galleries;
+    delete settings.useGalleryOrder;
+    order.checked = false;
+  }
   save();
 }
 
@@ -121,7 +130,6 @@ byId('forget').onclick = () => {
   explicit.delete(activeGallery);
   const index = entries.indexOf(activeGallery);
   entries.splice(index, 1);
-  if (!entries.length) delete settings.useGalleryOrder;
   selectGallery(entries[index] ?? entries.at(-1));
   saveGallery();
   galleryInput.focus();

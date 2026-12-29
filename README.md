@@ -597,8 +597,9 @@ file changes. Environment settings take priority, including an explicit `false`.
    rounded rows and **After hours** pairs warm colours with a tight urban grid.
    Choose **Apply template** to set typography, theme, spacing and corners.
    Leaving Style or editing those settings discards an unapplied preview.
-   Only galleries already in the organiser with **Site default** take the
-   template layout. Add galleries first to include them. Switching templates
+   Only galleries included in your settings with **Site default** take the
+   template layout. To include a folder you’re previewing, enter its ID
+   under **Organise galleries** and choose **Add**. Switching templates
    updates those layouts until you choose one yourself. Imported layouts
    always count as your own. **Undo template** reverses the last application
    in this tab, keeping subsequent adjustments. Import and reset clear undo.

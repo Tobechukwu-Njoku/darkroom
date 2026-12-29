@@ -404,7 +404,8 @@ byId('reset').onclick = () => {
   resetSetup();
   resetTemplates();
   refresh();
-  restoreImages();
+  restoreSampleBranding();
+  openOrganiser();
   notice(protectedReset
     ? 'Editor reset. Protection and watermark settings kept. Preview images cleared.'
     : 'Editor reset to Darkroom defaults. Your site and downloaded files are unchanged.');
