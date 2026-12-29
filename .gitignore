@@ -1,6 +1,7 @@
 # Secrets and personal content never go in the repo:
 .env
 photos/
+[Dd]rafts/
 config/
 sites/
 _previous-site/

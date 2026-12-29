@@ -1,0 +1,23 @@
+# Standalone, one-off check. Keep Drafts beside this file and outside every
+# serving mount. Run with the image already installed on this machine.
+# docker compose -f compose.drafts.yml run --rm check-drafts
+name: darkroom-drafts
+services:
+  check-drafts:
+    image: ghcr.io/tobechukwu-njoku/darkroom:latest
+    pull_policy: never
+    entrypoint: ["/darkroom", "check-publication"]
+    network_mode: none
+    read_only: true
+    healthcheck:
+      disable: true
+    environment:
+      PHOTOS_DIR: /drafts
+      GALLERIES: auto
+    volumes:
+      - type: bind
+        source: ./Drafts
+        target: /drafts
+        read_only: true
+        bind:
+          create_host_path: false

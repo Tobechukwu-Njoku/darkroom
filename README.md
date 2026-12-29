@@ -36,6 +36,8 @@ Open http://localhost:8080. Create a folder such as `photos/Wildlife` and put
 a photo inside. Darkroom replaces the demo galleries as soon as a gallery is ready.
 For guided setup and a local preview, try [Darkroom Studio](#preview-changes-offline).
 You can keep publishing from folders without it.
+To work on unpublished galleries, [keep private drafts](#private-draft-galleries)
+in a separate folder.
 Before sharing, you can [check publication readiness](#check-publication-readiness).
 
 For **Unraid**, update the Darkroom image before applying the new template.
@@ -104,6 +106,68 @@ show `version=local revision=unknown build-date=unknown`. The capabilities
 describe what the binary supports. Check your settings to see what's enabled.
 
 ## Photos
+
+### Private draft galleries
+
+**Keep Drafts beside Photos, outside every folder the site can read.**
+The folder name has no special meaning. Anything inside Photos may be public
+by direct link, even if it's hidden from the menu, unlisted or watermarked.
+An existing gallery called `photos/Drafts` still works like any other gallery.
+
+1. **Set up once.** In Unraid, open **Docker → Darkroom → Edit** and check
+   **Path 01: Photos**. In **Advanced View**, also check Photo Cache, Config
+   and any extra paths. With the default paths, use your file manager to
+   create `Drafts` alongside `photos` as shown below. Keep it private to
+   your account and trusted devices. Never map Drafts or the parent folder
+   into the site container, link files between folders or share Drafts
+   through another web server.
+
+   ```text
+   /mnt/user/appdata/darkroom/
+     Drafts/Wildlife/fox.jpg     private, no site mapping
+     photos/Street/bus.jpg       public, mapped to /photos
+     config/                     site settings
+     cache/                      site cache
+   ```
+
+2. **Preview privately.** In a fresh tab of [offline Studio](#preview-changes-offline),
+   open **Galleries → Choose Photos folder** and select **Drafts** on your
+   computer or private file share. Select **Wildlife** and try Desktop and
+   Mobile. Studio reads the pictures locally. Keep exported settings outside
+   the site too. Edits can include gallery names and filenames.
+3. **Check the exports.** With Darkroom already downloaded, open the Unraid
+   **Terminal** and run this one-off check. Adjust the source path if needed.
+   It reads all of Drafts without starting a site, using the network or
+   writing to your files. Give user `99:100` read and directory traversal
+   access for the check.
+
+   ```bash
+   docker run --rm --pull=never --network none --read-only --no-healthcheck \
+     --mount "type=bind,src=/mnt/user/appdata/darkroom/Drafts,dst=/drafts,readonly" \
+     -e PHOTOS_DIR=/drafts -e GALLERIES=auto \
+     ghcr.io/tobechukwu-njoku/darkroom:latest check-publication
+   ```
+
+   Alternatively, save [compose.drafts.yml](compose.drafts.yml) beside
+   `Drafts` and run `docker compose -f compose.drafts.yml run --rm check-drafts`
+   from that directory. Use this file on its own. Both examples use default
+   site settings with automatic galleries, without your live config, cache
+   or mail credentials. Expect advice about sample settings. Review the
+   [report and exit codes](#check-publication-readiness), including any
+   skipped files. Check visible details, metadata and `description.txt`
+   yourself before sharing.
+4. **Publish deliberately.** Put only the finished gallery in Photos,
+   for example `photos/Wildlife/fox.jpg`. Direct links can work immediately.
+   With [automatic galleries](#automatic-galleries), check the menu and
+   `/sitemap` after refresh. For a fixed or curated site, update your gallery
+   selection or links as usual. Darkroom never moves your files.
+5. **Withdraw a gallery.** Move it out of Photos into private storage.
+   Remove any other public copies, explicit links and published text.
+   After a successful refresh, check the old photo and share links directly
+   at the server. They should return **404**. Restart if the site hasn't
+   refreshed. A cached display copy alone cannot serve a missing original.
+   Purge any proxy or CDN caches you control. Previous downloads, browser
+   caches, saved favourites and shared previews may remain.
 
 ### Automatic galleries
 
@@ -352,8 +416,8 @@ but the server keeps its previous settings. Restart Darkroom after changing
 protection settings. If you changed container variables, apply the changes
 in Unraid to recreate the container.
 
-**Files in a live Photos folder may already be public.** To check privately first, use an
-unpublished container with your intended settings and staged photos. On
+**Files in a live Photos folder may already be public.** To check privately first, use
+the [isolated draft check](#private-draft-galleries). On
 Linux you can also run `rust/target/release/darkroom check-publication`
 from your site folder. Use the same `--app-root` before the command if
 you set one at startup. Leave the folders unchanged during the check.
