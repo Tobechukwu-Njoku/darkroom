@@ -603,6 +603,26 @@ async function checkFolderEdits(page, load) {
     await page.locator('#undoTemplate').press('Enter');
     await step(page, 'galleries');
 
+    // Removing the last edit while a template is active leaves only its
+    // layout. Undo must return this gallery to preview-only status.
+    for (const [choose, clear] of [
+      ['#covers .cover', '#clearCover'], ['#usePhotoOrder', '#clearPhotoOrder'],
+    ]) {
+      await page.locator(choose).press('Enter');
+      await step(page, 'style');
+      await page.locator('#template').selectOption('Still waters');
+      await page.locator('#applyTemplate').press('Enter');
+      assert.equal((await inspect(preview)).layout, 'landscape');
+      await step(page, 'galleries');
+      await page.locator(clear).press('Enter');
+      await step(page, 'style');
+      await page.locator('#undoTemplate').press('Enter');
+      assert.deepEqual(JSON.parse(await download(page, null)), original);
+      await page.locator('#template').selectOption('Field notes');
+      assert.equal((await inspect(preview)).layout, 'urban');
+      await step(page, 'galleries');
+    }
+
     await page.locator('#layout').selectOption('people');
     await step(page, 'style');
     await page.locator('#samples').press('Enter');

@@ -40,7 +40,7 @@ function showFolder(found) {
     entries.find(entry => found.has(entry.id)), true);
 }
 
-function saveGallery() {
+function syncGallerySettings() {
   const saved = entries.filter(entry => explicit.has(entry) || Object.keys(entry).length > 1);
   if (saved.length) settings.galleries = saved;
   else {
@@ -49,6 +49,10 @@ function saveGallery() {
     delete settings.useGalleryOrder;
     order.checked = false;
   }
+}
+
+function saveGallery() {
+  syncGallerySettings();
   save();
 }
 

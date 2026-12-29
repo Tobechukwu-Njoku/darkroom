@@ -112,6 +112,8 @@ undoTemplate.onclick = () => {
       assignedLayouts.delete(gallery);
     } else gallery.layout = layout;
   }
+  // The template layout may have been a preview gallery's last saved choice.
+  if (lastTemplate.layouts.size) syncGallerySettings();
   resetTemplates();
   finishTemplate('Last template undone.');
 };
