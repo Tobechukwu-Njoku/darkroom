@@ -8,6 +8,7 @@ use image::{ImageDecoder, ImageFormat, ImageReader};
 use imagesize::{Compression, ImageType};
 
 use super::{
+    Duplicates,
     files::{self, Stamp},
     is_image, metadata,
     preflight::{self, Entry},
@@ -46,7 +47,7 @@ impl QualityReport {
 /// # Errors
 /// Returns an error if the directory cannot be traversed or the report cannot be written.
 pub fn check_quality(root: &Path, mut out: impl Write) -> io::Result<QualityReport> {
-    let mut report = quality_report(root, &mut out, |_| {})?;
+    let mut report = quality_report(root, &mut out, None, |_| {})?;
     if report == QualityReport::default() {
         report.incomplete += 1;
         writeln!(
@@ -70,13 +71,15 @@ pub fn check_quality(root: &Path, mut out: impl Write) -> io::Result<QualityRepo
 pub(crate) fn quality_report(
     root: &Path,
     mut out: impl Write,
+    mut duplicates: Option<&mut Duplicates>,
     mut inspected: impl FnMut(&Path),
 ) -> io::Result<QualityReport> {
     if root.as_os_str().is_empty() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let mut report = QualityReport::default();
-    preflight::walk(root, |path, entry| {
+    let root = files::staging_root(root)?;
+    preflight::walk(&root, |path, entry| {
         let result = match entry {
             Entry::Limit => {
                 report.incomplete += 1;
@@ -92,7 +95,11 @@ pub(crate) fn quality_report(
                     "{path:?} incomplete: {reason}. Check the name, access and folder depth."
                 );
             }
-            Entry::File(dir, name) if is_image(name) => inspect(dir, name),
+            Entry::File(dir, name) if is_image(name) => inspect(dir, name, |stamp, bytes| {
+                if let Some(index) = &mut duplicates {
+                    index.record(&root, path, stamp, bytes);
+                }
+            }),
             Entry::File(_, name) if photo_extension(name) => Err(Problem::Unsupported),
             Entry::Hidden | Entry::Special | Entry::File(..) => return Ok(()),
         };
@@ -160,7 +167,11 @@ pub(super) enum Problem {
     Changed,
 }
 
-fn inspect(dir: &File, name: &str) -> Result<(u32, u32), Problem> {
+fn inspect(
+    dir: &File,
+    name: &str,
+    checked: impl FnOnce(Stamp, &[u8]),
+) -> Result<(u32, u32), Problem> {
     let file = files::open(dir, name, false).map_err(|_| Problem::Unreadable)?;
     let stamp = Stamp::read(&file).map_err(|_| Problem::Unreadable)?;
     if stamp.size > MAX_FILE {
@@ -173,7 +184,9 @@ fn inspect(dir: &File, name: &str) -> Result<(u32, u32), Problem> {
     if Stamp::read(&file).ok() != Some(stamp) {
         return Err(Problem::Changed);
     }
-    result
+    let dimensions = result?;
+    checked(stamp, &bytes);
+    Ok(dimensions)
 }
 
 fn verify(file: &File, name: &str, bytes: &[u8]) -> Result<(u32, u32), Problem> {

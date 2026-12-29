@@ -119,6 +119,10 @@ fn html_is_opt_in_and_incomplete_settings_still_produce_a_document() -> io::Resu
     for args in [
         ["--html", "PRIVATE"],
         ["--html", "--html"],
+        ["--html", "--duplicates"],
+        ["--duplicates", "--html"],
+        ["--duplicates", "--duplicates"],
+        ["--duplicates", "PRIVATE"],
         ["PRIVATE", "--html"],
     ] {
         assert_eq!(run(root, command(root).args(args), 2), "");
@@ -137,22 +141,85 @@ fn html_is_opt_in_and_incomplete_settings_still_produce_a_document() -> io::Resu
 }
 
 #[test]
+fn duplicate_groups_are_private_sorted_and_independent_of_gallery_selection() -> io::Result<()> {
+    let dir = site()?;
+    let root = dir.path();
+    let photos = root.join("photos");
+    let folder = photos.join("PRIVATE album");
+    fs::create_dir(photos.join("fauna"))?;
+    let first = photo(800, false);
+    let second = photo(900, false);
+    let selected = photos.join("fauna/PRIVATE heron.png");
+    fs::write(&selected, &first)?;
+    fs::write(folder.join("PRIVATE other.png"), &second)?;
+    fs::write(folder.join("PRIVATE unique.png"), photo(1000, false))?;
+    let check = || {
+        let mut cmd = command(root);
+        cmd.env("GALLERIES", "fauna");
+        cmd
+    };
+    let clean = both_formats(root, &mut check(), 0);
+    assert!(clean.contains("Groups: 0. Photos in groups: 0. Extra copies: 0."));
+    assert!(!clean.contains("--duplicates"));
+
+    fs::write(folder.join("PRIVATE bird\n.png"), &first)?;
+    fs::write(photos.join("PRIVATE bird.PNG"), &first)?;
+    fs::write(folder.join("PRIVATE pair.png"), &second)?;
+    let summary = both_formats(root, &mut check(), 1);
+    assert!(summary.contains(
+        "Exact duplicates — Photos checked: 6. Groups: 2. Photos in groups: 5. Extra copies: 3."
+    ));
+    assert!(summary.contains("check-publication --duplicates privately"));
+    assert!(!summary.contains("Fix confirmed problems"));
+    let private = check().arg("--duplicates").output()?;
+    assert_eq!(private.status.code(), Some(1));
+    assert_eq!(private.stderr, b"");
+    let text = String::from_utf8(private.stdout).expect("text");
+    let (summary, paths) = text
+        .split_once("\nPrivate duplicate paths")
+        .expect("groups");
+    assert!(!summary.contains("PRIVATE"));
+    assert_eq!(
+        paths,
+        r#" (relative to Photos)
+Group 1 (3 files)
+  "PRIVATE album/PRIVATE bird\n.png"
+  "PRIVATE bird.PNG"
+  "fauna/PRIVATE heron.png"
+Group 2 (2 files)
+  "PRIVATE album/PRIVATE other.png"
+  "PRIVATE album/PRIVATE pair.png"
+"#
+    );
+    assert_eq!(fs::read(&selected)?, first);
+    assert_eq!(fs::read(folder.join("PRIVATE pair.png"))?, second);
+
+    symlink(&selected, folder.join("PRIVATE link.png"))?;
+    fs::write(folder.join(".PRIVATE.png"), &first)?;
+    fs::write(folder.join("PRIVATE broken.png"), b"PRIVATE")?;
+    let partial = both_formats(root, &mut check(), 2);
+    assert!(partial.contains("Duplicate check incomplete"));
+    assert!(partial.contains("Groups: 2. Photos in groups: 5. Extra copies: 3."));
+    assert!(partial.contains("1 unreadable or corrupt"));
+    Ok(())
+}
+
+#[test]
 fn position_labels_are_advice_for_selected_gallery_entries_only() -> io::Result<()> {
     let dir = site()?;
     let root = dir.path();
     let photos = root.join("photos");
     let folder = photos.join("PRIVATE album");
-    let bytes = photo(800, false);
-    for name in [
+    for (width, name) in (800..).zip([
         "01-IMG_1234--feature.png",
         "DSCF1234-heron.png",
         "02-Blue-Moon.png",
-    ] {
-        fs::write(folder.join(name), &bytes)?;
+    ]) {
+        fs::write(folder.join(name), photo(width, false))?;
     }
     fs::create_dir(photos.join("about"))?;
-    fs::write(photos.join("about/IMG_1234.png"), &bytes)?;
-    fs::write(photos.join("DSC_1234.png"), &bytes)?;
+    fs::write(photos.join("about/IMG_1234.png"), photo(803, false))?;
+    fs::write(photos.join("DSC_1234.png"), photo(804, false))?;
     let out = run(root, &mut command(root), 1);
     assert!(out.contains("Photo quality — 5 inspected"));
     assert!(
@@ -163,7 +230,7 @@ fn position_labels_are_advice_for_selected_gallery_entries_only() -> io::Result<
     assert!(!out.contains("heron"));
 
     fs::create_dir(photos.join("fauna"))?;
-    fs::write(photos.join("fauna/heron.png"), &bytes)?;
+    fs::write(photos.join("fauna/heron.png"), photo(805, false))?;
     let out = run(root, command(root).env("GALLERIES", "fauna"), 0);
     assert!(out.contains("gallery entries checked: 1. Position labels only: 0."));
     Ok(())
