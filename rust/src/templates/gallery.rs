@@ -56,6 +56,46 @@ fn sizes_attr(sizes: &Sizes) -> String {
 
 mod book;
 
+const PANORAMA_RATIO: f64 = 2.35;
+
+// Use only the visible, orientation-corrected dimensions from discovery.
+// A filename accent is specific to its layout, so leave flagged sets alone.
+fn smart_layout(photos: &[Value]) -> Option<&'static str> {
+    let count = photos.len();
+    if count < 3 {
+        return None;
+    }
+    let (mut portraits, mut landscapes, mut panoramas) = (0, 0, 0);
+    for photo in photos {
+        if ["placeholder", "full", "isolate", "feature"]
+            .iter()
+            .any(|&key| photo[key] == true)
+        {
+            return None;
+        }
+        let width = photo["w"].as_f64()?;
+        let height = photo["h"].as_f64()?;
+        if width <= 0. || height <= 0. {
+            return None;
+        }
+        if width < height {
+            portraits += 1;
+        } else if width > height {
+            landscapes += 1;
+            if width / height >= PANORAMA_RATIO {
+                panoramas += 1;
+            }
+        }
+    }
+    if panoramas >= count.div_ceil(3) || landscapes > count / 2 {
+        Some("landscape")
+    } else if portraits > count / 2 {
+        Some("people")
+    } else {
+        Some("featured")
+    }
+}
+
 // Indexed only while rendering published galleries. The two indices belong
 // to this snapshot and are never accepted from a visitor.
 #[derive(Clone, Debug)]
@@ -108,7 +148,7 @@ impl<'a> Photo<'a> {
             src: original(data, "src"),
             sizes: OnceCell::new(),
             marked: site.model["markPlaceholders"] == true && data["placeholder"] == true,
-            panorama: site.model["mobilePanorama"] == true && ratio >= 2.35,
+            panorama: site.model["mobilePanorama"] == true && ratio >= PANORAMA_RATIO,
             share: site.public_url.configured() && metadata.is_some(),
             metadata,
         }
@@ -311,6 +351,13 @@ pub(super) fn render(
         .galleries
         .get(id)
         .and_then(|g| g.layout.as_deref())
+        .or_else(|| {
+            if site.model["smartLayouts"] == true {
+                smart_layout(items(category, "photos"))
+            } else {
+                None
+            }
+        })
         .unwrap_or_else(|| text(category, "layout"));
     let tiles = if layout == "film" {
         film(&photos)
@@ -411,6 +458,44 @@ mod tests {
         render(&json!({"id":"coast","layout":layout,"photos":photos}), true)
             .1
             .into_string()
+    }
+
+    #[test]
+    fn smart_layout_uses_the_mix_independently_of_order() {
+        for (widths, expected) in [
+            ([65, 80, 75, 150, 235], "people"),
+            ([135, 70, 150, 180, 100], "landscape"),
+            ([65, 65, 65, 235, 300], "landscape"),
+            ([65, 65, 65, 234, 300], "people"),
+            ([65, 80, 100, 125, 150], "featured"),
+            ([100; 5], "featured"),
+        ] {
+            let mut photos = frames(&widths);
+            assert_eq!(smart_layout(&photos), Some(expected));
+            photos.reverse();
+            assert_eq!(smart_layout(&photos), Some(expected));
+        }
+        assert_eq!(smart_layout(&frames(&[235, 70, 70])), Some("landscape"));
+    }
+
+    #[test]
+    fn smart_layout_keeps_small_unknown_demo_and_flagged_sets() {
+        let photos = frames(&[50; 3]);
+        for n in 0..3 {
+            assert_eq!(smart_layout(&photos[..n]), None);
+        }
+        for key in ["w", "h"] {
+            let mut missing = photos.clone();
+            missing[1][key] = Value::Null;
+            assert_eq!(smart_layout(&missing), None);
+            missing[1][key] = json!(0);
+            assert_eq!(smart_layout(&missing), None);
+        }
+        for flag in ["placeholder", "full", "isolate", "feature"] {
+            let mut flagged = photos.clone();
+            flagged[2][flag] = json!(true);
+            assert_eq!(smart_layout(&flagged), None);
+        }
     }
 
     fn group_sizes(html: &str, class: &str) -> Vec<usize> {

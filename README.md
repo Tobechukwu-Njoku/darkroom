@@ -135,6 +135,28 @@ common system folders and names starting with `.`, `_`, `@`, `#` or `$`.
 Keep `about/` for your profile photo. With original protection on, a gallery
 appears once it has a display copy ready.
 
+### Smart layouts
+
+To let Darkroom choose a layout for each folder, set **Var 53: Smart layouts**
+to **true** in Unraid and click **Apply**, or set `SMART_LAYOUTS=true` and
+recreate the container. This works with both built-in and automatic galleries.
+Choose **false** to return to the usual layouts.
+
+Darkroom looks at the photos ready to show, after camera rotation. With at
+least three photos, it chooses the first matching layout below.
+
+- **Landscape** gives wide shots their own rows when more than half the
+  photos are wider than tall, or at least a third are panoramas (2.35 times
+  as wide as tall or wider).
+- **People** pairs portraits when more than half the photos are taller than wide.
+- **Featured** handles other mixes, including square photos.
+
+The choice can change as you add or remove photos. Small sets, placeholders,
+unknown dimensions and [filename flags](#built-in-galleries) such as `--full`,
+`--isolate` or `--feature` keep the usual layout. A layout you set in
+`appearance.json` or a `categories` list in `content.json` takes priority.
+Photo order, links and original protection stay the same.
+
 ### Choose the home page
 
 By default, visitors land in your first gallery. To let them choose from a
@@ -840,6 +862,7 @@ fallback fonts for missing characters.
 | `SOCIAL_EMAIL` | *(empty)* | An address shown as an email icon |
 | `GALLERIES` | `featured,fauna,people,landscape,urban,film` | Built-in galleries in order, or `auto` alone for [automatic galleries](#automatic-galleries) |
 | `HOME_PAGE` | `gallery` | Open the first gallery or choose `covers` for a [grid of gallery covers](#choose-the-home-page) |
+| `SMART_LAYOUTS` | `false` | Set to `true` for [smart layouts](#smart-layouts) based on each folder’s photos |
 | `PHOTO_ORDER` | `filename` | [Photo order](#photo-order) inside each gallery. Choose `filename`, `newest`, `oldest` or `date-taken` |
 | `GALLERY_<ID>_TITLE` | per gallery | Rename a built-in gallery, e.g. `GALLERY_FAUNA_TITLE=Wildlife` |
 | `GALLERY_<ID>_TAGLINE` | per gallery | The quote under a built-in gallery's title |
