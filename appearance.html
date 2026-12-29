@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="customiser/fonts.css">
   <link rel="stylesheet" href="customiser/editor.css">
   <script defer src="customiser/editor.js"></script>
+  <script defer src="customiser/templates.js"></script>
   <script defer src="customiser/preview.js"></script>
   <script defer src="customiser/studio.js"></script>
   <script defer src="customiser/organiser.js"></script>
@@ -137,6 +138,22 @@
       <section class="group" id="style" hidden>
         <h2 tabindex="-1">Style your site</h2>
         <p>Compare Desktop and Mobile as you edit. The preview uses sample galleries and up to three photos.</p>
+        <section id="templates" aria-labelledby="templates-title">
+          <h3 id="templates-title">Portfolio templates</h3>
+          <label class="position" for="template">Preview
+            <select id="template" autocomplete="off" aria-describedby="templateStatus">
+              <option value="">Current settings</option>
+            </select>
+          </label>
+          <p id="templateStatus" role="status"></p>
+          <div class="actions">
+            <button id="applyTemplate" disabled>Apply template</button>
+            <button id="undoTemplate" disabled>Undo template</button>
+          </div>
+          <p>Apply replaces typography, theme, gallery spacing and photo corners.
+            Only organised galleries using Site default get a new layout.
+            Your own layouts and branding stay in place.</p>
+        </section>
         <h3 id="font-label">Typography</h3>
         <div class="picker">
           <button id="type" role="combobox" aria-expanded="false" aria-controls="presets"

@@ -56,6 +56,7 @@ async function inspect(doc) {
       weight: name.fontWeight, bodyWeight: css('body').fontWeight,
       body: css('body').fontFamily.split(',')[0].replace(/["']/g, ''),
       background: css('body').backgroundColor, accent: css('.intro__index').color,
+      layout: document.querySelector('.book').classList[1] ?? 'fauna',
       gap: css('.book').gap, radius: css('.book img').borderRadius,
       logo: document.querySelector('.brand__logo:not([hidden])') ? css('.brand__logo').width : null,
     };
@@ -667,6 +668,78 @@ async function checkStudio(page, load) {
   return exported;
 }
 
+async function checkTemplates(browser, page, load) {
+  const preview = await load();
+  await page.locator('#siteName').fill('Studio North');
+  const original = {
+    theme: 'classic', logoSize: 56, nameSize: 24, useGalleryOrder: true,
+    protectOriginals: 'unmarked', watermarkOpacity: 30,
+    galleries: [
+      { id: 'featured', cover: 'a.jpg', photoOrder: ['a.jpg'], focalPoints: { 'a.jpg': [1, 99] } },
+      { id: 'people', layout: 'film' },
+    ],
+  };
+  await importSettings(page, original);
+  await page.getByText(/Imported appearance/).waitFor();
+  await step(page, 'style');
+  const picker = page.locator('#template');
+  const apply = page.locator('#applyTemplate');
+  const undo = page.locator('#undoTemplate');
+  await picker.selectOption('Still waters');
+  assert.equal((await inspect(preview)).layout, 'landscape');
+  assert.deepEqual(JSON.parse(await download(page, null)), original);
+  assert.equal((await inspect(preview)).layout, 'featured');
+  const snapshot = () => preview.evaluate(() => [innerWidth, innerHeight]);
+  for (const [name, typography, theme, gallerySpacing, cornerRadius, layout] of [
+    ['Still waters', 'gallery', 'ocean', 28, 0, 'landscape'],
+    ['Field notes', 'natural', 'forest', 14, 16, 'fauna'],
+    ['After hours', 'analog', 'ember', 6, 4, 'urban'],
+  ]) {
+    await picker.selectOption(name);
+    await page.locator('#desktop').click();
+    const desktop = [...await snapshot(), await inspect(preview)];
+    assert.equal(desktop[2].layout, layout);
+    await page.locator('#mobile').click();
+    const mobile = [...await snapshot(), await inspect(preview)];
+    await apply.press('Enter');
+    assert.deepEqual(await inspect(preview), mobile[2]);
+    assert.equal(await page.locator('#layout').inputValue(), layout);
+    assert.equal(await preview.locator('.brand__name').textContent(), 'Studio North');
+    const json = await download(page, null);
+    assert.deepEqual(JSON.parse(json), {
+      ...original, typography, theme, gallerySpacing, cornerRadius,
+      galleries: [{ ...original.galleries[0], layout }, original.galleries[1]],
+    });
+    await renderer(browser, json, desktop, mobile);
+  }
+  await undo.press('Enter');
+  assert.equal((await inspect(preview)).layout, 'fauna');
+  await step(page, 'galleries');
+  await page.locator('#layout').selectOption('people');
+  await step(page, 'style');
+  await picker.selectOption('After hours');
+  await apply.press('Enter');
+  await page.locator('#gallerySpacing').press('End');
+  await undo.press('Enter');
+  assert.equal((await inspect(preview)).layout, 'people');
+  assert.equal((await inspect(preview)).gap, '32px');
+  await importSettings(page, original);
+  await page.getByText(/Imported appearance/).waitFor();
+  await picker.selectOption('Field notes');
+  await apply.press('Enter');
+  await undo.press('Enter');
+  assert.deepEqual(JSON.parse(await download(page, null)), original);
+  await picker.selectOption('After hours');
+  await apply.press('Enter');
+  await importSettings(page, original);
+  await page.getByText(/Imported appearance/).waitFor();
+  assert.ok(await undo.isDisabled());
+  await picker.selectOption('Still waters');
+  await page.locator('#reset').press('Enter');
+  assert.ok(await apply.isDisabled());
+  assert.deepEqual(JSON.parse(await download(page, null)), { protectOriginals: 'unmarked', watermarkOpacity: 30 });
+}
+
 async function check(browser, screenshots) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, hasTouch: true });
   page.setDefaultTimeout(30000);
@@ -796,6 +869,7 @@ async function check(browser, screenshots) {
   await checkWatermark(browser, page, load);
   await checkImportedPoints(page, load);
   await checkOrganiser(browser, page, load);
+  await checkTemplates(browser, page, load);
   await page.addInitScript(() => Object.defineProperty(window, 'localStorage', {
     get() { throw new DOMException('denied', 'SecurityError'); },
   }));

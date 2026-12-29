@@ -153,8 +153,8 @@ function closeList(commit) {
   prefix = '';
   if (commit) {
     settings.typography = choices[active];
-    refresh();
-    save();
+    refreshStyle();
+    saveStyle('typography');
   }
 }
 
@@ -216,7 +216,7 @@ for (const [key, [bg, glass, accent]] of Object.entries(themes)) {
   input.value = key;
   input.onchange = () => {
     settings.theme = key;
-    save();
+    saveStyle('theme');
   };
   const swatch = document.createElement('span');
   swatch.setAttribute('aria-hidden', 'true');
@@ -253,13 +253,13 @@ for (const [key, [label, min, max]] of Object.entries(sliders)) {
     settings[key] = event.target.valueAsNumber;
     if (percent) byId('showWatermark').checked = true;
     showSize(key);
-    save();
+    saveStyle(key);
   };
   byId(key + '-default').onclick = () => {
     delete settings[key];
     byId(key).focus();
     showSize(key);
-    save();
+    saveStyle(key);
   };
 }
 
@@ -311,7 +311,7 @@ function showPolicy() {
     : 'No appearance choices yet. This file would restore defaults.';
 }
 
-function refresh() {
+function refreshStyle() {
   const key = settings.typography ?? 'modern';
   describe(type, key);
   for (const option of list.children) {
@@ -321,6 +321,10 @@ function refresh() {
     input.checked = input.value === (settings.theme ?? 'classic');
   }
   for (const key of Object.keys(sliders)) showSize(key);
+}
+
+function refresh() {
+  refreshStyle();
   position.value = settings.watermarkPosition ?? 'bottom-right';
   protection.value = String(settings.protectOriginals ?? false);
   byId('showWatermark').checked = settings.protectOriginals !== 'unmarked' &&
@@ -355,6 +359,7 @@ byId('settings').onchange = async event => {
     }
     failedImport = false;
     settings = data;
+    resetTemplates();
     refresh();
     openOrganiser();
     save();
@@ -396,6 +401,7 @@ byId('reset').onclick = () => {
     ? Object.fromEntries(Object.entries(settings).filter(([key]) => watermarkKeys.includes(key)))
     : {};
   resetSetup();
+  resetTemplates();
   refresh();
   openOrganiser();
   restoreImages();
