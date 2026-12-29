@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="customiser/fonts.css">
   <link rel="stylesheet" href="customiser/editor.css">
   <script defer src="customiser/editor.js"></script>
+  <script defer src="customiser/vendor/qrcodegen.js"></script>
+  <script defer src="customiser/qr.js"></script>
   <script defer src="customiser/templates.js"></script>
   <script defer src="customiser/preview.js"></script>
   <script defer src="customiser/studio.js"></script>
@@ -19,6 +21,7 @@
   <header class="top">
     <h1><img src="assets/icon.png" alt="" width="32" height="32"> Darkroom Studio <span>Offline</span></h1>
     <div class="actions">
+      <button id="openQr" aria-haspopup="dialog">QR code</button>
       <button id="reset" aria-describedby="protection">Reset</button>
       <button id="import" aria-describedby="protection">Import</button>
       <input type="file" id="settings" accept=".json,application/json" hidden>
@@ -309,6 +312,25 @@
       <button id="resetPoint">Reset to centre</button>
       <button id="cancelPoint">Cancel</button>
       <button id="applyPoint" class="primary">Apply</button>
+    </div>
+  </dialog>
+
+  <dialog id="qr" aria-labelledby="qrTitle">
+    <div class="toolbar">
+      <h2 id="qrTitle">QR code for print</h2>
+      <button id="closeQr">Close</button>
+    </div>
+    <p id="qrHelp">Copy a public gallery address or use Share on a photo. Anyone can read the entire link. Leave out passwords and private tokens. Studio works offline and can’t check that the page is public.</p>
+    <label for="qrUrl">Public gallery or photo URL</label>
+    <textarea id="qrUrl" rows="3" autofocus inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+      placeholder="https://photos.example/coast" aria-describedby="qrHelp qrStatus"></textarea>
+    <button id="makeQr" class="primary">Create QR code</button>
+    <p id="qrStatus" role="status"></p>
+    <div id="qrResult" hidden>
+      <p>Destination<br><bdi dir="ltr" id="qrDestination"></bdi></p>
+      <canvas id="qrPreview" role="img" aria-label="QR code" aria-describedby="qrDestination"></canvas>
+      <button id="downloadQr" class="primary" aria-describedby="qrDestination">Download QR PNG</button>
+      <p>Keep the white border. Scan a test print before making copies.</p>
     </div>
   </dialog>
 

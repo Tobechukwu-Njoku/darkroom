@@ -423,6 +423,27 @@ again to share the new selection. A removed or replaced photo returns
 fragment still open the viewer. Without a valid public address, Darkroom
 keeps those links and omits the preview tags.
 
+### Print a QR code
+
+For a gallery card, copy the address of the published gallery. For a print
+label, open the photograph and copy the link from **Share**. Keep the whole
+address, including any `#photo-…` ending. Anyone with the code can read
+the link. Leave out passwords, private tokens and unpublished addresses.
+
+1. Open [Darkroom Studio](#preview-changes-offline) and choose **QR code**.
+   You can skip setup and import.
+2. Paste one complete HTTP or HTTPS link and choose **Create QR code**.
+   Studio checks the format offline. It can't confirm the page is public or
+   still exists. For links over 512 UTF-8 bytes, try the gallery address.
+3. Check **Destination**, then choose **Download QR PNG**. Place
+   `darkroom-qr.png` on your card or label. Keep it square with the full
+   white border. Scan a proof at the final size with a phone and check it
+   opens the intended gallery or photograph before printing the batch.
+
+Closing the dialog clears the link. Studio keeps it out of configuration
+files. A printed code always points to the same address, so check your
+labels again if you move or replace a photograph.
+
 ### Check publication readiness
 
 Run this optional check after copying your photos and before opening your
