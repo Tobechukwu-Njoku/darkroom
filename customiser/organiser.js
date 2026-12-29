@@ -9,17 +9,47 @@ for (const name of layouts) {
   byId('builtins').append(new Option(title(name), name));
 }
 
+// Viewing a folder must not create settings, even with an imported gallery order.
+let entries = [];
+let explicit = new Set();
+let previews = new Map();
+
 function openOrganiser() {
-  byId('organiser').open = Boolean(settings.galleries?.length);
-  selectGallery(settings.galleries?.[0]);
+  cancelFolder();
+  previews.clear();
+  entries = (settings.galleries ?? []).slice();
+  explicit = new Set(entries);
+  byId('organiser').open = Boolean(entries.length);
+  selectGallery(entries[0], true);
 }
 
-function selectGallery(gallery) {
-  // Keep the photo picker local to the gallery where it was opened.
-  if (gallery !== activeGallery) {
+function showFolder(found) {
+  previews = found;
+  entries = (settings.galleries ?? []).slice();
+  const saved = new Set(entries.map(entry => entry.id));
+  for (const id of found.keys()) {
+    if (!saved.has(id)) entries.push({ id });
+  }
+  byId('organiser').open = true;
+  byId('samples').hidden = false;
+  selectGallery(entries.find(entry => entry.id === activeGallery?.id && found.has(entry.id)) ??
+    entries.find(entry => found.has(entry.id)), true);
+}
+
+function saveGallery() {
+  const saved = entries.filter(entry => explicit.has(entry) || Object.keys(entry).length > 1);
+  if (saved.length) settings.galleries = saved;
+  else delete settings.galleries;
+  save();
+}
+
+function selectGallery(gallery, reload = false) {
+  if (reload || gallery !== activeGallery) {
     ++revision.pictures;
     release(photos);
-    photos = samples;
+    photos = previews.get(gallery?.id)?.photos.map(photo => ({
+      ...photo, src: URL.createObjectURL(photo.file),
+    })) ?? samples;
     automatic = sunset;
     activeGallery = gallery;
   }
@@ -28,11 +58,11 @@ function selectGallery(gallery) {
   byId('gallerySettings').hidden = !gallery;
   galleryList.replaceChildren();
   if (gallery) {
-    const entries = settings.galleries;
     for (const [index, entry] of entries.entries()) {
       const item = document.createElement('li');
       const button = document.createElement('button');
-      button.textContent = entry.id;
+      const folder = previews.get(entry.id)?.folder;
+      button.textContent = folder && folder !== entry.id ? folder + ' · ' + entry.id : entry.id;
       button.setAttribute('aria-pressed', entry === gallery);
       button.onclick = () => {
         selectGallery(entry);
@@ -61,12 +91,12 @@ byId('addGallery').onclick = () => {
     galleryInput.focus();
     return;
   }
-  const entries = settings.galleries ??= [];
   const existing = entries.find(entry => entry.id === id);
   const gallery = existing ?? { id };
   if (!existing) entries.push(gallery);
+  explicit.add(gallery);
   selectGallery(gallery);
-  save();
+  saveGallery();
   galleryInput.focus();
 };
 galleryInput.onkeydown = event => {
@@ -74,45 +104,45 @@ galleryInput.onkeydown = event => {
 };
 
 function move(offset) {
-  const entries = settings.galleries;
   const index = entries.indexOf(activeGallery);
   const target = index + offset;
   [entries[index], entries[target]] = [entries[target], entries[index]];
   settings.useGalleryOrder = true;
+  explicit = new Set(entries);
   selectGallery(activeGallery);
-  save();
+  saveGallery();
   if (target === 0 || target === entries.length - 1) galleryList.children[target].firstChild.focus();
 }
 byId('earlier').onclick = () => move(-1);
 byId('later').onclick = () => move(1);
 byId('forget').onclick = () => {
-  const entries = settings.galleries;
+  cancelFolder();
+  previews.delete(activeGallery.id);
+  explicit.delete(activeGallery);
   const index = entries.indexOf(activeGallery);
   entries.splice(index, 1);
-  if (!entries.length) {
-    delete settings.galleries;
-    delete settings.useGalleryOrder;
-  }
+  if (!entries.length) delete settings.useGalleryOrder;
   selectGallery(entries[index] ?? entries.at(-1));
-  save();
+  saveGallery();
   galleryInput.focus();
 };
 order.onchange = () => {
   settings.useGalleryOrder = order.checked;
-  save();
+  if (order.checked) explicit = new Set(entries);
+  saveGallery();
 };
 layout.onchange = () => {
   if (layout.value) activeGallery.layout = layout.value;
   else delete activeGallery.layout;
   showImages();
-  save();
+  saveGallery();
 };
 
 byId('chooseCovers').onclick = () => byId('pictures').click();
 byId('clearCover').onclick = () => {
   delete activeGallery.cover;
   showCovers();
-  save();
+  saveGallery();
   byId('chooseCovers').focus();
 };
 
@@ -124,7 +154,7 @@ const orderStatus = byId('orderStatus');
 clearOrder.onclick = () => {
   delete activeGallery.photoOrder;
   showImages();
-  save();
+  saveGallery();
   byId('chooseCovers').focus();
 };
 
@@ -142,7 +172,7 @@ function photoSequence() {
 function saveOrder(names) {
   activeGallery.photoOrder = names;
   showImages();
-  save();
+  saveGallery();
 }
 
 useOrder.onclick = () => {
@@ -217,7 +247,7 @@ function pointButton(photo, list, index) {
       }
       focal.close();
       showCovers();
-      save();
+      saveGallery();
       // Reset can remove an imported point. Prefer its next neighbour, then the previous one.
       const controls = list.querySelectorAll('.point');
       (controls[index] ?? controls[index - 1] ?? byId('chooseCovers')).focus();
@@ -288,7 +318,7 @@ function showCovers() {
     button.onclick = () => {
       activeGallery.cover = photo.name;
       showCovers();
-      save();
+      saveGallery();
       covers.children[index].querySelector('.cover').focus();
     };
     row.append(button);

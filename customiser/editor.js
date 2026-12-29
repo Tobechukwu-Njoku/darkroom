@@ -41,10 +41,11 @@ const title = text => text[0].toUpperCase() + text.slice(1);
 const maxBytes = 16 * 1024;
 let settings = {};
 const layouts = ['featured', 'fauna', 'people', 'landscape', 'urban', 'film'];
+const reservedIds = ['about', 'contact', 'thanks', 'healthz', 'sitemap', 'images', 'api', 'assets'];
 
 function galleryId(value) {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]+$/.test(value) &&
-    !['about', 'contact', 'thanks', 'healthz', 'sitemap', 'images', 'api', 'assets'].includes(value);
+    !reservedIds.includes(value);
 }
 
 function photoName(value) {
@@ -403,7 +404,6 @@ byId('reset').onclick = () => {
   resetSetup();
   resetTemplates();
   refresh();
-  openOrganiser();
   restoreImages();
   notice(protectedReset
     ? 'Editor reset. Protection and watermark settings kept. Preview images cleared.'

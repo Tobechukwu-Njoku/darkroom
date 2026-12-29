@@ -178,7 +178,6 @@ function showImages() {
   if (!preview) return;
   const visible = showCovers();
   const layout = previewLayout();
-  const entries = settings.galleries ?? [];
   const selected = selectedFolders();
   const names = activeGallery ? entries.map(g => g.id) :
     selected.length ? selected.map(title) : ['Featured', 'Landscape', 'Urban', 'Film'];
@@ -356,18 +355,15 @@ function setWatermark(image) {
 }
 
 function restoreImages() {
-  ++revision.pictures;
   ++revision.mark;
   ++revision.watermark;
   setWatermark();
-  release([...photos, logo]);
-  photos = samples;
-  automatic = sunset;
+  release([logo]);
   logo = undefined;
   byId('sampleLogo').checked = false;
   byId('sampleLogo').parentElement.hidden = false;
   byId('samples').hidden = true;
-  showImages();
+  openOrganiser();
 }
 
 byId('name').oninput = render;
@@ -415,13 +411,20 @@ function hasInk(image) {
 
 // Keep a small still thumbnail for each row. Only the three visible preview
 // tiles need to display the original blobs, even for a large selection.
-function thumbnail(image) {
+function thumbnail(image, size) {
   const canvas = document.createElement('canvas');
-  const scale = Math.min(1, 200 / Math.max(image.naturalWidth, image.naturalHeight));
+  const scale = Math.min(1, size / Math.max(image.naturalWidth, image.naturalHeight));
   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
   canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
   canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
   return canvas;
+}
+
+function localPhoto(file, image, size) {
+  return {
+    file, name: file.name, image: size ? thumbnail(image, size) : image,
+    ratio: image.naturalWidth / image.naturalHeight, alt: 'Local preview photo',
+  };
 }
 
 for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWatermark', 'watermark']]) {
@@ -430,6 +433,7 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
     const files = [...event.target.files];
     event.target.value = '';
     if (!files.length) return;
+    if (id === 'pictures') cancelFolder();
     const attempt = ++revision[id];
     const loaded = [];
     const isWatermark = id === 'watermark';
@@ -450,10 +454,7 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
         if (attempt !== revision[id]) return;
         if (pngOnly && image.naturalWidth * image.naturalHeight > 4194304) throw new Error();
         if (!pngOnly) {
-          loaded[loaded.length - 1] = {
-            image: organising ? thumbnail(image) : image, name: file.name,
-            src: image.src, ratio: image.naturalWidth / image.naturalHeight, alt: 'Local preview photo',
-          };
+          loaded[loaded.length - 1] = { ...localPhoto(file, image, organising && 200), src: image.src };
         }
       }
       if (isWatermark) {
@@ -467,6 +468,10 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
       } else {
         release(photos);
         photos = loaded.splice(0);
+        if (organising) previews.set(organising.id, {
+          folder: previews.get(organising.id)?.folder,
+          photos: photos.map(({ src, ...photo }) => photo),
+        });
         updatePalette();
       }
       loaded.length = 0;

@@ -645,23 +645,38 @@ Nothing is uploaded.
 
 ### Organise galleries
 
-1. Open **appearance.html** and import your current `appearance.json` if you
-   have one. In **Galleries**, expand **Organise galleries**. On your site's **Site map**
-   (`/sitemap`), right-click a gallery and copy its link. Paste it into
-   the editor and choose **Add**. You can also type an ID such as `film`.
-   The editor keeps only the ID and never visits the link.
-2. Add the galleries you want to arrange. Select one and use **Move up**
-   or **Move down**. This turns on **Show these galleries first**. The
-   first available one becomes your home page by default. In covers mode
+Open **appearance.html** and import your current `appearance.json` if you have one.
+In **Galleries**, drop the parent **Photos** folder onto the folder picker
+or press **Choose Photos folder**. For example, choose `Photos` for
+`Photos/Wildlife/fox.jpg`. A browser may ask to upload the folder. Studio
+reads it locally and sends nothing. This leaves publication settings alone.
+
+Studio uses [automatic gallery IDs](#automatic-galleries) and filename order.
+It skips reserved and hidden folders, deeper files and photos the browser
+can’t open. Browser support and server checks can differ. For custom IDs,
+unverified names or browsers without folder support, use the manual steps
+below. Above 2,500 candidate photos, choose a smaller local set or work
+manually. Empty or oversized selections leave your previews in place.
+
+1. In **Organise galleries**, pick a gallery or add one manually. On your
+   site's **Site map** (`/sitemap`), copy its link. Paste it into the editor
+   and choose **Add**. You can also type an ID such as `film`. Studio keeps
+   only the ID and never visits the link.
+2. Folder previews alone add nothing to `appearance.json`. Editing a gallery
+   includes it in the file. **Move up** or **Move down** turns on **Show
+   these galleries first**. Moving or checking the box saves the whole list.
+   Remove unwanted entries first. The first available gallery becomes
+   your home page by default. In covers mode
    with multiple galleries, it becomes the first card. All others, including
    new folders, follow in their usual order. Leave the box off to keep the
-   order from your site. **Remove** clears that gallery’s settings only.
+   order from your site. **Remove** clears just that gallery’s settings and previews.
 3. Choose a **Layout** and compare **Desktop** and **Mobile**. **Site default**
    keeps the existing layout. The preview uses sample titles and up to
    three photos. Your published titles, curated layouts, captions, file
    flags and the rest of the gallery can change how rows fit.
-4. Click **Choose photos** and select local files from this gallery. Keep
-   the exact filenames, including capitals. To pick a cover, select its
+4. Use the folder previews or **Choose photos** to replace this gallery’s
+   selection with individual files. Keep the exact filenames, including
+   capitals. To pick a cover, select its
    thumbnail. **Use default cover** clears that choice.
 5. To put some photos first, choose just those files. Drag a row onto
    another position, tap the arrows or focus an arrow and press Enter or
@@ -670,9 +685,11 @@ Nothing is uploaded.
    three selected photos in that order. The site puts all remaining photos,
    including new arrivals, after them in their [usual order](#photo-order).
    You can arrange photos with **Show these galleries first** turned off.
-6. After switching galleries or importing a file, choose the photos again
-   to restore their thumbnails. Previously ordered filenames stay on the
-   list even if you choose only some of them. **Clear order** restores the
+6. Thumbnails stay available across gallery switches in this tab. Choosing
+   another Photos folder replaces the previews and keeps your edits.
+   Importing settings, restoring samples or refreshing clears the previews.
+   Previously ordered filenames stay on the list even if you choose only
+   some of them. **Clear order** restores the
    site's usual order and keeps your cover. To start a shorter list, clear
    the order and choose a new selection.
 7. Choose **Focal point** under a photo. Click or tap the subject in the
