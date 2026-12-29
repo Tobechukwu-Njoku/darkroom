@@ -8,6 +8,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
+const { createHash } = require('node:crypto');
 const { createInterface } = require('node:readline');
 const { chromium, firefox, webkit } = require('playwright');
 
@@ -449,6 +450,208 @@ async function checkImportedPoints(page, load) {
   }
 }
 
+async function checkFolders(page, load) {
+  const preview = await load();
+  await step(page, 'galleries');
+  const expected = {
+    ...protectedFile, useGalleryOrder: true,
+    galleries: [{ id: 'film', layout: 'urban', cover: '10.png',
+      photoOrder: ['missing.jpg', '10.png'], focalPoints: { '10.png': [12, 75] } }, { id: 'manual' }],
+  };
+  await importSettings(page, expected);
+  await page.getByText(/Imported appearance/).waitFor();
+  const status = page.locator('#folderStatus');
+  const buttons = page.locator('#galleryList button');
+  const names = () => page.locator('#covers .cover span').allTextContents();
+  const live = () => page.evaluate(() => window.livePhotos.size);
+  await page.evaluate(() => {
+    window.livePhotos = new Set();
+    const { createObjectURL, revokeObjectURL } = URL;
+    URL.createObjectURL = file => {
+      const url = createObjectURL(file);
+      if (file instanceof File) window.livePhotos.add(url);
+      return url;
+    };
+    URL.revokeObjectURL = url => {
+      window.livePhotos.delete(url);
+      revokeObjectURL(url);
+    };
+  });
+
+  const image = await makePhoto(page)('red', 24, 12);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'private-root-'));
+  const long = 'a'.repeat(81);
+  const suffix = name => '--' + createHash('sha256').update(name).digest('hex').slice(0, 16);
+  try {
+    for (const name of [
+      'film/10.png', 'film/2.png', 'featured/2.png', 'fauna/one.PNG', 'Trip 10/x.png', 'Trip 2/x.png',
+      'Street Photography/x.png', 'Street-Photography/x.png', '東京/x.png', long + '/x.png',
+      'about/x.png', 'Contact/x.png', 'photo/x.png', 'System Volume Information/x.png',
+      '.private/x.png', '_draft/x.png', '@eaDir/x.png', '#trash/x.png', '$backup/x.png',
+      'film/.hidden.png', 'film/extra.svg', 'root.png', 'film/nested/x.png', 'only/nested/x.png',
+      'Broken/bad.png',
+    ]) {
+      const destination = path.join(root, name);
+      await fs.mkdir(path.dirname(destination), { recursive: true });
+      await fs.writeFile(destination, name.startsWith('Broken') ? 'broken' : image.buffer);
+    }
+    const [picker] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.getByRole('button', { name: 'Choose Photos folder' }).press('Enter'),
+    ]);
+    await picker.setFiles(root);
+    await page.locator('#cancelFolder').waitFor({ state: 'hidden' });
+    assert.match(await status.textContent(), /Local galleries: 9 · Photos: 10/);
+    assert.deepEqual(await buttons.allTextContents(), [
+      'film', 'manual', 'featured', 'fauna', long + ' · ' + 'a'.repeat(60) + suffix(long),
+      'Street Photography · Street-Photography', 'Street-Photography · Street-Photography' + suffix('Street-Photography'),
+      'Trip 2 · Trip-2', 'Trip 10 · Trip-10', '東京 · gallery' + suffix('東京'),
+    ]);
+    assert.equal(await page.locator('#publishing').inputValue(), '');
+    assert.deepEqual(await names(), ['missing.jpg', '10.png', '2.png']);
+    assert.equal(await live(), 2);
+    assert.equal(await preview.locator('.urban img').count(), 2);
+    assert.deepEqual(JSON.parse(await download(page, null)), expected);
+    await buttons.nth(2).press('Enter');
+    assert.equal(await live(), 1);
+    await page.locator('#covers .cover').press('Enter');
+    expected.galleries.push({ id: 'featured', cover: '2.png' });
+    await buttons.first().press('Enter');
+    assert.equal(await page.locator('#covers canvas').count(), 2);
+    await page.locator('#covers .point.saved').press('Enter');
+    assert.equal(await page.locator('#focusY').inputValue(), '75');
+    assert.ok(await page.locator('#focusImages').isVisible());
+    await page.locator('#cancelPoint').press('Enter');
+    assert.deepEqual(JSON.parse(await download(page, null)), expected);
+
+    // Drop API readers return batches, including a final empty batch.
+    const drop = async (count, folder = 'Wildlife') => {
+      await page.evaluate(([count, folder, bytes]) => {
+        const dir = (name, children) => ({
+          name, isDirectory: true,
+          createReader: () => ({ readEntries: done => done(children.splice(0, 100)) }),
+        });
+        const files = Array.from({ length: count }, (_, i) => ({
+          name: i + '.png', isFile: true,
+          file(done) { done(new File([new Uint8Array(bytes)], this.name, { type: 'image/png' })); },
+        }));
+        const root = dir('Photos', [dir('about', files), dir(folder, [...files, dir('nested', files)])]);
+        const event = new Event('drop', { cancelable: true });
+        Object.defineProperty(event, 'dataTransfer', { value: { items: [{ webkitGetAsEntry: () => root }] } });
+        document.querySelector('#folderDrop').dispatchEvent(event);
+      }, [count, folder, [...image.buffer]]);
+      await page.locator('#cancelFolder').waitFor({ state: 'hidden' });
+    };
+    await drop(0);
+    assert.match(await status.textContent(), /unchanged/);
+    await drop(2501);
+    assert.match(await status.textContent(), /2,500/);
+    await page.evaluate(() => Object.defineProperty(crypto.subtle, 'digest', {
+      value: () => Promise.reject(), configurable: true,
+    }));
+    await drop(1, 'Street-Photography');
+    assert.match(await status.textContent(), /IDs could not be verified/);
+    await page.evaluate(() => delete crypto.subtle.digest);
+    assert.equal(await live(), 2);
+    await drop(101);
+    assert.deepEqual(await buttons.allTextContents(), ['film', 'manual', 'featured', 'Wildlife']);
+    assert.deepEqual(await names(), Array.from({ length: 101 }, (_, i) => i + '.png'));
+    assert.equal(await live(), 101);
+    assert.deepEqual(JSON.parse(await download(page, null)), expected);
+    await page.locator('#earlier').press('Enter');
+    expected.galleries.splice(2, 0, { id: 'Wildlife' });
+    assert.deepEqual(JSON.parse(await download(page, null)), expected);
+    await page.locator('#reset').press('Enter');
+    assert.equal(await live(), 0);
+    assert.equal(await buttons.count(), 0);
+    assert.deepEqual(JSON.parse(await download(page, null)), protectedFile);
+    assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
+async function checkFolderEdits(page, load) {
+  const preview = await load();
+  await step(page, 'galleries');
+  const original = { protectOriginals: 'unmarked', useGalleryOrder: true, galleries: [{ id: 'film' }] };
+  const image = await makePhoto(page)('red', 24, 12);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'local-galleries-'));
+  const gallery = name => page.locator('#galleryList button').filter({ hasText: name });
+  const scan = async () => {
+    await page.locator('#photoFolder').setInputFiles(root);
+    await page.locator('#covers canvas').waitFor();
+    await gallery('urban').press('Enter');
+  };
+  try {
+    for (const id of ['featured', 'urban']) {
+      await fs.mkdir(path.join(root, id));
+      await fs.writeFile(path.join(root, id, image.name), image.buffer);
+    }
+    await importSettings(page, original);
+    await page.getByText(/Imported appearance/).waitFor();
+    await scan();
+    await step(page, 'style');
+    await page.locator('#template').selectOption('Still waters');
+    assert.equal((await inspect(preview)).layout, 'urban');
+    await page.locator('#applyTemplate').press('Enter');
+    assert.equal((await inspect(preview)).layout, 'urban');
+    assert.deepEqual(JSON.parse(await download(page, null)), {
+      ...original, typography: 'gallery', theme: 'ocean', gallerySpacing: 28, cornerRadius: 0,
+      galleries: [{ id: 'film', layout: 'landscape' }],
+    });
+    await page.locator('#undoTemplate').press('Enter');
+    await step(page, 'galleries');
+
+    // Removing the last edit while a template is active leaves only its
+    // layout. Undo must return this gallery to preview-only status.
+    for (const [choose, clear] of [
+      ['#covers .cover', '#clearCover'], ['#usePhotoOrder', '#clearPhotoOrder'],
+    ]) {
+      await page.locator(choose).press('Enter');
+      await step(page, 'style');
+      await page.locator('#template').selectOption('Still waters');
+      await page.locator('#applyTemplate').press('Enter');
+      assert.equal((await inspect(preview)).layout, 'landscape');
+      await step(page, 'galleries');
+      await page.locator(clear).press('Enter');
+      await step(page, 'style');
+      await page.locator('#undoTemplate').press('Enter');
+      assert.deepEqual(JSON.parse(await download(page, null)), original);
+      await page.locator('#template').selectOption('Field notes');
+      assert.equal((await inspect(preview)).layout, 'urban');
+      await step(page, 'galleries');
+    }
+
+    await page.locator('#layout').selectOption('people');
+    await step(page, 'style');
+    await page.locator('#samples').press('Enter');
+    await step(page, 'galleries');
+    assert.equal(await gallery('urban').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#layout').inputValue(), 'people');
+    assert.equal(await page.locator('#covers canvas').count(), 0);
+    await page.locator('#layout').selectOption('');
+    assert.deepEqual(JSON.parse(await download(page, null)), original);
+
+    await importSettings(page, original);
+    await page.getByText(/Imported appearance/).waitFor();
+    await scan();
+    await gallery('film').press('Enter');
+    await page.locator('#forget').press('Enter');
+    assert.equal(await page.locator('#useGalleryOrder').isChecked(), false);
+    const protection = { protectOriginals: 'unmarked' };
+    assert.deepEqual(JSON.parse(await download(page, null)), protection);
+
+    await gallery('urban').press('Enter');
+    await page.locator('#covers .cover').press('Enter');
+    assert.deepEqual(JSON.parse(await download(page, null)), {
+      ...protection, galleries: [{ id: 'urban', cover: image.name }],
+    });
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
 async function checkOrganiser(browser, page, load) {
   const preview = await load();
   await step(page, 'galleries');
@@ -551,6 +754,10 @@ async function checkOrganiser(browser, page, load) {
   await page.locator('#galleryList button').first().click();
   await page.locator('#clearPhotoOrder').click();
   delete expected.galleries[0].photoOrder;
+  assert.deepEqual(await names(), ['black.png', 'cover.png']);
+  await step(page, 'style');
+  await page.locator('#samples').click();
+  await step(page, 'galleries');
   assert.deepEqual(await names(), []);
   assert.deepEqual(JSON.parse(await download(page, null)), expected);
   await page.locator('#missingPoints button').click();
@@ -868,6 +1075,8 @@ async function check(browser, screenshots) {
   await renderer(browser, exported, desktop, mobile, null, setup);
   await checkWatermark(browser, page, load);
   await checkImportedPoints(page, load);
+  await checkFolders(page, load);
+  await checkFolderEdits(page, load);
   await checkOrganiser(browser, page, load);
   await checkTemplates(browser, page, load);
   await page.addInitScript(() => Object.defineProperty(window, 'localStorage', {

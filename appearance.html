@@ -11,6 +11,7 @@
   <script defer src="customiser/templates.js"></script>
   <script defer src="customiser/preview.js"></script>
   <script defer src="customiser/studio.js"></script>
+  <script defer src="customiser/folders.js"></script>
   <script defer src="customiser/organiser.js"></script>
 </head>
 <body>
@@ -86,6 +87,15 @@
           <p>Use these exact folder names inside Photos. Preview shows the first selection unless you’re editing a gallery below.</p>
         </fieldset>
         <h3>Gallery settings · appearance.json</h3>
+        <div id="folderDrop" class="hint">
+          <button id="chooseFolder" aria-describedby="folderHelp" hidden>Choose Photos folder</button>
+          <input id="photoFolder" type="file" webkitdirectory multiple hidden>
+          <p id="folderHelp">Drop your Photos folder here. Use the parent folder, like <code>Photos/Wildlife/fox.jpg</code>.
+            This replaces local photo previews and uses automatic gallery IDs. Only edits go into your settings.
+            For custom IDs or if folders aren’t supported, add links and choose photos below.</p>
+          <p id="folderStatus" role="status"></p>
+          <button id="cancelFolder" hidden>Cancel folder import</button>
+        </div>
         <details id="organiser">
           <summary>Organise galleries</summary>
           <p>Copy a gallery link from your site map, or type its ID. Add only galleries you want to change. This list can’t publish or hide anything.</p>
@@ -104,7 +114,7 @@
               <button id="forget">Remove</button>
             </div>
             <label class="sample"><input type="checkbox" id="useGalleryOrder"> Show these galleries first</label>
-            <p>Moving a gallery turns this on. The first published gallery becomes Home by default, or the first card on a multi-gallery covers page. Others follow in their usual order. Remove clears just that gallery’s choices.</p>
+            <p>Moving a gallery or turning this on saves the whole list. The first published gallery becomes Home by default, or the first card on a multi-gallery covers page. Others follow in their usual order. Remove clears just that gallery’s choices and previews.</p>
             <h3 id="editing"></h3>
             <label class="position" for="layout">Layout
               <select id="layout"><option value="">Site default</option></select>
@@ -151,7 +161,8 @@
             <button id="undoTemplate" disabled>Undo template</button>
           </div>
           <p>Apply replaces typography, theme, gallery spacing and photo corners.
-            Only organised galleries using Site default get a new layout.
+            Only saved galleries using Site default get a new layout.
+            To include a folder preview, add its ID in Galleries.
             Your own layouts and branding stay in place.</p>
         </section>
         <h3 id="font-label">Typography</h3>
