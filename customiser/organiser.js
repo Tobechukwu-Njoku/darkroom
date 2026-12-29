@@ -23,8 +23,17 @@ function openOrganiser() {
   clearGalleryPreviews();
   entries = (settings.galleries ?? []).slice();
   explicit = new Set(entries);
+  appendTextGalleries();
   byId('organiser').open = Boolean(entries.length);
   selectGallery(entries[0], true);
+}
+
+function appendTextGalleries() {
+  const seen = new Set(entries.map(entry => entry.id));
+  for (const { gallery } of settings.photoText ?? []) {
+    if (!seen.has(gallery)) entries.push({ id: gallery });
+    seen.add(gallery);
+  }
 }
 
 function showFolder(found) {
@@ -34,6 +43,7 @@ function showFolder(found) {
   for (const id of found.keys()) {
     if (!saved.has(id)) entries.push({ id });
   }
+  appendTextGalleries();
   byId('organiser').open = true;
   byId('samples').hidden = false;
   selectGallery(entries.find(entry => entry.id === activeGallery?.id && found.has(entry.id)) ??
@@ -95,7 +105,7 @@ function selectGallery(gallery, reload = false) {
   showImages();
 }
 
-byId('addGallery').onclick = () => {
+function openGallery(forText) {
   // Read only the route. Never fetch the link or save the site address.
   const value = galleryInput.value.trim();
   const id = value.match(/^(?:https?:\/\/[^/?#]+\/|\/)?([a-z0-9_-]+)\/?(?:[?#].*)?$/i)?.[1];
@@ -107,11 +117,18 @@ byId('addGallery').onclick = () => {
   const existing = entries.find(entry => entry.id === id);
   const gallery = existing ?? { id };
   if (!existing) entries.push(gallery);
-  explicit.add(gallery);
   selectGallery(gallery);
+  if (forText) {
+    // As with a folder preview, text alone must never assign a gallery rank.
+    byId('chooseCovers').focus();
+    return;
+  }
+  explicit.add(gallery);
   saveGallery();
   galleryInput.focus();
-};
+}
+byId('addGallery').onclick = () => openGallery(false);
+byId('textGallery').onclick = () => openGallery(true);
 galleryInput.onkeydown = event => {
   if (event.key === 'Enter') byId('addGallery').click();
 };
@@ -130,6 +147,10 @@ byId('earlier').onclick = () => move(-1);
 byId('later').onclick = () => move(1);
 byId('forget').onclick = () => {
   cancelFolder();
+  if (settings.photoText?.some(entry => entry.gallery === activeGallery.id)) {
+    settings.photoText = settings.photoText.filter(entry => entry.gallery !== activeGallery.id);
+    if (!settings.photoText.length) delete settings.photoText;
+  }
   previews.delete(activeGallery.id);
   explicit.delete(activeGallery);
   const index = entries.indexOf(activeGallery);
@@ -271,6 +292,7 @@ function pointButton(photo, list, index) {
 function showCovers() {
   // A pending file selection or import may finish while the dialog is open.
   focal.close();
+  captionEditor.close();
   covers.replaceChildren();
   if (!activeGallery) return photos;
   const chosen = activeGallery.cover;
@@ -344,11 +366,15 @@ function showCovers() {
       control.onclick = () => movePhoto(index, target);
       row.append(control);
     }
-    row.append(pointButton(photo, covers, index));
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    actions.append(textButton(photo, covers, index), pointButton(photo, covers, index));
+    row.append(actions);
     covers.append(row);
   }
   // Never fold names from focal points into an explicit photo order.
   const listed = new Set(sequence.map(photo => photo.name));
+  showMissingText(listed);
   const others = Object.keys(activeGallery.focalPoints ?? {}).filter(name => !listed.has(name));
   missing.hidden = !others.length;
   missing.querySelector('.actions').replaceChildren(

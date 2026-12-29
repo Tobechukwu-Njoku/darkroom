@@ -79,6 +79,14 @@ async function renderer(browser, json, desktop, mobile, copies, setup) {
       const dir = path.join(cwd, 'photos/featured');
       await fs.mkdir(dir, { recursive: true });
       await fs.writeFile(path.join(dir, 'black.png'), copies.photo.buffer);
+      if (copies.manualText) {
+        env.GALLERIES = 'featured,urban,film';
+        for (const id of ['film', 'urban']) {
+          const folder = path.join(cwd, 'photos', id);
+          await fs.mkdir(folder);
+          await fs.writeFile(path.join(folder, 'black.png'), copies.photo.buffer);
+        }
+      }
       if (copies.cover) {
         env.GALLERIES = 'people,featured';
         await fs.writeFile(path.join(dir, 'cover.png'), copies.cover.buffer);
@@ -103,6 +111,10 @@ async function renderer(browser, json, desktop, mobile, copies, setup) {
           await page.goto(base);
           const tiles = page.locator('.roll .ph img');
           assert.equal(await tiles.count(), 2);
+          const [text] = JSON.parse(json).photoText;
+          assert.equal(await tiles.last().getAttribute('alt'), text.alt);
+          assert.equal(await page.locator('.roll figcaption').textContent(), text.caption);
+          assert.ok((await page.locator('.shot').last().textContent()).includes(text.description));
           for (const selector of ['.roll .ph img', '.shot picture img']) {
             assert.deepEqual(await page.locator(selector).evaluateAll(images =>
               images.map(image => new URL(image.src).pathname.split('/').pop())), ['cover.png', 'black.png']);
@@ -138,11 +150,11 @@ async function renderer(browser, json, desktop, mobile, copies, setup) {
   }
 }
 
-async function checkProtectedCopy(browser, base, { cover, png }) {
+async function checkProtectedCopy(browser, base, { cover, png, manualText }) {
   const page = await browser.newPage();
   // Protected originals return 404 until a display WebP is ready.
-  async function ready(filename) {
-    const url = base + '/images/featured/' + filename + '?original';
+  async function ready(filename, gallery = 'featured') {
+    const url = base + '/images/' + gallery + '/' + filename + '?original';
     let response = await page.request.get(url);
     for (let attempt = 0; response.status() === 404 && attempt < 120; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 250));
@@ -154,6 +166,15 @@ async function checkProtectedCopy(browser, base, { cover, png }) {
   }
   if (cover) await ready('cover.png');
   const response = await ready('black.png');
+  if (manualText) {
+    await ready('black.png', 'film');
+    await ready('black.png', 'urban');
+    await page.goto(base + '/sitemap');
+    assert.deepEqual(await page.locator('.cover').evaluateAll(links =>
+      links.map(link => link.getAttribute('href'))), ['/film', '/featured', '/urban']);
+    await page.goto(base + '/urban');
+    assert.equal(await page.locator('figcaption').textContent(), manualText.caption);
+  }
   const [inside, outside, corner] = await page.evaluate(async src => {
     const image = new Image();
     image.src = src;
@@ -652,6 +673,122 @@ async function checkFolderEdits(page, load) {
   }
 }
 
+async function checkManualPhotoText(browser, page, load) {
+  await load();
+  await step(page, 'galleries');
+  const initial = { protectOriginals: 'unmarked', useGalleryOrder: true, galleries: [{ id: 'film' }] };
+  await importSettings(page, initial);
+  await page.getByText(/Imported appearance/).waitFor();
+  const input = page.locator('#galleryId');
+  await input.fill('https://photos.example/urban');
+  await page.locator('#textGallery').press('Enter');
+  assert.ok(await page.locator('#chooseCovers:focus').count());
+  const photo = await makePhoto(page)('black', 600, 400);
+  const manualText = { gallery: 'urban', file: photo.name, caption: 'City lights' };
+  const [picker] = await Promise.all([
+    page.waitForEvent('filechooser'), page.locator('#chooseCovers').press('Enter'),
+  ]);
+  await picker.setFiles(photo);
+  await page.locator('#covers .editText').press('Enter');
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill(manualText.caption);
+  await page.locator('#applyText').press('Enter');
+  const expected = { ...initial, photoText: [manualText] };
+  const json = await download(page, null);
+  assert.deepEqual(JSON.parse(json), expected);
+  await importSettings(page, JSON.parse(json));
+  await page.getByText(/Imported appearance/).waitFor();
+  await page.locator('#galleryList button').filter({ hasText: 'urban' }).press('Space');
+  await page.locator('#missingText button').press('Enter');
+  assert.equal(await page.getByRole('textbox', { name: 'Title', exact: true }).inputValue(), manualText.caption);
+  await page.locator('#applyText').press('Enter');
+  const reopened = await download(page, null);
+  assert.deepEqual(JSON.parse(reopened), expected);
+  await renderer(browser, reopened, null, null, { photo, manualText });
+
+  // Explicit Add still promotes a text-only preview to the saved gallery order.
+  await input.fill('urban');
+  await page.locator('#addGallery').press('Enter');
+  assert.deepEqual(JSON.parse(await download(page, null)), {
+    ...expected, galleries: [{ id: 'film' }, { id: 'urban' }],
+  });
+}
+
+async function checkPhotoText(page, load) {
+  const preview = await load();
+  await step(page, 'galleries');
+  const initial = { protectOriginals: 'unmarked', useGalleryOrder: true, galleries: [{ id: 'film' }] };
+  await importSettings(page, initial);
+  await page.getByText(/Imported appearance/).waitFor();
+  const photo = await makePhoto(page)('red', 30, 20);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-text-'));
+  const file = '雪 #1.png';
+  const gallery = id => page.locator('#galleryList button').filter({ hasText: id });
+  const open = () => page.locator('#covers .editText').press('Enter');
+  const apply = () => page.locator('#applyText').press('Space');
+  const title = page.getByRole('textbox', { name: 'Title', exact: true });
+  const clear = page.getByRole('checkbox', { name: 'Description', exact: true });
+  try {
+    for (const id of ['featured', 'urban']) {
+      await fs.mkdir(path.join(root, id));
+      await fs.writeFile(path.join(root, id, file), photo.buffer);
+    }
+    await page.locator('#photoFolder').setInputFiles(root);
+    await gallery('urban').press('Enter');
+    await open();
+    await title.fill('Discard me');
+    await page.keyboard.press('Escape');
+    assert.deepEqual(JSON.parse(await download(page, null)), initial);
+    await open();
+    await title.fill('雪'.repeat(6000));
+    await apply();
+    assert.match(await page.locator('#captionError').textContent(), /16 KiB/);
+    const caption = '<img src=x> "Snow" & ice';
+    await title.fill(caption);
+    await clear.press('Space');
+    assert.equal(await page.locator('#captionPreview img').count(), 0);
+    await apply();
+    assert.ok(await page.locator('#covers .editText.saved:focus').count());
+    assert.equal(await preview.locator('figcaption').textContent(), caption);
+    await gallery('featured').press('Space');
+    assert.equal(await preview.locator('figcaption').count(), 0);
+    await open();
+    assert.equal(await title.inputValue(), '');
+    await page.getByRole('textbox', { name: /Alt text/ }).fill('Snow on a branch');
+    await apply();
+    const expected = { ...initial, photoText: [
+      { gallery: 'urban', file, caption, description: '' },
+      { gallery: 'featured', file, alt: 'Snow on a branch' },
+    ] };
+    const json = await download(page, null);
+    assert.deepEqual(JSON.parse(json), expected);
+    await step(page, 'export');
+    assert.equal(await page.locator('#reviewText li').count(), 2);
+    await step(page, 'galleries');
+    await importSettings(page, JSON.parse(json));
+    await page.getByText(/Imported appearance/).waitFor();
+    await gallery('urban').press('Enter');
+    await page.locator('#missingText button').press('Enter');
+    assert.equal(await title.inputValue(), caption);
+    assert.ok(await clear.isChecked());
+    await clear.press('Space');
+    await apply();
+    delete expected.photoText[0].description;
+    assert.deepEqual(JSON.parse(await download(page, null)), expected);
+    await page.locator('#pictures').setInputFiles({ ...photo, name: file });
+    await page.locator('#covers canvas').waitFor();
+    await open();
+    await page.getByRole('checkbox', { name: 'Title', exact: true }).press('Space');
+    await apply();
+    expected.photoText.shift();
+    assert.deepEqual(JSON.parse(await download(page, null)), expected);
+    await gallery('featured').press('Enter');
+    await page.locator('#forget').press('Enter');
+    assert.deepEqual(JSON.parse(await download(page, null)), initial);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
 async function checkOrganiser(browser, page, load) {
   const preview = await load();
   await step(page, 'galleries');
@@ -696,6 +833,16 @@ async function checkOrganiser(browser, page, load) {
     galleries: [{ id: 'featured', layout: 'film', cover: 'black.png' }, { id: 'people' }] };
   assert.deepEqual(JSON.parse(await download(page, null)), expected);
   await checkFocalPoints(page, expected);
+  const text = { gallery: 'featured', file: 'black.png', caption: 'Night & <sky>',
+    description: 'Moon over the hill', alt: 'A silver crescent above a hill' };
+  await rows.first().locator('.editText').tap();
+  for (const [field, label] of [['caption', 'Title'], ['description', 'Description'], ['alt', 'Alt text for screen readers']]) {
+    await page.getByRole('textbox', { name: label, exact: true }).fill(text[field]);
+  }
+  assert.ok(await page.locator('#captionEditor').evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
+  await page.locator('#applyText').tap();
+  assert.equal(await preview.locator('.ph img').first().getAttribute('alt'), text.alt);
+  expected.photoText = [text];
   const names = () => rows.locator('.cover span').allTextContents();
   const ratios = () => preview.locator('.strip .ph').evaluateAll(tiles =>
     tiles.map(tile => Number(tile.style.getPropertyValue('--r'))));
@@ -766,6 +913,12 @@ async function checkOrganiser(browser, page, load) {
   delete expected.galleries[0].focalPoints;
   assert.deepEqual(JSON.parse(await download(page, null)), expected);
   for (const invalid of [
+    '{"photoText":[["film","a.jpg","Title","Description","Alt"]]}',
+    '{"photoText":[{"gallery":"film","file":"../a.jpg","alt":"x"}]}',
+    '{"photoText":[{"gallery":"film","file":"a.jpg","alt":null}]}',
+    '{"photoText":[{"gallery":"film","file":"a.jpg","alt":"x","alt":"y"}]}',
+    '{"photoText":[{"gallery":"film","file":"a.jpg","alt":"x"},{"gallery":"film","file":"a.jpg","alt":"y"}]}',
+    '{"photoText":[{"gallery":"film","file":"a.jpg","caption":"\\ud800"}]}',
     '{"galleries":[{"id":"film","id":"urban"}]}',
     '{"galleries":[{"id":"featured","cover":"../private.jpg"}]}',
     '{"galleries":[{"id":"featured","photoOrder":["../private.jpg"]}]}',
@@ -1077,6 +1230,8 @@ async function check(browser, screenshots) {
   await checkImportedPoints(page, load);
   await checkFolders(page, load);
   await checkFolderEdits(page, load);
+  await checkManualPhotoText(browser, page, load);
+  await checkPhotoText(page, load);
   await checkOrganiser(browser, page, load);
   await checkTemplates(browser, page, load);
   await page.addInitScript(() => Object.defineProperty(window, 'localStorage', {

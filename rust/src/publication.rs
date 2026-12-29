@@ -148,7 +148,7 @@ fn inspect(app_root: &Path) -> io::Result<(Report, Vec<Vec<String>>)> {
             (
                 delivery(cfg, &mut report)?,
                 cfg.show_photo_captions,
-                Some(Descriptions::new(content)),
+                Some(Descriptions::new(content, &cfg.appearance.photo_text)),
             )
         }
         Err(error) => {

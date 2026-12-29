@@ -102,6 +102,85 @@ struct Settings {
     protect_originals: Option<Protection>,
     galleries: Vec<GallerySettings>,
     use_gallery_order: bool,
+    photo_text: Vec<PhotoTextObject>,
+}
+
+// Derived structs also accept positional arrays. Require explicit field names
+// for public text and pass the map directly to Serde so it sees duplicate keys.
+struct PhotoTextObject(PhotoText);
+
+impl<'de> Deserialize<'de> for PhotoTextObject {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+        struct Object;
+        impl<'de> Visitor<'de> for Object {
+            type Value = PhotoTextObject;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a photo text object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                PhotoText::deserialize(MapAccessDeserializer::new(map)).map(PhotoTextObject)
+            }
+        }
+        d.deserialize_map(Object)
+    }
+}
+
+// Keep this separate from gallery ranks. Adding text must never move a gallery.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PhotoText {
+    pub gallery: String,
+    pub file: String,
+    #[serde(default, deserialize_with = "present")]
+    caption: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    pub description: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    alt: Option<String>,
+}
+
+impl PhotoText {
+    fn fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("caption", &self.caption),
+            ("description", &self.description),
+            ("alt", &self.alt),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value.as_deref()?)))
+    }
+
+    pub fn apply(&self, tile: &mut serde_json::Value) {
+        for (key, value) in self.fields() {
+            tile[key] = value.into();
+        }
+    }
+}
+
+pub(crate) type PhotoTexts = HashMap<String, HashMap<String, PhotoText>>;
+
+fn photo_text(entries: Vec<PhotoTextObject>) -> io::Result<PhotoTexts> {
+    let mut result = PhotoTexts::new();
+    for PhotoTextObject(entry) in entries {
+        photo_name(&entry.file)?;
+        if !valid_gallery_id(&entry.gallery)
+            || entry.fields().next().is_none()
+            || entry
+                .fields()
+                .any(|(_, value)| value.chars().any(|c| c.is_control() && c != '\n'))
+            || result
+                .entry(entry.gallery.clone())
+                .or_default()
+                .insert(entry.file.clone(), entry)
+                .is_some()
+        {
+            return Err(invalid("invalid or duplicate photo text"));
+        }
+    }
+    Ok(result)
 }
 
 #[derive(Deserialize)]
@@ -163,17 +242,19 @@ fn focal_points<'de, D: Deserializer<'de>>(d: D) -> Result<HashMap<String, [u8; 
     d.deserialize_map(Points)
 }
 
+fn valid_gallery_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        && !crate::content::reserved_gallery_id(id)
+}
+
 fn galleries(entries: Vec<GallerySettings>) -> io::Result<HashMap<String, Gallery>> {
     let mut choices = HashMap::new();
     for (rank, entry) in entries.into_iter().enumerate() {
         let id = &entry.id;
-        if id.is_empty()
-            || !id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-            || crate::content::reserved_gallery_id(id)
-            || choices.contains_key(id)
-        {
+        if !valid_gallery_id(id) || choices.contains_key(id) {
             return Err(invalid("use each gallery ID from the site map only once"));
         }
         if let Some(layout) = entry.layout.as_deref()
@@ -294,6 +375,7 @@ pub(crate) struct Appearance {
     watermark: Option<Arc<Watermark>>,
     pub galleries: HashMap<String, Gallery>,
     pub use_gallery_order: bool,
+    pub photo_text: PhotoTexts,
 }
 
 fn invalid(reason: &str) -> io::Error {
@@ -388,6 +470,7 @@ impl Appearance {
             watermark: None,
             galleries: HashMap::new(),
             use_gallery_order: false,
+            photo_text: PhotoTexts::new(),
         }
     }
 
@@ -455,6 +538,7 @@ impl Appearance {
             ))
         })?;
         self.galleries = galleries(file.galleries)?;
+        self.photo_text = photo_text(file.photo_text)?;
         self.use_gallery_order = file.use_gallery_order;
         if let Some(name) = file.typography {
             self.typography
@@ -693,6 +777,15 @@ mod tests {
             r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":[0,1,2]}}]}"#,
             r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":["10%",90]}}]}"#,
             r#"{"galleries":[{"id":"film","src":"private"}]}"#,
+            r#"{"photoText":null}"#,
+            r#"{"photoText":[["film","a.jpg","Title","Description","Alt"]]}"#,
+            r#"{"photoText":[{"gallery":"about","file":"a.jpg","alt":"private"}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"../private.jpg","alt":"a"}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg"}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg","caption":null}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg","alt":"a","alt":"b"}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg","description":"\u0000"}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg","alt":"a"},{"gallery":"film","file":"a.jpg","alt":"b"}]}"#,
         ] {
             let mut style = Appearance::from_env(&env);
             let error = style.merge(json.as_bytes()).expect_err(json);
