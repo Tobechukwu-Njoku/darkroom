@@ -158,10 +158,10 @@ fn an_inaccessible_config_directory_stops_startup() {
     let out = out.expect("the binary runs");
     let stderr = String::from_utf8(out.stderr).expect("utf-8 stderr");
     assert_eq!(out.status.code(), Some(1), "{stderr}");
-    assert!(
-        stderr.contains(&format!("cannot read {}", override_path.display())),
-        "{stderr}"
-    );
+    assert!(stderr.contains("cannot read content.json"), "{stderr}");
+    assert!(stderr.contains("Path 03: Config → /config"), "{stderr}");
+    assert!(stderr.contains("app user"), "{stderr}");
+    assert!(!stderr.contains(&config.display().to_string()));
     assert!(stderr.contains("Permission denied"), "{stderr}");
 }
 
@@ -177,9 +177,7 @@ fn a_missing_override_is_optional_but_a_dangling_symlink_fails_startup() {
     let dangling = capture(&mut startup_command(dir.path(), "check"));
     assert_eq!(dangling.code, Some(1), "{}", dangling.stderr);
     assert!(
-        dangling
-            .stderr
-            .contains(&format!("cannot read {}", path.display())),
+        dangling.stderr.contains("cannot read content.json"),
         "{}",
         dangling.stderr
     );
@@ -257,6 +255,7 @@ fn startup_accepts_numeric_smtp_ports_and_rejects_invalid_settings() {
     }
     for value in ["invalid", "587.5", "65536"] {
         let out = capture(startup_command(dir.path(), "check").env("SMTP_PORT", value));
+        assert!(out.stderr.contains("465 with SMTP_SECURE=true"));
         assert_eq!(out.code, Some(1), "{value}: {}", out.stderr);
         assert!(
             out.stderr
@@ -353,6 +352,16 @@ fn check_counts_final_categories() {
         "{}",
         fallback.stderr
     );
+
+    let empty_film = capture(
+        startup_command(dir.path(), "check")
+            .env("GALLERIES", "film")
+            .env("SHOW_PLACEHOLDERS", "false"),
+    );
+    assert_eq!(empty_film.code, Some(0));
+    assert!(empty_film.stderr.contains("enabled IDs in GALLERIES"));
+    assert!(empty_film.stderr.contains("Unraid Path 01 → /photos"));
+    assert!(!empty_film.stderr.contains("featured"));
 
     let film = dir.path().join("no-photos/film");
     std::fs::create_dir_all(&film).expect("create film directory");
@@ -626,7 +635,45 @@ fn galleries_naming_nothing_known_still_renders() {
     );
 }
 
-/// The same two items over a real listener, which is what items 13 and 16 ask for.
+#[test]
+fn check_explains_how_to_keep_originals_protected() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut check = startup_command(dir.path(), "check");
+    check.env("PROTECT_ORIGINALS", " Unmarked ");
+    assert_eq!(capture(&mut check).code, Some(0));
+    let file = dir.path().join("appearance.json");
+    std::fs::write(&file, r#"{"protectOriginals":"unmarkd"}"#)?;
+    assert_eq!(capture(&mut check).code, Some(1));
+    std::fs::write(&file, r#"{"protectOriginals":"unmarked"}"#)?;
+    check.env("PROTECT_ORIGINALS", "inherit");
+    assert_eq!(capture(&mut check).code, Some(0));
+    check.env("PROTECT_ORIGINALS", "unmarkd");
+    assert_eq!(capture(&mut check).code, Some(1));
+    check.env("PROTECT_ORIGINALS", "true");
+    let missing = capture(&mut check);
+    assert_eq!(missing.code, Some(1));
+    assert!(missing.stderr.contains("Path 03: Config → /config"));
+    assert!(missing.stderr.contains("requires watermark.png"));
+    assert!(!missing.stderr.contains(&dir.path().display().to_string()));
+    let mark = dir.path().join("watermark.png");
+    std::fs::write(&mark, b"private-pixels")?;
+    let broken = capture(&mut check);
+    assert_eq!(broken.code, Some(1));
+    assert!(broken.stderr.contains("static PNG"));
+    assert!(broken.stderr.contains("Resize"));
+    assert!(broken.stderr.contains("16 MiB decoded"));
+    assert!(!broken.stderr.contains("private-pixels"));
+    check.env("PROTECT_ORIGINALS", "unmarked");
+    assert_eq!(capture(&mut check).code, Some(1));
+    check.env("PROTECT_ORIGINALS", "true");
+    std::fs::write(mark, include_bytes!("../../assets/icon.png"))?;
+    let ready = capture(&mut check);
+    assert_eq!(ready.code, Some(0), "{}", ready.stderr);
+    assert_eq!(ready.warnings(), [] as [&str; 0]);
+    assert!(ready.stderr.contains("configuration is usable"));
+    Ok(())
+}
+
 #[test]
 fn check_rejects_invalid_appearance_but_a_bad_logo_only_warns() -> std::io::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -635,6 +682,7 @@ fn check_rejects_invalid_appearance_but_a_bad_logo_only_warns() -> std::io::Resu
     let bad = capture(&mut startup_command(dir.path(), "check"));
     assert_eq!(bad.code, Some(1));
     assert!(bad.stderr.contains("appearance.json"));
+    assert!(bad.stderr.contains("classic, auto, ocean, forest or ember"));
     assert!(!bad.stderr.contains("private-value"));
     std::fs::write(&file, r#"{"theme":"ember"}"#)?;
     std::fs::write(dir.path().join("logo.png"), b"not a logo")?;
@@ -657,6 +705,60 @@ fn the_served_page_shows_the_same_model() {
     check_served_page(true, "", &["cormorant-garamond", "InterVariable"]);
 }
 
+fn server_command(root: &Path, configured: bool) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_darkroom"));
+    command.env_clear();
+    if configured {
+        let photos = root.join("private-photos");
+        std::fs::create_dir(&photos).expect("photos folder");
+        command
+            .env("PHOTOS_DIR", photos)
+            .env("GMAIL_USER", "private-sender@example.org")
+            .env("CONTACT_TO", "private-recipient@example.org")
+            .env("GMAIL_APP_PASSWORD", "private-placeholder");
+    } else {
+        let parent = root.join("private-parent");
+        std::fs::write(&parent, b"not a directory").expect("non-directory parent");
+        command
+            .env("PHOTOS_DIR", parent.join("private-photos"))
+            .env("GALLERIES", "private-gallery");
+    }
+    command
+        .env("SITE_NAME", "private-name")
+        .env("CONFIG_DIR", root)
+        .current_dir(root);
+    command
+}
+
+fn check_startup_log(log: &str, root: &Path, configured: bool) {
+    let expected = option_env!("DARKROOM_BUILD_INFO")
+        .filter(|info| !info.is_empty())
+        .unwrap_or("version=local revision=unknown build-date=unknown");
+    assert_eq!(
+        log.matches(&format!("Darkroom {expected}")).count(),
+        1,
+        "{log}"
+    );
+    assert!(
+        log.contains("Supports gallery layouts, photo captions, watermarks and publication checks")
+    );
+    assert!(!log.contains("private-"));
+    assert!(!log.contains(&root.display().to_string()));
+    if configured {
+        assert!(log.contains("contact form is configured"), "{log}");
+        assert!(!log.contains(" WARN"), "{log}");
+    } else {
+        assert!(log.contains("Path 01: Photos → /photos"), "{log}");
+        assert!(log.contains("cannot inspect PHOTOS_DIR"), "{log}");
+        assert!(
+            log.contains("Polling instead. Check the folder mapping"),
+            "{log}"
+        );
+        assert!(log.contains("contact form is OFF"), "{log}");
+        assert!(log.contains("GMAIL_APP_PASSWORD"), "{log}");
+    }
+}
+
 fn check_served_page(early: bool, preset: &str, fonts: &[&str]) {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("content.json"), r#"{"slogan":"served"}"#).expect("write");
@@ -666,31 +768,30 @@ fn check_served_page(early: bool, preset: &str, fonts: &[&str]) {
     )
     .expect("appearance file");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_darkroom"))
-        .env_clear()
-        .env("CONFIG_DIR", dir.path())
-        .env("PHOTOS_DIR", dir.path().join("no-photos"))
-        .env("GALLERIES", "nope")
+    // Exercise both clean startup and recoverable warnings with the existing listeners.
+    let mut child = server_command(dir.path(), early)
+        .env("DARKROOM_BUILD_INFO", "private-runtime-override")
         .env("EARLY_HINTS", early.to_string())
         .env("TYPOGRAPHY", preset)
         // Port 0 lets the kernel pick, and the startup line reports which.
         .env("PORT", "0")
         .env("NO_COLOR", "1")
-        .current_dir(dir.path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("the binary runs");
 
+    let mut log = String::new();
     let port = {
         let stderr = child.stderr.take().expect("stderr");
         let mut reader = BufReader::new(stderr);
         let mut port = None;
-        for _ in 0..10 {
+        for _ in 0..12 {
             let mut line = String::new();
             if reader.read_line(&mut line).unwrap_or(0) == 0 {
                 break;
             }
+            log.push_str(&line);
             if let Some(at) = line.find("listening on http://") {
                 port = line[at..]
                     .trim_end()
@@ -727,7 +828,9 @@ fn check_served_page(early: bool, preset: &str, fonts: &[&str]) {
     let retired = http_get(port, "/content.js");
     let _ = child.kill();
     let _ = child.wait();
+    check_startup_log(&log, dir.path(), early);
     assert!(from_file.status.success(), "{from_file:?}");
+    assert!(from_file.stderr.is_empty(), "{from_file:?}");
     assert!(inherited.status.success(), "{inherited:?}");
     assert!(retired.starts_with("HTTP/1.1 404 "));
     let response = if early {
@@ -782,7 +885,8 @@ fn check_warns_about_invalid_icons_without_failing() {
         let out = capture(&mut startup_command(dir.path(), "check"));
         assert_eq!(out.code, Some(0));
         assert_eq!(out.warnings().len(), 1);
-        assert!(out.stderr.contains(&path.display().to_string()));
+        assert!(out.stderr.contains("cannot use favicon.png"));
+        assert!(!out.stderr.contains(&dir.path().display().to_string()));
     }
     std::fs::write(&path, png).expect("complete icon");
     let out = capture(&mut startup_command(dir.path(), "check"));
@@ -790,18 +894,71 @@ fn check_warns_about_invalid_icons_without_failing() {
     assert!(!out.stderr.contains("favicon.png"));
 }
 
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Server {
+    #[track_caller]
+    fn wait_for_refresh(&mut self, test: impl Fn() -> bool) {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while !test() {
+            if let Some(status) = self.0.try_wait().expect("server status") {
+                panic!("server exited before refresh: {status}");
+            }
+            assert!(Instant::now() < deadline, "watched refresh before polling");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+}
+
+#[test]
+fn closed_stderr_does_not_stop_the_photo_watcher() -> std::io::Result<()> {
+    use std::fs;
+
+    let root = tempfile::tempdir()?;
+    let photos = root.path().join("photos/featured");
+    fs::create_dir_all(&photos)?;
+    image::RgbaImage::new(401, 8)
+        .save(photos.join("first.png"))
+        .expect("synthetic photo");
+    let cache = root.path().join("cache");
+    let manifest = cache.join("manifest.json");
+    // Break the pipe before the first log, independent of which task runs first.
+    let (reader, writer) = std::io::pipe()?;
+    drop(reader);
+    let mut server = Server(
+        Command::new(env!("CARGO_BIN_EXE_darkroom"))
+            .env_clear()
+            .env("CACHE_DIR", cache)
+            .env("GALLERIES", "featured")
+            .env("PORT", "0")
+            .current_dir(root.path())
+            .stderr(writer)
+            .spawn()?,
+    );
+    // A published variant proves the watcher has started its encoder queue.
+    let listed = |name| fs::read_to_string(&manifest).is_ok_and(|s| s.contains(name));
+    server.wait_for_refresh(|| listed(".webp"));
+    fs::write(
+        photos.join("second.jpg"),
+        include_bytes!("fixtures/wide.jpeg"),
+    )?;
+    server.wait_for_refresh(|| listed("featured/second.jpg"));
+    Ok(())
+}
+
 #[test]
 fn first_health_response_covers_writes_in_every_watched_gallery() -> std::io::Result<()> {
     use std::fs;
     use std::io::Write;
-    use std::time::{Duration, Instant};
-    struct Server(std::process::Child);
-    impl Drop for Server {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
+    use std::time::Duration;
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/featured");
     fs::create_dir_all(&dir)?;
@@ -841,16 +998,9 @@ fn first_health_response_covers_writes_in_every_watched_gallery() -> std::io::Re
         file.write_all(&jpeg[..264])?;
         files.push(file);
     }
-    let wait = |test: &dyn Fn() -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(12);
-        while !test() {
-            assert!(Instant::now() < deadline, "watched refresh before polling");
-            std::thread::sleep(Duration::from_millis(30));
-        }
-    };
     std::thread::sleep(Duration::from_millis(1700));
     fs::write(dir.join("sibling.jpg"), jpeg)?;
-    wait(&|| http_get(port, "/images/featured/").contains("sibling.jpg"));
+    server.wait_for_refresh(|| http_get(port, "/images/featured/").contains("sibling.jpg"));
     let index = || fs::read_to_string(root.path().join("cache/manifest.json")).expect("manifest");
     let page = http_get(port, "/");
     let pending = index();
@@ -863,7 +1013,7 @@ fn first_health_response_covers_writes_in_every_watched_gallery() -> std::io::Re
     for mut file in files {
         file.write_all(&jpeg[264..])?;
     }
-    wait(&|| {
+    server.wait_for_refresh(|| {
         let page = http_get(port, "/");
         names
             .iter()

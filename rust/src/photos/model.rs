@@ -10,7 +10,26 @@ use super::{
     manifest::{DETAIL, Photo},
     serving::ImageRoute,
 };
-use crate::{content::encode_uri_component, representation::Resource};
+use crate::{
+    appearance::{PhotoText, PhotoTexts},
+    config::PhotoOrder,
+    content::encode_uri_component,
+    representation::Resource,
+};
+
+fn clear_render_fields(photo: &mut Value) {
+    // Only discovery supplies these rendering fields.
+    let fields = photo.as_object_mut().expect("validated photo");
+    fields.remove("sources");
+    fields.remove("photoId");
+    fields.remove("originalBytes");
+    fields.remove("viewerExif");
+    fields.remove("viewerDescription");
+    fields.remove("tint");
+    fields.remove("namedCover");
+    fields.remove("cropStyle");
+    fields.remove("contextualAlt");
+}
 
 pub(crate) fn encoded(path: &str) -> String {
     path.split('/')
@@ -31,7 +50,7 @@ pub(crate) fn photo_id(tile: &Value) -> String {
     )
 }
 
-fn local_path(src: &str) -> ImageRoute {
+pub(crate) fn local_path(src: &str) -> ImageRoute {
     // Resolve dot segments exactly as the browser does for the root-relative
     // path emitted by the template. Never accept a new scheme or authority.
     let path = src.trim_start_matches('/');
@@ -46,27 +65,55 @@ fn local_path(src: &str) -> ImageRoute {
 }
 
 impl Photos for Library {
+    fn gallery_folders(&self) -> Vec<String> {
+        self.directories
+            .iter()
+            .filter(|(folder, entries)| {
+                !folder.is_empty()
+                    && !folder.contains('/')
+                    && entries.iter().any(|(name, _)| {
+                        self.photos
+                            .get(&format!("{folder}/{name}"))
+                            .is_some_and(|photo| self.displayable(photo))
+                    })
+            })
+            .map(|(folder, _)| folder.clone())
+            .collect()
+    }
+
     fn images_in(&self, folder: &str) -> Vec<String> {
+        // Content defaults (in particular the About portrait) use filenames.
+        self.ordered_images(folder, PhotoOrder::Filename)
+    }
+}
+
+impl Library {
+    fn ordered_images(&self, folder: &str, order: PhotoOrder) -> Vec<String> {
         let Some(entries) = self.directories.get(folder) else {
             return vec![];
         };
         let mut names: Vec<_> = entries
             .iter()
-            .filter(|(name, _)| {
-                self.photos
-                    .get(&format!("{folder}/{name}"))
-                    .is_some_and(|photo| !self.protected() || self.displayable(photo))
+            .filter_map(|(name, _)| {
+                let photo = self.photos.get(&format!("{folder}/{name}"))?;
+                (!self.protected() || self.displayable(photo)).then_some((name, photo))
             })
-            .map(|(name, _)| name.clone())
             .collect();
-        let order = DirPhotos::with_locale(&self.root, self.locale.as_deref());
-        let collator = order.collator.as_deref().unwrap_or(&DEFAULT_COLLATOR);
-        names.sort_by(|a, b| collator.compare(a, b));
-        names
+        let locale = DirPhotos::with_locale(&self.root, self.locale.as_deref());
+        let collator = locale.collator.as_deref().unwrap_or(&DEFAULT_COLLATOR);
+        // Entries start in byte order, so even equivalent numeric names are stable.
+        names.sort_by(|(a, left), (b, right)| {
+            match order {
+                PhotoOrder::Filename => std::cmp::Ordering::Equal,
+                PhotoOrder::Newest => right.source.mtime.cmp(&left.source.mtime),
+                PhotoOrder::Oldest => left.source.mtime.cmp(&right.source.mtime),
+                PhotoOrder::DateTaken => right.date_taken.cmp(&left.date_taken),
+            }
+            .then_with(|| collator.compare(a, b))
+        });
+        names.into_iter().map(|(name, _)| name.clone()).collect()
     }
-}
 
-impl Library {
     fn displayable(&self, photo: &Photo) -> bool {
         photo.width > 0
             && (!self.protected()
@@ -137,54 +184,70 @@ impl Library {
         Ok(())
     }
 
-    pub(crate) fn populate(&self, model: &mut Value) {
+    pub(crate) fn populate<'a>(
+        &'a self,
+        model: &mut Value,
+        folders: &HashMap<String, String>,
+        show_gallery_intros: bool,
+        text: &PhotoTexts,
+    ) {
         let auto = model["autoScanFolders"] == true;
         for category in model["categories"]
             .as_array_mut()
             .expect("validated categories")
         {
             let id = category["id"].as_str().expect("validated id").to_owned();
+            let folder = folders.get(&id).unwrap_or(&id);
             let photos = category["photos"].as_array_mut().expect("validated photos");
+            let edits = text.get(&id);
+            // Defer just the matching tiles until we know whether another
+            // published photo in this gallery shares the same filename.
+            let mut pending = HashMap::new();
+            let mut prepare = |index, name: &str, source: &'a Photo, tile: &mut Value, fallback| {
+                if let Some(edit) = edits.and_then(|entries| entries.get(name))
+                    && tile["placeholder"] != true
+                {
+                    pending
+                        .entry(&edit.file)
+                        .or_insert_with(Vec::new)
+                        .push((index, source, fallback, edit));
+                } else {
+                    source.apply_text(tile, fallback, None);
+                }
+            };
             // Local tiles and their preloads require a discovered, ready image
             // even when scanning for additional photos is disabled.
             let mut configured = HashSet::new();
-            for photo in &mut *photos {
-                // Only discovery supplies these rendering fields.
-                let fields = photo.as_object_mut().expect("validated photo");
-                fields.remove("sources");
-                fields.remove("photoId");
-                fields.remove("originalBytes");
-                fields.remove("viewerExif");
-                fields.remove("tint");
-            }
-            photos.retain_mut(|photo| match self.version(&mut photo["src"]) {
-                ImageRoute::Other => true,
-                ImageRoute::Rejected => false,
-                ImageRoute::Local(path) => {
-                    let source = &self.photos[&path];
-                    source.populate(photo, &path, self.protected());
-                    if photo["alt"]
-                        .as_str()
-                        .is_none_or(|alt| alt.trim().is_empty())
-                    {
-                        let name = path.rsplit('/').next().expect("photo filename");
-                        let alt = ["description", "caption"]
-                            .into_iter()
-                            .filter_map(|key| photo[key].as_str())
-                            .find(|s| !s.trim().is_empty())
-                            .map_or_else(|| filename_alt(name, None), str::to_owned);
-                        photo["alt"] = json!(alt);
+            let mut has_folder_photo = false;
+            let mut kept = 0;
+            photos.retain_mut(|photo| {
+                clear_render_fields(photo);
+                match self.version(&mut photo["src"]) {
+                    ImageRoute::Other => (),
+                    ImageRoute::Rejected => return false,
+                    ImageRoute::Local(path) => {
+                        let source = &self.photos[&path];
+                        source.populate(photo, &path, self.protected());
+                        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
+                        prepare(kept, name, source, photo, filename_alt(name, None));
+                        // Keep stand-ins in the deduplication set, but never let
+                        // them authorise publishing the folder's introduction.
+                        if parent == folder && photo["placeholder"] != true {
+                            has_folder_photo = true;
+                        }
+                        configured.insert(path);
                     }
-                    configured.insert(path);
-                    true
                 }
+                kept += 1;
+                true
             });
-            if !auto {
-                continue;
-            }
-            let mut found = vec![];
-            for name in self.images_in(&id) {
-                let path = format!("{id}/{name}");
+            let names = if auto {
+                self.ordered_images(folder, self.photo_order)
+            } else {
+                Vec::new()
+            };
+            for name in names {
+                let path = format!("{folder}/{name}");
                 let photo = &self.photos[&path];
                 if !self.displayable(photo) || configured.contains(&path) {
                     continue;
@@ -193,12 +256,28 @@ impl Library {
                     "src": format!("images/{}?{}", encoded(&path), photo.version_query(&path)),
                 });
                 photo.populate(&mut tile, &path, self.protected());
-                tile["alt"] = json!(filename_alt(&name, Some(&mut tile)));
-                found.push(tile);
+                let fallback = filename_alt(&name, Some(&mut tile));
+                prepare(photos.len(), &name, photo, &mut tile, fallback);
+                photos.push(tile);
             }
-            if !found.is_empty() {
+            for matches in pending.into_values() {
+                let unique = matches.len() == 1;
+                for (index, source, fallback, edit) in matches {
+                    source.apply_text(&mut photos[index], fallback, unique.then_some(edit));
+                }
+            }
+            if photos.len() > kept {
+                has_folder_photo = true;
                 photos.retain(|photo| photo["placeholder"] != true);
-                photos.extend(found);
+            }
+            let fields = category.as_object_mut().expect("validated category");
+            fields.remove("folderIntroduction");
+            if show_gallery_intros
+                && has_folder_photo
+                && !fields.contains_key("description")
+                && let Some(text) = self.gallery_introduction(folder)
+            {
+                fields.insert("folderIntroduction".into(), Value::String(text));
             }
         }
         let about = &mut model["about"];
@@ -242,15 +321,59 @@ impl Library {
 }
 
 impl Photo {
+    fn apply_text(&self, tile: &mut Value, fallback: String, edit: Option<&PhotoText>) {
+        if let Some(edit) = edit {
+            edit.apply(tile);
+        }
+        // Even an empty authored caption or description suppresses import
+        // of that field. Keep the existing alt choice ahead of embedded text.
+        let authored = photo_text(tile).map(str::to_owned);
+        if let Some(captions) = &self.captions {
+            if tile.get("caption").is_none()
+                && let Some(title) = &captions.title
+            {
+                tile["caption"] = json!(title);
+            }
+            if tile.get("description").is_none()
+                && let Some(description) = &captions.description
+            {
+                tile["description"] = json!(description);
+            }
+        }
+        // An explicit Studio description can stand alone. Never reveal an
+        // existing SEO description just because another field was edited.
+        if (self.captions.is_some() || edit.is_some_and(|e| e.description.is_some()))
+            && let Some(description) = tile["description"].as_str().map(str::trim)
+            && !description.is_empty()
+            && tile["caption"].as_str().map(str::trim) != Some(description)
+        {
+            tile["viewerDescription"] = json!(description);
+        }
+        if let Some(text) = authored.or_else(|| photo_text(tile).map(str::to_owned)) {
+            tile["alt"] = Value::String(text);
+        } else if needs_position(&fallback) {
+            tile["contextualAlt"] = json!(true);
+        } else {
+            tile["alt"] = Value::String(fallback);
+        }
+    }
+
     fn version_query(&self, path: &str) -> String {
         format!("v={}&photo={}", &self.revision(path)[..32], self.id)
     }
 
     fn populate(&self, tile: &mut Value, path: &str, protected: bool) {
         tile["photoId"] = json!(self.id);
+        if std::path::Path::new(path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem.eq_ignore_ascii_case("cover"))
+        {
+            tile["namedCover"] = json!(true);
+        }
         tile["sources"] = self.sources(path);
         let (width, height) = if protected {
-            // The viewer's existing memory limits apply to the marked detail,
+            // The viewer's existing memory limits apply to the protected detail,
             // even when the original is far too large to load in a browser.
             let size = self.fit(DETAIL);
             if let Some(detail) = self.variants.iter().rev().find(|v| v.format == "webp")
@@ -313,7 +436,7 @@ impl Photo {
             }
             // For a source inside the largest box, the last step is the
             // original itself. A larger source still observes the height cap.
-            if self.watermark.is_none()
+            if self.copy_id.is_none()
                 && last < self.width
                 && self.fit(2400) == (self.width, self.height)
             {
@@ -327,6 +450,59 @@ impl Photo {
         }
         Value::Array(sources)
     }
+}
+
+// Only the final list accounts for unavailable files, curated positions
+// and the removal of stand-ins.
+pub(crate) fn label_positions(category: &mut Value) {
+    let title = category["title"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let photos = category["photos"].as_array_mut().expect("validated photos");
+    let count = photos.len();
+    for (index, photo) in photos.iter_mut().enumerate() {
+        if photo["contextualAlt"] == true {
+            let mut label = format!("Photo {} of {count}", index + 1);
+            if !title.is_empty() {
+                label.push_str(" in ");
+                label.push_str(&title);
+            }
+            photo["alt"] = Value::String(label);
+        }
+    }
+}
+
+pub(crate) fn photo_text(photo: &Value) -> Option<&str> {
+    ["alt", "description", "caption"]
+        .into_iter()
+        .filter_map(|key| photo[key].as_str())
+        .find(|s| !s.trim().is_empty())
+}
+
+fn needs_position(subject: &str) -> bool {
+    !subject.chars().any(char::is_alphanumeric) || camera_name(subject)
+}
+
+pub(crate) fn has_subject(name: &str) -> bool {
+    !needs_position(&filename_alt(name, None))
+}
+
+// Match a complete camera counter with optional numeric export suffixes.
+// A subject before or after the counter is still useful to the reader.
+fn camera_name(subject: &str) -> bool {
+    let lower = subject.to_ascii_lowercase();
+    ["dscf", "dscn", "dsc", "img"].iter().any(|prefix| {
+        let Some(rest) = lower.strip_prefix(prefix) else {
+            return false;
+        };
+        let mut parts = rest.split([' ', '.']).filter(|s| !s.is_empty());
+        parts
+            .next()
+            .is_some_and(|s| s.len() >= 4 && s.bytes().all(|b| b.is_ascii_digit()))
+            && parts.all(|s| s.bytes().all(|b| b.is_ascii_digit()))
+    })
 }
 
 // Strip flags for both kinds of photo. Only auto-discovered tiles inherit
@@ -367,7 +543,7 @@ fn filename_alt(name: &str, mut tile: Option<&mut Value>) -> String {
         });
     let mut chars = subject.chars();
     let Some(first) = chars.next() else {
-        return "Photograph".to_owned();
+        return String::new();
     };
     first.to_uppercase().chain(chars).collect()
 }
@@ -439,7 +615,7 @@ mod tests {
                     ]}]
                 });
                 let mut rendered = source.clone();
-                library.populate(&mut rendered);
+                library.populate(&mut rendered, &HashMap::new(), false, &PhotoTexts::new());
                 let photos = rendered["categories"][0]["photos"]
                     .as_array()
                     .expect("photos");
@@ -495,7 +671,7 @@ mod tests {
                 "full":true,"feature":true,"isolate":true,"originalBytes":1
             }]}]
         });
-        library.populate(&mut model);
+        library.populate(&mut model, &HashMap::new(), false, &PhotoTexts::new());
         let photo = &model["categories"][0]["photos"][0];
         assert_eq!(photo["w"], 16);
         assert_eq!(photo["h"], 32);
@@ -527,10 +703,32 @@ mod tests {
             ("01-red-fox-in-winter.jpg", "Red fox in winter"),
             ("2_été  à_Paris--full.JPG", "Été à Paris"),
             ("5th-avenue.jpg", "5th avenue"),
+            ("02-st. John's, dawn.jpg", "St. John's, dawn"),
             ("42.png", "42"),
-            ("---.jpg", "Photograph"),
+            ("---.jpg", ""),
         ] {
             assert_eq!(filename_alt(file, None), expected);
+        }
+    }
+
+    #[test]
+    fn only_plain_camera_counters_lose_their_filename_label() {
+        for file in [
+            "DSC00477.jpg",
+            "_DSC7168-2.jpg",
+            "01-IMG_1234--full.jpg",
+            "dscf.1234.JPG",
+        ] {
+            assert!(camera_name(&filename_alt(file, None)), "{file}");
+        }
+        for file in [
+            "IMG_1234-sunrise.jpg",
+            "DSCovers.jpg",
+            "IMG_7.jpg",
+            "St. John's, dawn.jpg",
+            "42.jpg",
+        ] {
+            assert!(!camera_name(&filename_alt(file, None)), "{file}");
         }
     }
 }
@@ -545,13 +743,15 @@ mod responsive_tests {
 
     fn ladder(width: u32, webp: u32, avif: u32) -> io::Result<Photo> {
         let mut photo = Photo {
-            watermark: None,
+            copy_id: None,
             source: Stamp::read(&tempfile::tempfile()?)?,
             id: "ab".repeat(16),
             width,
             height: 124,
             orientation: 1,
             viewer_exif: None,
+            date_taken: None,
+            captions: None,
             variants: vec![],
         };
         for w in LADDER {

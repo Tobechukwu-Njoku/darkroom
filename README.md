@@ -2,8 +2,8 @@
 
 Darkroom serves a photography portfolio from a folder of photos. One Rust binary renders
 six gallery layouts, a photo viewer, About and Contact pages. Browsing, sharing and
-contact work with JavaScript disabled. Zoom, slideshows and favourites use bundled scripts.
-Favourites also need browser storage.
+contact work with JavaScript disabled. Zoom, slideshows, favourites and remembering
+your place use bundled scripts. Favourites and saved positions also need browser storage.
 Fonts, styles and placeholder images ship with the site.
 
 Run one container per portfolio. If you're coming from the Node image, read
@@ -15,11 +15,16 @@ ghcr.io/tobechukwu-njoku/darkroom:latest     (linux/amd64, linux/arm64)
 
 ## Quick start
 
+Use a folder containing **only photos you want to share**. The command below
+turns on automatic galleries. Gallery settings control navigation and search
+listings. Files outside those galleries can still be served under `/images/`.
+
 ```bash
 mkdir -p photos config
 docker run -d --name portfolio -p 127.0.0.1:8080:8080 \
   -v "$PWD/photos:/photos:ro" -v "$PWD/config:/config:ro" \
   -v portfolio-cache:/app/.cache \
+  -e GALLERIES=auto \
   -e SITE_NAME="Ada Lovelace" \
   -e SITE_SLOGAN="Light, patience and a little luck" \
   -e ABOUT_CITY="London" -e ABOUT_COUNTRY="England" \
@@ -27,11 +32,16 @@ docker run -d --name portfolio -p 127.0.0.1:8080:8080 \
   ghcr.io/tobechukwu-njoku/darkroom:latest
 ```
 
-Open http://localhost:8080. Until you add photos, every gallery shows stand-in images marked
-"Placeholder".
+Open http://localhost:8080. Create a folder such as `photos/Wildlife` and put
+a photo inside. Darkroom replaces the demo galleries as soon as a gallery is ready.
+For guided setup and a local preview, try [Darkroom Studio](#preview-changes-offline).
+You can keep publishing from folders without it.
+To work on unpublished galleries, [keep private drafts](#private-draft-galleries)
+in a separate folder.
+Before sharing, you can [check publication readiness](#check-publication-readiness).
 
 For **Unraid**, update the Darkroom image before applying the new template.
-Older images cannot start with `PROTECT_ORIGINALS=inherit`. Back up any existing
+Older images may reject `inherit` or `unmarked` for `PROTECT_ORIGINALS`. Back up any existing
 Darkroom template, then run this in the Unraid terminal.
 
 ```bash
@@ -39,11 +49,15 @@ wget -O /boot/config/plugins/dockerMan/templates-user/my-Darkroom.xml \
   https://raw.githubusercontent.com/Tobechukwu-Njoku/darkroom/main/unraid/Darkroom.xml
 ```
 
-Select **Docker → Add Container → Darkroom**. Set **Var 01: Name**, check the **Photos** path
-and open **Advanced View** for more settings. The first choice in each dropdown is
+Select **Docker → Add Container → Darkroom**. Set **Var 01: Name** and check the **Photos** path.
+For automatic galleries, enter `auto` by itself in **Var 17: Galleries** once.
+Then add folders without changing any more settings.
+Open **Advanced View** for more settings. The first choice in each dropdown is
 the default. For appearance settings, `inherit` uses `/config/appearance.json`, then the
-built-in default. Keep **Protect originals** on `inherit` to follow the file. Choosing
-`false` makes originals public even if the file protects them. If you want custom
+built-in default. Keep **Var 46: Protect originals** on `inherit` to follow the file.
+Choose `unmarked` to protect originals without a visible watermark, or `true`
+to require a watermark. Choosing `false` makes originals public even if the
+file protects them. If you want custom
 gallery titles or taglines, add them as extra variables. Click **Apply**.
 
 [Docker Compose](docker-compose.yml) shows two sites on loopback ports 8080 and 8081.
@@ -74,9 +88,176 @@ healthcheck:
   test: ["CMD", "/darkroom", "--app-root", "/site", "--healthcheck"]
 ```
 
+In Unraid, open the container's **Logs** to check which build started. For example,
+
+```text
+Darkroom version=1.2.3 revision=0123456789ab build-date=2026-01-02
+Supports gallery layouts, photo captions, watermarks and publication checks
+```
+
+For Git tags like `v1.2.3` that follow [Semantic Versioning](https://semver.org/)
+after the `v` prefix, Darkroom shows the version without the prefix and keeps
+any prerelease and build metadata. Other CI builds, including those from
+malformed version tags, show
+their `sha-xxxxxxx` tag, even when pulled as `latest`. The revision identifies
+the source commit. The reproducible build date is that commit's UTC date,
+so rebuilding later keeps the same date. Local builds without image metadata
+show `version=local revision=unknown build-date=unknown`. The capabilities
+describe what the binary supports. Check your settings to see what's enabled.
+
 ## Photos
 
-Mount a folder at `/photos` with one subfolder per gallery, plus `about/` for your profile photo:
+### Private draft galleries
+
+**Keep Drafts beside Photos, outside every folder the site can read.**
+The folder name has no special meaning. Anything inside Photos may be public
+by direct link, even if it's hidden from the menu, unlisted or watermarked.
+An existing gallery called `photos/Drafts` still works like any other gallery.
+
+1. **Set up once.** In Unraid, open **Docker → Darkroom → Edit** and check
+   **Path 01: Photos**. In **Advanced View**, also check Photo Cache, Config
+   and any extra paths. With the default paths, use your file manager to
+   create `Drafts` alongside `photos` as shown below. Keep it private to
+   your account and trusted devices. Never map Drafts or the parent folder
+   into the site container, link files between folders or share Drafts
+   through another web server.
+
+   ```text
+   /mnt/user/appdata/darkroom/
+     Drafts/Wildlife/fox.jpg     private, no site mapping
+     photos/Street/bus.jpg       public, mapped to /photos
+     config/                     site settings
+     cache/                      site cache
+   ```
+
+2. **Preview privately.** In a fresh tab of [offline Studio](#preview-changes-offline),
+   open **Galleries → Choose Photos folder** and select **Drafts** on your
+   computer or private file share. Select **Wildlife** and try Desktop and
+   Mobile. Studio reads the pictures locally. Keep exported settings outside
+   the site too. Edits can include gallery names and filenames.
+3. **Check the exports.** With Darkroom already downloaded, open the Unraid
+   **Terminal** and run this one-off check. Adjust the source path if needed.
+   It reads all of Drafts without starting a site, using the network or
+   writing to your files. Give user `99:100` read and directory traversal
+   access for the check.
+
+   ```bash
+   docker run --rm --pull=never --network none --read-only --no-healthcheck \
+     --mount "type=bind,src=/mnt/user/appdata/darkroom/Drafts,dst=/drafts,readonly" \
+     -e PHOTOS_DIR=/drafts -e GALLERIES=auto \
+     ghcr.io/tobechukwu-njoku/darkroom:latest check-publication
+   ```
+
+   Alternatively, save [compose.drafts.yml](compose.drafts.yml) beside
+   `Drafts` and run `docker compose -f compose.drafts.yml run --rm check-drafts`
+   from that directory. Use this file on its own. Both examples use default
+   site settings with automatic galleries, without your live config, cache
+   or mail credentials. Expect advice about sample settings. Review the
+   [report and exit codes](#check-publication-readiness), including any
+   skipped files. Check visible details, metadata and `description.txt`
+   yourself before sharing.
+4. **Publish deliberately.** Put only the finished gallery in Photos,
+   for example `photos/Wildlife/fox.jpg`. Direct links can work immediately.
+   With [automatic galleries](#automatic-galleries), check the menu and
+   `/sitemap` after refresh. For a fixed or curated site, update your gallery
+   selection or links as usual. Darkroom never moves your files.
+5. **Withdraw a gallery.** Move it out of Photos into private storage.
+   Remove any other public copies, explicit links and published text.
+   After the site refreshes, check the old links directly at the server.
+   Direct image links and `/photo/…` share links should return **404**.
+   A link like `/urban#photo-…` may still open the gallery. Check that
+   it no longer shows the withdrawn photo. Restart if the site hasn't
+   refreshed. A cached display copy alone cannot serve a missing original.
+   Purge any proxy or CDN caches you control. Previous downloads, browser
+   caches, saved favourites and shared previews may remain.
+
+### Automatic galleries
+
+With `GALLERIES=auto`, put photos directly inside each gallery folder.
+Darkroom updates the menu, covers and links when you add or remove folders.
+
+```
+photos/
+  Wildlife/fox.jpg
+  Street Photography/01-market.jpg
+  Iceland 2026/glacier.jpg
+  about/me.jpg
+```
+
+**Upgrading?** Existing sites keep their gallery list. To switch, review
+everything in your photos folder first. Set `GALLERIES` to `auto` alone
+(`GALLERIES: auto` in Compose) and recreate the container. A `categories`
+list in `content.json` takes precedence. Setting `autoScanFolders` to `false`
+also disables discovery.
+
+Built-in folders with photos keep their usual order, titles and layouts.
+Other folders follow in name order using the Featured layout. For example,
+`Street Photography` opens at `/Street-Photography`. Links keep the folder's
+case. Unicode, punctuation and long names get a stable suffix so similar
+names stay separate. Renaming a gallery folder changes its links.
+
+Darkroom skips empty folders, nested folders, symlinks, reserved page names,
+common system folders and names starting with `.`, `_`, `@`, `#` or `$`.
+Keep `about/` for your profile photo. With original protection on, a gallery
+appears once it has a display copy ready.
+
+### Smart layouts
+
+To let Darkroom choose a layout for each folder, set **Var 53: Smart layouts**
+to **true** in Unraid and click **Apply**, or set `SMART_LAYOUTS=true` and
+recreate the container. This works with both built-in and automatic galleries.
+Choose **false** to return to the usual layouts.
+
+Darkroom looks at the photos ready to show, after camera rotation. With at
+least three photos, it chooses the first matching layout below.
+
+- **Landscape** gives wide shots their own rows when more than half the
+  photos are wider than tall, or at least a third are panoramas (2.35 times
+  as wide as tall or wider).
+- **People** pairs portraits when more than half the photos are taller than wide.
+- **Featured** handles other mixes, including square photos.
+
+The choice can change as you add or remove photos. Small sets, placeholders,
+unknown dimensions and [filename flags](#built-in-galleries) such as `--full`,
+`--isolate` or `--feature` keep the usual layout. A layout you set in
+`appearance.json` or a `categories` list in `content.json` takes priority.
+Photo order, links and original protection stay the same.
+
+### Choose the home page
+
+By default, visitors land in your first gallery. To let them choose from a
+grid of photographs, set `HOME_PAGE=covers` and recreate the container.
+In Unraid, open **Advanced View**, select **covers** under **Var 51: Home page**
+and click **Apply**. Choose **gallery** to switch back.
+
+The grid uses the same [gallery order and covers](#organise-galleries) as
+the site map. Select a cover to open that gallery or the site name to return
+home. With just one gallery, Darkroom opens it directly. An empty curated
+gallery shows “No photos yet”. The usual placeholder and folder discovery
+settings still apply.
+
+### Add a gallery introduction
+
+Save a short plain-text introduction beside the photos, for example
+`photos/film/description.txt` (UTF-8, up to 2,048 bytes). **Review all existing
+`description.txt` files first.** One switch publishes them across the site,
+below each gallery's tagline and in search and link previews.
+
+Set `SHOW_GALLERY_INTROS=true` and recreate the container. In Unraid, open
+**Advanced View**, choose **true** for **Var 49: Show gallery introductions**
+and click **Apply**. After that, edit or delete the file to update the gallery
+automatically.
+
+The gallery must show a photo directly from that folder. Placeholders don't
+count. For a custom gallery, use the folder matching its ID. A gallery
+`description` in `content.json`, even an empty one, keeps its existing
+behaviour and blocks the file.
+Darkroom ignores blank, unreadable, invalid or oversized files and symlinks.
+
+### Built-in galleries
+
+Leave `GALLERIES` unset to use these six galleries, or list the IDs you want
+in display order, for example `GALLERIES=film,urban`.
 
 ```
 photos/
@@ -89,12 +270,21 @@ photos/
   film/      03-roll--feature.jpg
 ```
 
-- Number photos to set their file-name order (`01-`, `02-`, …).
-- By default, real photos replace placeholders in each gallery. Set `SHOW_PLACEHOLDERS=false`
+- Number photos to set their default file-name order (`01-`, `02-`, …), or
+  [sort by date](#photo-order).
+- In a fixed list, real photos replace placeholders in each gallery. Set `SHOW_PLACEHOLDERS=false`
   to hide empty galleries. If all are empty, placeholders keep the site visible.
-- The site map (`/sitemap`) shows your galleries in order. Darkroom picks the landscape
-  photo that best fits a 3:2 cover, using file order to break ties. With no landscape
-  photos, it uses the first photo. Only the preview is cropped.
+- To choose a gallery cover, [pick a thumbnail offline](#organise-galleries)
+  or name a photo `cover.jpg` before uploading it. A thumbnail choice takes priority.
+  Any supported image format works, including `Cover.PNG`. The first published
+  match in the default gallery order wins. Choosing a cover leaves the
+  photo sequence alone.
+  The site map (`/sitemap`), gallery link previews and automatic colour theme
+  use the same cover. Without a match, Darkroom picks the landscape photo
+  closest to 3:2, breaking ties in the default gallery order, or the first
+  photo if there are no landscapes. A custom photo order keeps that cover.
+  Set a [focal point](#organise-galleries) to adjust the crop on the home
+  page and site map. The viewer keeps the whole photograph.
 - Add a layout flag to the file name, before the extension:
   - `--full` (Featured): give a photo its own row, sized to fit the screen
   - `--isolate` (Urban): set apart on its own with breathing room
@@ -103,7 +293,7 @@ photos/
 **Remove sensitive metadata such as GPS coordinates before upload.** Visitors can
 download the original files by default. Treat the entire photos directory as public.
 See [Watermarks and original protection](#watermarks-and-original-protection)
-to serve only marked copies.
+to serve only display copies with or without a visible watermark.
 
 By default Darkroom serves originals immediately and prepares smaller JPEG, PNG and WebP
 photos in the background as WebP and then AVIF. Requested widths are 400, 800, 1200,
@@ -113,10 +303,84 @@ Darkroom converts supported RGB profiles to sRGB before resizing. If a detected
 profile is unsupported, Darkroom keeps the original. Tiles and the viewer can also
 use the original for detail between sizes. Only derivatives have metadata stripped.
 
-Keep `CACHE_DIR` writable, persistent and separate from `PHOTOS_DIR`. Darkroom
-resumes from `manifest.json`. On first use it removes old Node cache entries directly
-in that directory (regular files named with 32 lowercase hex digits and `.webp`).
-Use a dedicated cache for each site.
+Give each site a separate, writable, persistent `CACHE_DIR` outside `PHOTOS_DIR`.
+Darkroom resumes from `manifest.json`. When several widths fit a tall photo to
+the same dimensions, Darkroom generates that size once per format. It removes
+existing identical copies only when it has verified the first size for the
+same photo and format. Watermarked and protected copies are excluded
+from this deduplication.
+
+When you remove or replace a photo or change the protection mode or watermark, Darkroom cleans
+up matching files from the old manifest once it can confirm the change.
+Cleanup skips unlisted files, links, temporary files and old Node caches
+whose names alone cannot prove ownership. If an encode finishes just before
+a crash and the manifest was never updated, retrying that encode can replace
+the unlisted file at its exact generated destination.
+
+Look for `verified photo cache usage` in the container logs at startup and
+when the encoding queue empties with changed totals. `files` and `bytes`
+cover the current verified WebP and AVIF copies, including protected zoom.
+These are file lengths. The total excludes originals, the manifest, unverified
+files and filesystem overhead.
+
+To limit background encoding on a shared server, set `RESOURCE_PROFILE=low-power`
+for one worker. The default `balanced` uses two workers. Choose `performance`
+for four if you have CPU and memory to spare. These settings leave photo
+quality and image safety limits unchanged.
+
+In Unraid, choose **Var 52: Resource profile** and apply the change. If you
+already have a number in **Var 30: Encode Concurrency** under **Advanced View**,
+even the previous default of `2`, it overrides the profile. Select `profile`
+there to use Var 52. In Compose, remove the numeric `ENCODE_CONCURRENCY`
+override or set it to `profile` and recreate the container.
+
+In the container logs, look for `scanning photo folders` and then
+`photo processing`. Each update describes the current scan, including
+copies verified from an earlier run. For example, `discovered=10 processed=7
+skipped=2 remaining=1` means one photo still needs work.
+
+- `discovered` counts visible image files across the photo folders.
+- `processed` counts photos with every required copy verified. `skipped`
+  counts files with no work scheduled for this scan, such as small originals,
+  unsupported formats and files still being written.
+- `remaining` includes photos with failed or missing copies. Darkroom retries
+  missing copies automatically. `variants_ready` and `variants_required` count
+  individual copies by size and format, including protected zoom.
+
+Larger batches report progress in steps. Unchanged scans stay quiet.
+
+### Mobile panorama previews
+
+By default galleries show the entire photograph. For taller previews on portrait
+screens narrower than 700 CSS pixels, set `MOBILE_PANORAMA=true` and recreate
+the container. In Unraid, open **Advanced View**, choose **true** for
+**Var 50: Mobile panorama previews** and apply the change.
+
+Photos at least 2.35 times as wide as they are tall get a 3:2 crop in the
+gallery. It uses the [focal point](#organise-galleries) you set in Studio,
+or the centre by default. In Film, these previews take a row of their own. Tap **View full
+panorama** or focus the photo and press Enter to see the entire composition,
+even with JavaScript off. Landscape screens and wider galleries keep the usual layout.
+
+### Photo order
+
+Keep `filename` for the usual order (`2.jpg` before `10.jpg`). To change it,
+choose **Var 48: Photo order** in Unraid's advanced settings or set
+`PHOTO_ORDER` in the site's environment and recreate the container.
+
+- `newest` and `oldest` use the last time each file was modified. Copying or
+  editing photos can change this time.
+- `date-taken` puts the latest shots first using the camera clock to the second
+  (EXIF `DateTimeOriginal`, without time zone conversion). Darkroom checks local
+  JPEG, PNG and still WebP photos within the [inspection limits](#check-metadata-before-publishing).
+  Photos with missing, invalid or unreadable dates come last in filename order.
+
+Ties use filename order. This sorts folder photos within each gallery.
+Photos listed in `content.json` come before those folder photos. To put
+specific pictures ahead of both, [arrange them in Studio](#organise-galleries).
+Sorting works with
+`SHOW_EXIF` off and adds no dates to the page. Downloadable originals still
+contain their embedded metadata.
 
 ### Help people find your photos
 
@@ -132,7 +396,9 @@ even behind a proxy and ignores incoming host and forwarding headers for these l
 
 With this setting, `/robots.txt` points to `/sitemap.xml`, which lists each gallery
 once, up to 1,000 distinct published photos per gallery, About and the HTML site
-map. The first gallery uses `/` as its canonical address. Contact forms, confirmation
+map. The first gallery uses `/` as its canonical address unless the cover grid
+is showing. Then the grid has its own entry at `/` and every gallery uses its
+named path, including the first. Contact forms, confirmation
 pages, placeholders and profile pictures aren't listed as photos. Keep private
 files outside the photos folder. A sitemap doesn't control access.
 
@@ -143,18 +409,190 @@ and logs a warning for an invalid address. Visitors can always use `/sitemap`.
 ### Link previews
 
 With `PUBLIC_URL` set, sharing a gallery gives messaging apps the gallery title,
-photographer, a short description and the automatic cover from the site map.
-For an individual photograph, copy **Photo link** in the viewer. Darkroom uses
+photographer, a short description and the cover from the site map.
+Sharing the cover grid uses the first available published cover.
+For an individual photograph, choose **Share** in the viewer. Darkroom uses
 that photograph and its description, caption or alternative text. It provides
 Open Graph and large-image card tags without contacting any sharing service.
 Apps decide how to display previews and may cache them.
 
 Photo links include the stable photo ID in the path so an app can read it
-without the `#` fragment. After moving to another photo, copy **Photo link**
+without the `#` fragment. After moving to another photo, choose **Share**
 again to share the new selection. A removed or replaced photo returns
 “Not Found” at its old share address. Existing gallery links with just a
 fragment still open the viewer. Without a valid public address, Darkroom
 keeps those links and omits the preview tags.
+
+### Print a QR code
+
+For a gallery card, copy the address of the published gallery. For a print
+label, open the photograph and copy the link from **Share**. Keep the whole
+address, including any `#photo-…` ending. Anyone with the code can read
+the link. Leave out passwords, private tokens and unpublished addresses.
+
+1. Open [Darkroom Studio](#preview-changes-offline) and choose **QR code**.
+   You can skip setup and import.
+2. Paste one complete HTTP or HTTPS link and choose **Create QR code**.
+   Studio checks the format offline. It can't confirm the page is public or
+   still exists. For links over 512 UTF-8 bytes, try the gallery address.
+3. Check **Destination**, then choose **Download QR PNG**. Place
+   `darkroom-qr.png` on your card or label. Keep it square with the full
+   white border. Scan a proof at the final size with a phone and check it
+   opens the intended gallery or photograph before printing the batch.
+
+Closing the dialog clears the link. Studio keeps it out of configuration
+files. A printed code always points to the same address, so check your
+labels again if you move or replace a photograph.
+
+### Check publication readiness
+
+Run this optional check after copying your photos and before opening your
+site to visitors. On **Unraid**, open **Terminal** and run the following
+command with your container name in place of `Darkroom`.
+
+```bash
+docker exec Darkroom /darkroom check-publication
+```
+
+This reads the container’s environment and mounted files as Darkroom would
+at startup. **It cannot verify original protection on the running site.**
+For example, editing `appearance.json` changes the next check immediately,
+but the server keeps its previous settings. Restart Darkroom after changing
+protection settings. If you changed container variables, apply the changes
+in Unraid to recreate the container.
+
+**Files in a live Photos folder may already be public.** To check privately first, use
+the [isolated draft check](#private-draft-galleries). On
+Linux you can also run `rust/target/release/darkroom check-publication`
+from your site folder. Use the same `--app-root` before the command if
+you set one at startup. Leave the folders unchanged during the check.
+
+The command reads the usual settings, including the optional `.env`, Config
+folder and contact settings. It checks the **whole Photos folder**, including
+files outside selected galleries. It prints counts and advice without photo
+names, addresses or setting values. It starts no server, makes no network
+requests, sends no mail and changes neither the photos nor the cache.
+It does not control what gets published.
+
+**Exact duplicates** are groups of photos with identical file bytes anywhere
+in Photos, including outside selected galleries. Three paths with the same
+photo count as one group, three photos in groups and two extra copies.
+Different edits, metadata or compression can make similar pictures distinct.
+Using the same path in two galleries counts only once.
+
+To see which files match, run this command **in a private terminal**.
+
+```bash
+docker exec Darkroom /darkroom check-publication --duplicates
+```
+
+This adds a sorted list of matching paths relative to Photos, grouped by
+content. Keep this output private. Names are quoted and special characters
+such as line breaks are escaped. The default report and `--html` omit paths.
+Use one option at a time. Repeated photos may be intentional. Check gallery
+settings and existing links before moving anything. Darkroom never moves
+or deletes duplicates.
+
+The comparison uses photos that pass the quality check, including small
+photos. It uses a digest to find candidates and compares their bytes before
+counting a match. In addition to the quality limits below, it checks up to
+64 GiB of photo data and stores up to 16 MiB of relative path text in memory.
+If a file fails inspection, a comparison fails or a limit is reached, the
+counts may be partial. Fix access or export problems and check again. If
+you split the folder into smaller batches, matches across batches won't show.
+
+**To save a private HTML report**, add `--html` after `check-publication`.
+The command prints a complete web page to standard output. Your shell can
+save it as a file. Use a private folder **outside Photos, Config, web roots
+and shared or synced folders**. The report can reveal which protections
+are in place. Keep printed copies private too.
+
+For example, on a Linux computer with a private home folder and access to
+your Docker container, run these lines together. Replace `Darkroom` with
+your container name. The first line creates a new private folder so you
+won’t overwrite an earlier report.
+
+```bash
+folder=$(mktemp -d "$HOME/darkroom-report.XXXXXXXX") &&
+  echo "Open $folder/report.html" &&
+  docker exec Darkroom /darkroom check-publication --html > "$folder/report.html"
+```
+
+Open the file at the printed path in your browser to read or print it
+offline. The file is on the computer running the command. It needs no
+scripts, internet connection or running site. The same findings and exit
+codes apply in both formats. Even if the command returns `1` or `2`, read
+the report. If the file is empty, check the terminal for an error.
+
+Read the **portfolio health report** from the top. Check what visitors could
+download, fix confirmed problems and finish any incomplete checks. Then review
+the remaining findings. A metadata flag can be as ordinary as a date or a
+credit. Check GPS tags for private locations before sharing.
+
+The screen reader check counts potential gallery entries that would get only
+a position and gallery name. It uses inspected local photos, skips placeholders
+and considers your own text and enabled JPEG captions. It cannot judge whether
+the words describe the picture. [Describe the subject](#describe-a-photo-for-screen-readers)
+in a new export’s name or add alternative text without changing an existing link.
+
+| Exit | What to do |
+|---|---|
+| `0` | No findings in these checks. Preview the site and confirm you want to share everything in Photos. |
+| `1` | Review the advice or findings. Small images and duplicate photos can be intentional. Replace broken exports and remove any private metadata. |
+| `2` | The check could not finish, the settings prevent startup or no photos were found. Fix these gaps and run it again, even if other findings are listed. |
+
+Contact is optional. Leave the three contact fields blank to keep it off.
+The check looks for missing settings and address errors. It cannot verify
+passwords or delivery. Test the form yourself before relying on it.
+
+**Without original protection, visitors can download originals with their
+metadata**, even when display copies have a watermark. With [watermarked
+or unmarked protection](#watermarks-and-original-protection), visitors can
+save the display copies. Neither mode shows GIF or AVIF originals. Export
+these as JPEG, PNG or WebP. Review public captions and camera details too.
+
+The gallery check looks for potential photos. It does not render pages,
+verify curated links, test cache access or confirm that derivatives are
+ready. For details run `/darkroom check` privately for settings or use the
+[quality](#check-photo-quality-before-publishing) and
+[metadata](#check-metadata-before-publishing) commands below for individual
+files. Their inspection limits apply here too. The quality and metadata
+passes each inspect up to 100,000 entries. The preliminary gallery discovery
+at startup has no such entry limit. A text sidecar, hidden entry or unsupported
+format can make the privacy check incomplete.
+
+### Check photo quality before publishing
+
+Optional, for a private staging folder **outside your live Photos folder**.
+Finish copying first and leave it unchanged during the check. On Unraid, open
+**Terminal** and replace the example path with your staging folder. Give the
+container user read access to files and read and execute access to folders.
+
+```bash
+docker run --rm --network none --read-only --no-healthcheck \
+  --mount "type=bind,src=/mnt/user/staged,dst=/photos,readonly" \
+  ghcr.io/tobechukwu-njoku/darkroom:latest check-quality /photos
+```
+
+On Linux you can also run `rust/target/release/darkroom check-quality ./staged`.
+Keep the report private. It lists relative filenames. The check reads no site
+settings, writes no cache and never changes files or what gets published.
+
+- **Small** means below 800 px on the **long edge**. This is advice for a sharper
+  viewer image. Keep intentional small exports or export again from the original.
+- **Unreadable or corrupt** means check permissions, finish copying or re-export.
+- **Unsupported** includes common camera raw, HEIC and TIFF files or a recognised
+  format with the wrong extension. Export a JPEG, PNG or WebP copy.
+
+Exit `0` means no findings, `1` means review the advice or problems, and `2`
+means incomplete or no photos found. The check skips hidden entries, links,
+special files and unrelated extensions. It walks up to 16 subfolder levels and
+100,000 entries, inspecting one file at a time up to 64 MiB and 50 megapixels.
+A PNG with more than 4,096 chunks exceeds the inspection limit. Try a smaller
+export or a different PNG encoder.
+It tries to decode JPEG, PNG and still WebP. GIF, AVIF and animated WebP get
+structure checks only. Some damage can go undetected. Review your photos and
+run the separate metadata check below for privacy.
 
 ### Check metadata before publishing
 
@@ -194,10 +632,60 @@ An empty folder, hidden entries, links, unreadable files, unsupported formats
 (including GIF and AVIF), malformed metadata or an inspection limit give exit
 `2`. Limits include 16 subfolder levels, 100,000 entries, 64 MiB per file,
 4,096 segments or chunks and one EXIF block up to 256 KiB with bounded field
-counts. The check examines container structure and common metadata. It can
-decode a WebP frame to check completeness, but it does not validate every pixel
-or search embedded thumbnails, colour profiles, arbitrary private fields or
-visible details in the picture. Exit `0` cannot guarantee privacy.
+counts. Some valid WebP exports end in zero bytes that can also indicate an
+unfinished copy. For these still photos, the offline check can decode a lossy
+VP8 frame up to 50 megapixels and 32 MiB of compressed frame data. If it
+cannot confirm the frame, the report is incomplete. Check a finished export
+outside the watched folder before moving it into Photos.
+
+The check examines container structure and common metadata. It does not
+validate every pixel or search embedded thumbnails, colour profiles, arbitrary
+private fields or visible details in the picture. Exit `0` cannot guarantee
+privacy.
+
+### Describe a photo for screen readers
+
+Before uploading a new photo, give it a short name that says what you see.
+For example, `03-heron-landing-on-a-pier.jpg` becomes “Heron landing on a
+pier”. Darkroom leaves out the order number and layout flags. For a camera
+name like `IMG_1234.jpg`, it gives the position and gallery instead, such as
+“Photo 2 of 5 in Wildlife”. That helps visitors find the photo, but only you
+can describe what it shows.
+
+To keep an existing photo link, leave the filename alone. Use
+[Edit text in Studio](#edit-photo-text) or add
+`"alt": "A heron spreads its wings as it lands on a wooden pier"` to the
+[photo entry in content.json](#converting-contentjs-to-contentjson), or use
+the optional JPEG captions below. Check that the text is safe to share.
+
+### Use titles and captions from Lightroom
+
+This is **off by default**. Before turning it on, review **Title** and
+**Caption** in all your JPEG exports. These fields can include private notes
+or locations. They become public even when originals are protected and may
+appear in search results and link previews.
+
+1. Export a JPEG with Title and Caption included. Drop it into a gallery folder.
+2. Set `SHOW_PHOTO_CAPTIONS=true` and recreate the container. In Compose add
+   `SHOW_PHOTO_CAPTIONS: "true"` under the site's `environment`. In Unraid open
+   **Advanced View**, choose **true** for **Var 47: Show photo captions** and
+   click **Apply**.
+3. Open the gallery. Title appears under the photo. Open the viewer to see
+   Caption as the longer description. No extra files are needed.
+
+Darkroom reads only XMP `dc:title` and `dc:description` (the `x-default` entry
+or plain text) for the primary photo. Only JPEGs without detectable XMP use
+IPTC Object Name (2:05) and Caption/Abstract (2:120) from Photoshop metadata.
+Even damaged XMP prevents fallback to an older IPTC copy. Use UTF-8 text up to
+256 bytes for the title and 2,048 for the description. The inspection limits
+above apply. Sidecars, extended packets and other image formats aren't
+supported. Missing or invalid text leaves the usual fallbacks in place.
+
+Studio edits take priority for each field you check. In a curated gallery,
+a photo's `caption` overrides Title and `description`
+overrides Caption. An empty string suppresses that import. For screen readers,
+authored alternative text, description and caption take priority, followed by
+the embedded description, title and finally the readable filename.
 
 ### Show camera settings in the viewer
 
@@ -207,7 +695,7 @@ camera model, lens model, focal length, aperture, shutter speed and ISO
 when available. It skips missing or invalid fields. Only local JPEG, PNG
 and still WebP originals within the inspection limits above are supported.
 
-The default is off, so Darkroom skips this extra inspection. When enabled,
+The default is off. This setting is independent of photo captions. When enabled,
 review the model names in your exports before publishing. These are text
 fields. The viewer does not display location, time or serial number tags.
 **Showing or hiding EXIF does not change access to original files.**
@@ -219,43 +707,234 @@ dark theme, Inter and the original spacing and corners for each gallery.
 
 ### Preview changes offline
 
+**Darkroom Studio** is an optional offline editor. It gives you an appearance
+file and separate values to copy into Unraid. You can also [save a Studio
+bundle](#save-and-reopen-a-studio-bundle) to continue later on another computer
+or [keep separate profiles](#keep-separate-profiles) for several sites.
+Studio can't read or change a running site. Visitors never load Studio.
+
 **Already have an appearance file?** Import your current `appearance.json`
 before editing. The editor keeps your [watermark and protection settings](#watermarks-and-original-protection)
 when you change other options. Check **Protect originals** before replacing
 the file. Replacing or deleting it can make originals public. Keep
-`PROTECT_ORIGINALS=true` in the environment to keep protection on across
+`PROTECT_ORIGINALS=true` (marked) or `PROTECT_ORIGINALS=unmarked` in the environment to keep protection on across
 file changes. Environment settings take priority, including an explicit `false`.
 
 1. On the project's GitHub page, choose **Code → Download ZIP**. Open your
    Downloads folder and extract the whole ZIP (on Windows, choose **Extract
    All**). Open the extracted folder and double-click **appearance.html**.
-   Keep it beside the `customiser`, `assets` and `rust` folders. The editor
+   Keep it beside the `customiser`, `assets` and `rust` folders. Studio
    runs in a browser with JavaScript enabled, without a server or a build.
-2. Pick a font pair and a theme. Switch between Desktop and Mobile and scroll
-   the sample Featured gallery. Move a slider for a fixed size, or choose
-   **Default** to leave that setting out. Try your own name, photos or a logo
-   in **Preview only**. They stay in the tab. **Auto** estimates the colours
+2. In **Site**, enter a public name and slogan if you want to change them.
+   A `name` or `slogan` in `content.json` overrides its Unraid value.
+   In **Galleries**, keep your current settings, pick built-in folders or
+   choose [automatic discovery](#automatic-galleries). Review everything in
+   Photos before enabling discovery. A `categories` list in `content.json`
+   takes priority. You can also [organise your galleries](#organise-galleries)
+   independently of which ones you publish.
+3. In **Style**, preview a portfolio template or pick a font pair and a theme.
+   **Still waters** gives landscapes room, **Field notes** groups photos in
+   rounded rows and **After hours** pairs warm colours with a tight urban grid.
+   Choose **Apply template** to set typography, theme, spacing and corners.
+   Leaving Style or editing those settings discards an unapplied preview.
+   Only galleries included in your settings with **Site default** take the
+   template layout. To include a folder you’re previewing, enter its ID
+   under **Organise galleries** and choose **Add**. Switching templates
+   updates those layouts until you choose one yourself. Imported layouts
+   always count as your own. **Undo template** reverses the last application
+   in this tab, keeping subsequent adjustments. Import and reset clear undo.
+
+   Switch between Desktop and
+   Mobile and scroll the sample gallery. Move a slider for a fixed size,
+   or choose **Default** to leave that setting out. Try another name, photos
+   or a logo in **Preview only**. The trial name appears only in Style.
+   **Auto** estimates the colours
    from the sample cover or your selected photos. Your gallery order, the
    available WebP previews and how the browser resizes images can change the
    result. Only the choice of Auto goes into the file.
-3. Optionally preview a sample watermark or choose your own transparent PNG.
+4. In **Protect**, choose **On · Unmarked copies** to protect
+   originals without adding a mark. This hides the watermark preview and
+   keeps any watermark settings for later. For a visible mark, choose
+   **On · Watermarked copies** and preview the sample or your own PNG.
    Try a corner or the centre, then adjust size and opacity. The corner inset
    is 3% of the shorter side. Size fits the mark inside the chosen percentage
    of both dimensions. Opacity multiplies the PNG’s own opacity. Resizing and
    rounding can vary slightly between the browser and generated copies.
    Showing or hiding the preview affects only this tab.
-4. Choose **Download appearance.json**. Copy that file into the folder you
-   mounted at `/config` for your site. Keep the exact filename, even if the
-   browser added a number. Copy any `logo.png` and your own `watermark.png`
-   separately. A missing watermark with protection on stops startup. Check
-   the environment overrides below and restart Darkroom.
+5. In **Export**, review protection and choose **Download appearance.json**
+   if you changed the appearance or organiser. Back up the current file.
+   Copy the download to the folder mounted at `/config` (**Path 03: Config**).
+   Keep the exact filename, even if the browser added a number. Copy any
+   `logo.png` and your own `watermark.png` separately. Only watermarked
+   protection requires a PNG at startup.
+6. In Unraid, open **Docker → Darkroom → Edit**. Copy each value shown in
+   Studio into the matching field for Name (`SITE_NAME`), Slogan (`SITE_SLOGAN`)
+   or Galleries (`GALLERIES`). Blank details and unchanged gallery selection
+   produce no value. To remove a slogan, clear it directly in Unraid.
+   Check the [environment overrides](#set-up-the-file-by-hand) and click
+   **Apply**. For file changes alone, restart Darkroom.
 
-The editor remembers settings when browser storage is available. Names and
-images stay in the tab. Keep your download and use **Import** to reopen it.
+Studio keeps changes only in this tab. **Export before refreshing or closing.**
+Use **Import** to reopen `appearance.json`, including gallery IDs,
+cover filenames, photo orders, focal points and photo text. Unraid values are separate and stay unchanged on
+appearance import. Preview images and the trial name are never exported. Studio
+doesn't access browser storage, including settings saved by older versions.
 A failed import leaves the previous settings in place. Fix the file and import
-again before replacing it. **Reset** clears preview images and restores defaults,
+again before replacing it. **Reset** clears Unraid drafts and previews,
 keeping protection and watermark settings if **Protect originals** is on.
-Nothing is uploaded. Visitors never load the editor.
+Nothing is uploaded.
+
+### Save and reopen a Studio bundle
+
+1. In **Export**, review the public text and protection choice. Choose
+   **Download Studio bundle** to keep `darkroom-studio.json` privately.
+   It includes the public name, slogan and gallery selection shown for Unraid
+   plus all appearance settings, including saved filenames, photo text,
+   watermark settings and original protection. Blank site fields and **Keep
+   current settings** still mean no change to those values on your site.
+2. In Studio, choose **Import** and select the bundle. Confirm to replace
+   all edits in this tab and clear local previews. Choose your photos again
+   to preview them. Studio checks the complete file before replacing anything
+   and asks separately before disabling protection or removing a visible mark.
+   Version 1 bundles can be up to 18 KiB, including up to 16 KiB of compact
+   appearance settings.
+3. To install, follow **Export**. Back up your existing settings, download
+   `appearance.json` to Config and copy the displayed values to the matching
+   container settings. Keep the bundle outside Config. Check gallery discovery,
+   environment overrides and protection before applying or restarting.
+
+Supply your Photos folder, `logo.png`, any required `watermark.png`,
+`content.json` and other container settings separately. The bundle contains
+no image files, folder paths, mail settings or credentials. Enter only public
+text in Studio. Anyone with the bundle can read it.
+
+### Keep separate profiles
+
+1. Set up one site or import its Studio bundle. In **Site → Profiles for
+   multiple sites**, give it a private name and choose **Save profile**.
+   This saves a copy in the current tab. Save again after edits. A new
+   name saves another copy of the open site.
+2. To set up a different site, choose **Start blank** before entering its
+   details or importing its `appearance.json`. A blank site starts with
+   protection off. **Reset** keeps active protection and watermark settings,
+   so use it only for the same site.
+3. Pick a saved name and choose **Switch to saved profile**. Confirm to
+   discard unsaved edits and clear local previews. Choose images again if
+   needed. **Export** uses the open draft only. Check the site name, galleries
+   and protection before installing its files.
+4. **Back up all profiles** before refreshing or closing. Keep
+   `darkroom-profiles.json` private and outside Config. It contains every
+   saved name and [Studio bundle](#save-and-reopen-a-studio-bundle),
+   including filenames and captions. It excludes unsaved edits and images.
+   Check that the download finished before choosing **I saved the backup**
+   to dismiss the close reminder. Saving a profile again restores the reminder.
+   Browsers can skip close warnings, so always check your files.
+5. On any computer, open Studio and **Import** the backup. Studio validates
+   the whole file and asks before overwriting matching names. Other profiles
+   and the open draft stay unchanged. Switch to the profile you want to edit.
+
+Version 1 backups can hold up to 50 profiles in 1 MiB. Names are case
+sensitive. Profiles disappear when the tab closes or reloads.
+
+### Organise galleries
+
+Open **appearance.html** and import your current `appearance.json` if you have one.
+In **Galleries**, drop the parent **Photos** folder onto the folder picker
+or press **Choose Photos folder**. For example, choose `Photos` for
+`Photos/Wildlife/fox.jpg`. A browser may ask to upload the folder. Studio
+reads it locally and sends nothing. This leaves publication settings alone.
+
+Studio uses [automatic gallery IDs](#automatic-galleries) and filename order.
+It skips reserved and hidden folders, deeper files and photos the browser
+can’t open. Browser support and server checks can differ. For custom IDs,
+unverified names or browsers without folder support, use the manual steps
+below. Above 2,500 candidate photos, choose a smaller local set or work
+manually. Empty or oversized selections leave your previews in place.
+
+1. In **Organise galleries**, pick a gallery or add one manually. On your
+   site's **Site map** (`/sitemap`), copy its link. Paste it into the editor
+   or type an ID such as `film`. Choose **Open for text** to edit photo text
+   without changing gallery order. **Add** or Enter in the field saves the
+   gallery to your list, including any custom order. Studio keeps only the
+   ID and never visits the link.
+2. Folder previews alone add nothing to `appearance.json`. Changing a layout,
+   cover, focal point or photo order includes the gallery in the saved list.
+   **Move up** or **Move down** turns on **Show
+   these galleries first**. Moving or checking the box saves the whole list.
+   Remove unwanted entries first. The first available gallery becomes
+   your home page by default. In covers mode
+   with multiple galleries, it becomes the first card. All others, including
+   new folders, follow in their usual order. Leave the box off to keep the
+   order from your site. **Remove** clears just that gallery’s settings and previews.
+3. Choose a **Layout** and compare **Desktop** and **Mobile**. **Site default**
+   keeps the existing layout. The preview uses sample titles and up to
+   three photos. Your published titles, curated layouts, captions, file
+   flags and the rest of the gallery can change how rows fit.
+4. Use the folder previews or **Choose photos** to replace this gallery’s
+   selection with individual files. Keep the exact filenames, including
+   capitals. To pick a cover, select its
+   thumbnail. **Use default cover** clears that choice.
+5. To put some photos first, choose just those files. Drag a row onto
+   another position, tap the arrows or focus an arrow and press Enter or
+   Space. Moving a photo saves the entire list in the editor. **Use this
+   order** saves it without moving anything. The preview shows the first
+   three selected photos in that order. The site puts all remaining photos,
+   including new arrivals, after them in their [usual order](#photo-order).
+   You can arrange photos with **Show these galleries first** turned off.
+6. Thumbnails stay available across gallery switches in this tab. Choosing
+   another Photos folder replaces the previews and keeps your edits.
+   Importing settings, restoring samples or refreshing clears the previews.
+   Previously ordered filenames stay on the list even if you choose only
+   some of them. **Clear order** restores the
+   site's usual order and keeps your cover. To start a shorter list, clear
+   the order and choose a new selection.
+7. Choose **Focal point** under a photo. Click or tap the subject in the
+   full image, or move the horizontal and vertical sliders with the arrow
+   keys. Check the 3:2 crop and choose **Apply**. This affects gallery
+   covers on the home page and site map and [mobile panorama previews](#mobile-panorama-previews).
+   The viewer, zoom and loading preview keep the full composition.
+   **Reset to centre** followed by **Apply** clears just that point.
+   Saved points survive **Clear order** and can be reset without local files.
+8. Check **Protect originals**, download `appearance.json`, copy it to
+   your config folder and restart Darkroom. Leave `content.json` and your
+   Unraid settings in place. Check each gallery and the covers on your site map.
+
+Only published galleries and their existing photos can match. Photo orders
+and focal points skip missing names, ambiguous filenames and repeated uses of the same file.
+Those repeated photos keep their relative order and share links. If the chosen
+photo is missing or two different photos in a curated gallery share its
+filename, Darkroom tries `cover.jpg`, then the automatic cover. This never moves,
+renames or uploads photos. The organiser does not control access to files.
+Keep private files outside the photos folder.
+
+### Edit photo text
+
+1. In Studio, **Import** your current `appearance.json` first. In **Galleries**,
+   choose your Photos folder. For individual files, enter the gallery link or
+   ID in **Organise galleries**, choose **Open for text**, then **Choose photos**.
+   Check the ID against your site map, especially for curated galleries.
+2. Choose **Edit text** under a thumbnail. **Title** appears under the photo,
+   **Description** in the viewer and **Alt text for screen readers** describes
+   what the picture shows. All three can be public, including in search
+   results and link previews, even with original protection on.
+3. Typing checks a field. Check an empty field to clear it, including any
+   matching text in `content.json` or enabled JPEG captions. Clearing alt
+   text restores the usual [screen reader fallback](#use-titles-and-captions-from-lightroom).
+   Uncheck a field to remove its Studio override and use the site’s own
+   text again. The preview shows your edits only. Studio never imports
+   embedded captions or turns on `SHOW_PHOTO_CAPTIONS`.
+4. Choose **Apply text**. In **Export**, review public photo text and
+   protection, then download `appearance.json` (16 KiB total). Back up the
+   existing file, copy the download to `/config/appearance.json` and restart
+   Darkroom. Use a version that supports `photoText`. Older versions reject
+   unknown settings. Reopen the download with **Import** to edit saved text
+   by filename or select your photos again for thumbnails.
+
+Edits follow the exact gallery ID and filename, including capitals, even
+if you replace the image. Remove old text before reusing a filename.
+Darkroom skips missing or ambiguous matches within each gallery. The same
+filename in another gallery has its own text. Text edits alone leave
+discovery, order and links intact. No curated gallery list is needed.
 
 ### Set up the file by hand
 
@@ -275,14 +954,22 @@ Nothing is uploaded. Visitors never load the editor.
 |---|---|---|---|
 | `typography` | `TYPOGRAPHY` | `modern` | Any [font pair below](#choosing-fonts) |
 | `theme` | `THEME` | `classic` | Classic dark, automatic colour from each gallery cover (`auto`), or fixed blue (`ocean`), green (`forest`) or warm (`ember`) accents |
-| `cornerRadius` | `CORNER_RADIUS` | 10–18 by layout | 0–32 pixels, with 0 for square. Film and the viewer always stay square |
+| `cornerRadius` | `CORNER_RADIUS` | 10–18 by layout, 8 in the viewer | 0–32 pixels, with 0 for square. The viewer caps rounding at 8 pixels. Film, zoomed photos and fullscreen slideshows stay square |
 | `gallerySpacing` | `GALLERY_SPACING` | Varies by layout | 4–32 pixels between tiles. Isolated photos keep extra breathing room |
 | `nameSize` | `NAME_SIZE` | Responsive | 16–36 pixels for your name in the header |
 | `logoSize` | `LOGO_SIZE` | 48 | 24–80 pixels for the logo box. The image keeps its proportions |
 | `watermarkPosition` | `WATERMARK_POSITION` | `bottom-right` | `top-left`, `top-right`, `bottom-left`, `bottom-right` or `center` |
 | `watermarkSize` | `WATERMARK_SIZE` | 20 | 5–50 percent of the photo’s width and height, keeping the mark’s proportions |
 | `watermarkOpacity` | `WATERMARK_OPACITY` | 65 | 1–100 percent of the PNG’s own opacity |
-| `protectOriginals` | `PROTECT_ORIGINALS` | `false` | `true` to serve only marked photo copies |
+| `protectOriginals` | `PROTECT_ORIGINALS` | `false` | `false` for public originals, `true` for marked copies only, `"unmarked"` for copies without a mark |
+| `galleries` | — | `[]` | One entry per gallery ID, e.g. `[{"id":"film","layout":"urban","cover":"Dawn.jpg","photoOrder":["Sunset.jpg","Dawn.jpg"]}]`. Only `id` is required. Use each filename once in `photoOrder`, without a folder path. |
+| `useGalleryOrder` | — | `false` | `true` puts published galleries in the order listed above, followed by the rest |
+| `photoText` | — | `[]` | One entry per gallery and filename, e.g. `[{"gallery":"film","file":"Dawn.jpg","caption":"First light","alt":"Sunrise over the harbour"}]`. Include at least one of `caption` (title), `description` or `alt`. [How overrides work](#edit-photo-text) |
+
+Inside a gallery entry, add `"focalPoints":{"Dawn.jpg":[80,25]}` to keep
+the point 80% from the left and 25% from the top in view. Use exact
+filenames without folder paths and two whole numbers from 0 to 100.
+The default is `[50,50]`. Only the dimension that gets cropped will shift.
 
 Darkroom reduces large names and logos on narrow screens. Each appearance
 environment setting overrides the matching file setting unless blank or set to
@@ -313,6 +1000,14 @@ opens without it. PNG limits are 4 MiB on disk, 4096 pixels per side and
 
 ### Watermarks and original protection
 
+**To protect originals without a visible watermark**, set
+`PROTECT_ORIGINALS=unmarked` before publishing and recreate the container.
+Or put `{"protectOriginals":"unmarked"}` in `appearance.json` and restart
+Darkroom. Leave out `watermark.png` if you like. If one is installed,
+Darkroom still validates it but omits it from every photo, including zoom.
+
+**To add a visible watermark**, follow these steps.
+
 1. Save your signature or logo as a still PNG with a transparent background.
    Crop away excess space and choose a colour that shows up on your photos.
    Put it in the config folder as `watermark.png` (in Docker, `/config/watermark.png`).
@@ -339,18 +1034,22 @@ For example, this puts a slightly larger, fainter mark in the middle.
 }
 ```
 
-You can leave out `watermark.png` when protection is off. A broken or fully
-transparent mark stops startup even then. An invalid `PROTECT_ORIGINALS`
-value or a missing mark with protection enabled also stops startup.
-With protection on, a photo appears
-once a marked WebP is ready. Refresh the page after processing. Direct links,
-social previews, the site map and zoom use marked copies. Even `?original`
-returns a marked copy (up to 3840 pixels on the long side) or a 404.
+In the file, use JSON booleans for `true` and `false` and a quoted string for
+`"unmarked"`. An invalid setting, a missing PNG with `true`, or a broken or
+fully transparent PNG in any mode stops startup. With `inherit` or a blank
+environment setting, a missing file or omitted protection setting defaults
+to public originals. Set the mode in the environment to keep it across edits.
+
+**Both protection modes** wait for a re-encoded WebP before showing a photo.
+Refresh the page after processing. Galleries, About portraits, direct links,
+social previews and the site map use display copies stripped of embedded metadata.
+Even zoom and `?original` return only a display copy (up to 3840 pixels on the
+long side, never enlarged) or a 404. Smaller photos can retain their full dimensions.
 GIF and AVIF inputs, oversized files and photos that fail processing stay
 unavailable. Export them as smaller sRGB JPEG, PNG or WebP files.
 
 Keep the cache private and let only this site write to it. Never serve the
-photos folder separately. If you switch on protection or replace a mark,
+photos folder separately. If you change protection mode or replace a mark,
 purge older copies from any proxy or CDN you use. Darkroom rebuilds its own
 copies but cannot recall previous downloads, browser caches or shared previews.
 Visitors can still save or capture displayed photos. Filenames, captions and
@@ -393,12 +1092,18 @@ fallback fonts for missing characters.
 | `ABOUT_PHOTO` | first image in `about/` | Profile photo, as a path inside `/photos` |
 | `SOCIAL_INSTAGRAM`, `SOCIAL_X`, `SOCIAL_FACEBOOK`, `SOCIAL_LINKEDIN`, `SOCIAL_BEHANCE`, `SOCIAL_FLICKR`, `SOCIAL_YOUTUBE`, `SOCIAL_500PX`, `SOCIAL_LINKTREE` | *(empty)* | Full `https://` URLs; each one set adds an icon. `SOCIAL_LINKTREE` takes any link-in-bio page (Linktree, Beacons, Carrd…) |
 | `SOCIAL_EMAIL` | *(empty)* | An address shown as an email icon |
-| `GALLERIES` | `featured,fauna,people,landscape,urban,film` | Which galleries to show, in order |
-| `GALLERY_<ID>_TITLE` | per gallery | Rename a gallery, e.g. `GALLERY_FAUNA_TITLE=Wildlife` |
-| `GALLERY_<ID>_TAGLINE` | per gallery | The quote under a gallery's title |
-| `SHOW_PLACEHOLDERS` | `true` | `false` hides empty galleries unless all are empty |
+| `GALLERIES` | `featured,fauna,people,landscape,urban,film` | Built-in galleries in order, or `auto` alone for [automatic galleries](#automatic-galleries) |
+| `HOME_PAGE` | `gallery` | Open the first gallery or choose `covers` for a [grid of gallery covers](#choose-the-home-page) |
+| `SMART_LAYOUTS` | `false` | Set to `true` for [smart layouts](#smart-layouts) based on each folder’s photos |
+| `PHOTO_ORDER` | `filename` | [Photo order](#photo-order) inside each gallery. Choose `filename`, `newest`, `oldest` or `date-taken` |
+| `GALLERY_<ID>_TITLE` | per gallery | Rename a built-in gallery, e.g. `GALLERY_FAUNA_TITLE=Wildlife` |
+| `GALLERY_<ID>_TAGLINE` | per gallery | The quote under a built-in gallery's title |
+| `SHOW_PLACEHOLDERS` | `true` | For fixed lists, `false` hides empty galleries unless all are empty |
 | `MARK_PLACEHOLDERS` | `true` | Small "Placeholder" tag on stand-in photos |
 | `SHOW_EXIF` | `false` | Only the exact value `true` shows camera settings in the viewer |
+| `SHOW_PHOTO_CAPTIONS` | `false` | Only the exact value `true` publishes [embedded JPEG titles and descriptions](#use-titles-and-captions-from-lightroom) |
+| `SHOW_GALLERY_INTROS` | `false` | Only the exact value `true` publishes [gallery introductions](#add-a-gallery-introduction) from `description.txt` |
+| `MOBILE_PANORAMA` | `false` | Set to `true` for taller [mobile panorama previews](#mobile-panorama-previews) |
 | `CONTACT_TO` | *(empty)* | Where contact-form messages go |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | *(empty)* | The Gmail account that sends them (see below) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | `smtp.gmail.com`, `465`, `true` | Use another mail server instead of Gmail. Darkroom rejects non-integer or out-of-range ports at startup |
@@ -409,7 +1114,8 @@ fallback fonts for missing characters.
 | `EARLY_HINTS` | `false` | May send a font-only 103 on the first HTML response of a fresh HTTP/1.1 connection |
 | `TRUST_PROXY_HOPS` | `1` | Entries to skip from the right of `X-Forwarded-For`. Integers clamp to 1–32, invalid input falls back to 1 |
 | `TRUSTED_PROXIES` | loopback, RFC 1918, `fc00::/7` | Comma-separated CIDRs for the immediate proxy. An empty or invalid list trusts no peers |
-| `ENCODE_CONCURRENCY` | `2` | Background image workers. Integers clamp to 1–8, invalid input falls back to 2 |
+| `RESOURCE_PROFILE` | `balanced` | Background encoding workers. `balanced` (2), `low-power` (1), `performance` (4). Unknown profiles use 2 |
+| `ENCODE_CONCURRENCY` | `profile` | Blank or `profile` uses `RESOURCE_PROFILE`. Integers override it and clamp to 1–8. Invalid input uses 2 |
 | `PUID`, `PGID` | *(unset)* | User and group for privilege dropping on a root start only (defaults to 99:100) |
 
 Use exactly `true` to enable `HSTS_ENABLED`, `EARLY_HINTS` or `TRUST_PROXY`.
@@ -474,7 +1180,8 @@ gallery in the given order, put a photo at `/photos/urban/tower.jpg` and use
 
 Set an optional `description` on a gallery or photo for search engines. Your
 photo's `alt` takes priority for screen readers. When blank, Darkroom uses the
-photo description, then the caption, then the filename.
+photo description, then the caption, then [optional embedded text](#use-titles-and-captions-from-lightroom)
+before falling back to the filename.
 
 Use local paths under `images/` and positive dimensions. With `autoScanFolders` enabled,
 additional photos in each gallery folder are appended. Malformed JSON or an invalid
@@ -484,17 +1191,52 @@ in `/config` replaces the built-in icon.
 ### Links and viewer controls
 
 Replace `/#fauna` with `/fauna` and `/#about` with `/about`. Browsers never send
-fragments to the server, so old hash links open the first gallery. Both `/` and
-`/index.html` serve that gallery. Each enabled gallery has its own path, as do
+fragments to the server, so old hash links open the configured home page.
+Both `/` and `/index.html` serve it. Each enabled gallery has its own path, as do
 `/contact`, `/thanks` and `/sitemap`. Image links under `/images/` still accept
 `?w=` but use available sizes or, without protection, the original.
 
-To share the photograph on screen, right-click or long-press **Photo link** and
-copy the link, or follow it and copy the address bar. After a swipe or arrow
-scroll the address bar can still show the previous photo. **Photo link** always
-points to the visible photo in its named gallery, even from the home page.
+Choose **Share** to open your device’s share menu. If sharing is unavailable,
+Darkroom copies the link and briefly shows **Link copied**, or offers the
+address for you to copy manually. Cancelling the share menu leaves your
+clipboard alone.
+
+You can also right-click or long-press **Share** and copy the link, even
+without JavaScript. After a swipe or arrow scroll the address bar can still
+show the previous photo. **Share** points to the visible photo in its named
+gallery, even from the home page.
 Use Previous, Next and Close, or tap the empty space around the photo to close.
 Swipe and arrow scrolling depend on browser support. Escape does not close the viewer.
+
+With JavaScript enabled, the viewer can show a temporary preview while the
+larger photo loads. It uses the matching gallery tile already in the browser,
+including any watermark and the full width of a cropped panorama. The preview
+adds no download and disappears when you leave the photo or loading fails.
+With reduced motion enabled, the larger photo replaces it without a fade.
+
+With JavaScript enabled, controls and captions fade after four seconds of
+inactivity. Tap the photo, move the pointer or use the keyboard to bring
+them back. Controls stay visible while you tab through them. With reduced
+motion enabled they disappear without fading. Without JavaScript they
+stay visible.
+
+### Browse nearby photos
+
+With JavaScript enabled, choose **Show thumbnails** in a gallery with at
+least two photos. A strip below the controls shows up to seven photos.
+The white border marks the current one. Swipe along the strip on a narrow
+screen and tap a thumbnail to jump to that photo.
+
+To use the keyboard, Tab to **Show thumbnails** and press Enter or Space.
+Focus starts on the current photo. Use Left and Right to move between
+thumbnails and Enter to open one. Press Escape while focused on a thumbnail
+or choose **Hide thumbnails** to collapse the strip. It also closes when
+you leave the viewer.
+
+The strip starts closed and loads nothing until you open it. It reuses
+photos already in the browser or a small published copy with the same
+watermark settings. A number keeps the link usable when no preview is
+available.
 
 ### Play a slideshow
 
@@ -513,6 +1255,25 @@ If your browser offers **Enter fullscreen**, you can choose it before
 pressing Play. Choose **Exit fullscreen** to return to the window. Playback
 also works in the usual viewer. Both features need JavaScript.
 
+### Run an exhibition on a TV or gallery display
+
+Open the first photo you want to show and choose **Exhibition**. In a
+gallery with at least two photos, this starts the seven-second loop and
+asks the browser for fullscreen. If fullscreen is unavailable or refused,
+the show continues in the window. It needs JavaScript and never starts
+automatically.
+
+Each photo fits the display against black, with the same protection and
+watermark as the viewer. Captions and thumbnails stay hidden. The cursor
+and controls disappear when idle. Move the pointer to show the controls.
+Slide changes are instant and the viewer respects reduced motion.
+
+Choose **Pause**, tap the photo or press Space to pause. Choose **Resume**
+or press Space again to continue. Switching tabs pauses the show too.
+Choose **Exit exhibition** or press Escape to return to the current photo
+with playback stopped. An open thumbnail strip returns. If you entered
+fullscreen before starting, use **Exit exhibition** to keep it.
+
 ### Zoom and photo enquiries
 
 With JavaScript enabled, use the magnifier by the photo number or double-click
@@ -523,7 +1284,7 @@ double-click also reset the view. Changing photos, closing or resizing resets
 zoom. Browser zoom shortcuts and pinch outside the photo remain available.
 
 Zoom needs no setup. It enlarges the current picture immediately. Once you
-pause, it can request the original (a marked copy under protection) if the selected image has too
+pause, it can request the original (a display copy under protection) if the selected image has too
 few pixels for the enlarged view. It keeps the current picture until the
 higher-resolution image decodes. On touch devices or screens up to 768 CSS pixels wide,
 that extra request is limited to 12 megapixels and 8 MiB. Elsewhere the limits
@@ -532,7 +1293,7 @@ Above these limits or if loading fails, you can still zoom the current picture.
 These limits apply only to extra zoom requests. Normal responsive image
 selection can use the original before encoding completes unless protection is on.
 
-Choose **Enquire** beside **Photo link** to ask about the photo on screen.
+Choose **Enquire** beside **Share** to ask about the photo on screen.
 Contact shows a thumbnail and a link back to that photo. If you need to
 correct a field, the photo stays with your draft. If the photo is no longer
 available when you send, Darkroom keeps the draft and lets you choose
@@ -561,6 +1322,22 @@ If you remove a photo, its `/photo/…` share link returns 404. A link like
 gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
 a gallery while another still has photos can make its URL return 404.
 Older links like `/urban#shot-2` still open the photo currently in that position.
+
+### Return to a gallery
+
+When you come back to a gallery, Darkroom scrolls to where you stopped
+browsing. Choose **Resume photo** to reopen your last full photo. You can
+close a photo and scroll further down the gallery without losing that link.
+If you leave with the viewer open, the gallery returns to that photo’s tile.
+Shared links and explicit fragments still take you to their own destinations.
+Back, Forward and reload keep the browser’s usual scroll behaviour.
+
+Your browser keeps the gallery ID, photo IDs and a relative scroll position
+for up to 12 galleries in this site's local storage. Reordering photos keeps
+your place. Removed photos are skipped. Darkroom never sends these saved
+positions to the server or syncs them across devices. Clear site data to
+forget them on a shared device. This also clears favourites. With scripts
+or storage blocked, galleries still work without this feature.
 
 ### Favourites
 

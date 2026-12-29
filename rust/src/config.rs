@@ -50,6 +50,8 @@ impl std::fmt::Debug for Mail {
 /// treat it differently from "render these".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Galleries {
+    /// Publish top-level folders only when explicitly requested.
+    Auto,
     /// The ids to render, in order, duplicates kept.
     Selected(Vec<String>),
     /// `GALLERIES` was set to something that named no gallery that exists.
@@ -62,7 +64,7 @@ impl Galleries {
     pub fn ids(&self) -> &[String] {
         match self {
             Self::Selected(ids) => ids,
-            Self::NoneKnown => &[],
+            Self::Auto | Self::NoneKnown => &[],
         }
     }
 
@@ -70,6 +72,31 @@ impl Galleries {
     #[must_use]
     pub fn none_known(&self) -> bool {
         matches!(self, Self::NoneKnown)
+    }
+}
+
+/// Order of photos discovered inside each gallery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PhotoOrder {
+    #[default]
+    Filename,
+    Newest,
+    Oldest,
+    DateTaken,
+}
+
+impl PhotoOrder {
+    fn parse(raw: &str) -> Self {
+        match raw {
+            "newest" => Self::Newest,
+            "oldest" => Self::Oldest,
+            "date-taken" => Self::DateTaken,
+            _ => Self::Filename,
+        }
+    }
+
+    pub(crate) fn needs_date(self) -> bool {
+        self == Self::DateTaken
     }
 }
 
@@ -170,10 +197,13 @@ pub struct Config {
     pub about_location: String,
     /// `ABOUT_PHOTO`, a path inside the photos folder; empty when unset.
     pub about_photo: String,
-    /// `GALLERIES`, already split, trimmed, lowercased and filtered to known ids, with the order
-    /// and any duplicates kept.
+    /// `GALLERIES`, either discovery or a filtered list in the requested order.
     pub galleries: Galleries,
-    /// `GALLERIES` as it was read, trimmed — kept only so a warning can quote it.
+    /// `HOME_PAGE=covers` opens a choice of galleries when there are several.
+    pub home_covers: bool,
+    /// Choose layouts from the shapes of published folder photos.
+    pub smart_layouts: bool,
+    /// Trimmed `GALLERIES` for callers inspecting the diagnostic. Omit it from logs.
     pub galleries_raw: String,
     /// Per-gallery title and tagline overrides, keyed by gallery id.
     pub gallery_overrides: Vec<(String, GalleryOverride)>,
@@ -183,8 +213,16 @@ pub struct Config {
     pub show_placeholders: bool,
     /// `MARK_PLACEHOLDERS`.
     pub mark_placeholders: bool,
+    /// `PHOTO_ORDER` leaves explicitly listed photos in place.
+    pub photo_order: PhotoOrder,
     /// Only an explicit `SHOW_EXIF=true` publishes camera settings.
     pub show_exif: bool,
+    /// Publish embedded titles and descriptions only on explicit opt-in.
+    pub show_photo_captions: bool,
+    /// Only an explicit opt-in publishes gallery description files.
+    pub show_gallery_intros: bool,
+    /// Center-crop wide gallery previews on portrait phones.
+    pub mobile_panorama: bool,
     /// `CONTACT_TO`.
     pub contact_to: String,
     /// The mail settings.
@@ -233,16 +271,7 @@ impl Config {
 
         let gallery_overrides = known_galleries
             .iter()
-            .map(|id| {
-                let key = id.to_uppercase();
-                (
-                    (*id).to_owned(),
-                    GalleryOverride {
-                        title: non_empty(env.get_or_empty(&format!("GALLERY_{key}_TITLE"))),
-                        tagline: non_empty(env.get_or_empty(&format!("GALLERY_{key}_TAGLINE"))),
-                    },
-                )
-            })
+            .map(|id| ((*id).to_owned(), GalleryOverride::from_env(env, id)))
             .collect();
 
         let about_location = {
@@ -263,16 +292,18 @@ impl Config {
 
         Ok(Self {
             port: crate::parse_port(env.raw("PORT")),
-            photos_dir: resolve_dir(env.get_or_empty("PHOTOS_DIR"), app_root, "photos"),
+            photos_dir: photos_dir(env, app_root),
             photo_locale: env.process_locale().map(str::to_owned),
             config_dir: resolve_dir(env.get_or_empty("CONFIG_DIR"), app_root, "config"),
             cache_dir: resolve_dir(env.get_or_empty("CACHE_DIR"), app_root, ".cache"),
-            encode_concurrency: env
-                .get("ENCODE_CONCURRENCY", "2")
-                .parse::<isize>()
-                .unwrap_or(2)
-                .clamp(1, 8)
-                .unsigned_abs(),
+            encode_concurrency: match env.get("ENCODE_CONCURRENCY", "profile") {
+                "profile" => match env.get("RESOURCE_PROFILE", "balanced") {
+                    "low-power" => 1,
+                    "performance" => 4,
+                    _ => 2,
+                },
+                value => value.parse::<isize>().unwrap_or(2).clamp(1, 8).unsigned_abs(),
+            },
             site_name: env.get("SITE_NAME", "[Your Name]").to_owned(),
             public_url: match env.get_or_empty("PUBLIC_URL") {
                 "" => PublicUrl::default(),
@@ -286,11 +317,15 @@ impl Config {
             about_bio: env.get("ABOUT_BIO", DEFAULT_BIO).to_owned(),
             about_location,
             about_photo: env.get_or_empty("ABOUT_PHOTO").to_owned(),
-            galleries: if requested.is_empty() {
+            galleries: if galleries_raw.eq_ignore_ascii_case("auto") {
+                Galleries::Auto
+            } else if requested.is_empty() {
                 Galleries::NoneKnown
             } else {
                 Galleries::Selected(requested)
             },
+            home_covers: env.get_or_empty("HOME_PAGE") == "covers",
+            smart_layouts: env.exact_true_dialect("SMART_LAYOUTS"),
             galleries_raw,
             gallery_overrides,
             socials: SOCIAL_TYPES
@@ -305,7 +340,11 @@ impl Config {
                 .collect(),
             show_placeholders: env.flag("SHOW_PLACEHOLDERS", true),
             mark_placeholders: env.flag("MARK_PLACEHOLDERS", true),
+            photo_order: PhotoOrder::parse(env.get_or_empty("PHOTO_ORDER")),
             show_exif: env.exact_true_dialect("SHOW_EXIF"),
+            show_photo_captions: env.exact_true_dialect("SHOW_PHOTO_CAPTIONS"),
+            show_gallery_intros: env.exact_true_dialect("SHOW_GALLERY_INTROS"),
+            mobile_panorama: env.exact_true_dialect("MOBILE_PANORAMA"),
             contact_to: env.get_or_empty("CONTACT_TO").to_owned(),
             mail: Mail {
                 user: env.get_or_empty("GMAIL_USER").to_owned(),
@@ -332,7 +371,7 @@ impl Config {
             .map_or("", |(_, raw)| raw.as_str())
     }
 
-    /// What a warning should quote when `GALLERIES` named nothing that exists.
+    /// The original selection when `GALLERIES` named nothing that exists.
     #[must_use]
     pub fn galleries_raw_display(&self) -> String {
         self.galleries_raw.clone()
@@ -369,7 +408,7 @@ pub struct InvalidSmtpPort;
 
 impl std::fmt::Display for InvalidSmtpPort {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SMTP_PORT must be an integer from 0 through 65535")
+        f.write_str("SMTP_PORT must be an integer from 0 through 65535. For Gmail use 465 with SMTP_SECURE=true.")
     }
 }
 
@@ -395,8 +434,22 @@ fn smtp_port(value: &str) -> Result<u16, InvalidSmtpPort> {
     Ok(port)
 }
 
+impl GalleryOverride {
+    fn from_env(env: &Env, id: &str) -> Self {
+        let key = id.to_uppercase();
+        Self {
+            title: non_empty(env.get_or_empty(&format!("GALLERY_{key}_TITLE"))),
+            tagline: non_empty(env.get_or_empty(&format!("GALLERY_{key}_TAGLINE"))),
+        }
+    }
+}
+
 fn non_empty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_owned())
+}
+
+pub(crate) fn photos_dir(env: &Env, app_root: &Path) -> PathBuf {
+    resolve_dir(env.get_or_empty("PHOTOS_DIR"), app_root, "photos")
 }
 
 fn resolve_dir(explicit: &str, app_root: &Path, default: &str) -> PathBuf {
@@ -543,6 +596,56 @@ mod tests {
             assert!(!config(&[("SHOW_EXIF", value)]).show_exif);
         }
         assert!(config(&[("SHOW_EXIF", "true")]).show_exif);
+    }
+
+    #[test]
+    fn captions_require_a_separate_explicit_opt_in() {
+        assert!(!config(&[("SHOW_EXIF", "true")]).show_photo_captions);
+        for value in ["", "false", "1", "TRUE", "true ", "false|true"] {
+            assert!(!config(&[("SHOW_PHOTO_CAPTIONS", value)]).show_photo_captions);
+        }
+        let enabled = config(&[("SHOW_PHOTO_CAPTIONS", "true")]);
+        assert!(enabled.show_photo_captions);
+        assert!(!enabled.show_exif);
+    }
+
+    #[test]
+    fn gallery_intros_require_a_separate_explicit_opt_in() {
+        assert!(!config(&[]).show_gallery_intros);
+        assert!(!config(&[("SHOW_PHOTO_CAPTIONS", "true")]).show_gallery_intros);
+        for value in ["", "false", "1", "TRUE", "true ", "false|true"] {
+            assert!(!config(&[("SHOW_GALLERY_INTROS", value)]).show_gallery_intros);
+        }
+        assert!(config(&[("SHOW_GALLERY_INTROS", "true")]).show_gallery_intros);
+    }
+
+    #[test]
+    fn resource_profiles_and_worker_overrides() {
+        for (profile, workers) in [
+            ("balanced", 2),
+            ("low-power", 1),
+            ("performance", 4),
+            ("unknown", 2),
+            ("", 2),
+        ] {
+            let setting = ("RESOURCE_PROFILE", profile);
+            assert_eq!(config(&[setting]).encode_concurrency, workers);
+            for (value, expected) in [
+                ("profile", workers),
+                (" ", workers),
+                ("2", 2),
+                (" 5 ", 5),
+                ("0", 1),
+                ("9", 8),
+                ("many", 2),
+            ] {
+                assert_eq!(
+                    config(&[setting, ("ENCODE_CONCURRENCY", value)]).encode_concurrency,
+                    expected,
+                    "profile={profile}, override={value}"
+                );
+            }
+        }
     }
 
     #[test]

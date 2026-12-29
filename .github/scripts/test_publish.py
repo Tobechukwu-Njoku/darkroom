@@ -47,6 +47,34 @@ def publish(revision, head, *, after=None, failed=False, ref=MAIN, versions=()):
 
 
 class PublicationTest(unittest.TestCase):
+    def test_build_identity_uses_checkout_and_utc_commit_date(self):
+        script = next(step["run"] for step in WORKFLOW["jobs"]["test"]["steps"]
+                      if step.get("id") == "build")
+        stubs = r"""
+git() {
+  case "$*" in
+    "rev-parse HEAD") echo 0123456789abcdef0123456789abcdef01234567 ;;
+    "show -s --format=%ct HEAD") echo 86400 ;;
+    *) exit 1 ;;
+  esac
+}
+"""
+        valid = ("1.2.3", "0.0.0", "1.2.3-rc.1", "1.2.3+001",
+                 "10.20.30-0.01a.x-y+linux.007")
+        invalid = ("private", "01.2.3", "1.02.3", "1.2.03", "1.2.3-01",
+                   "1.2.3-rc.00+001", "1.2.3-+build", "1.2.3+one+two",
+                   "1.2.3-rc_1", "1.2.3+build..2")
+        cases = [(MAIN, "sha-0123456"), ("refs/heads/v1.2.3", "sha-0123456")]
+        cases.extend(("refs/tags/v" + tag, tag) for tag in valid)
+        cases.extend(("refs/tags/v" + tag, "sha-0123456") for tag in invalid)
+        for ref, version in cases:
+            with self.subTest(ref=ref):
+                output = subprocess.check_output(
+                    ["bash", "-ec", stubs + script], text=True,
+                    env={"TZ": "UTC+08", "GITHUB_REF": ref, "GITHUB_OUTPUT": "/dev/null"})
+                self.assertEqual(output.strip(),
+                                 f"info=version={version} revision=0123456789ab build-date=1970-01-02")
+
     def test_late_older_build_does_not_displace_current_main(self):
         # A is publishing. C finishes checks before B, so both must stay queued.
         self.assertEqual(PUBLISH["concurrency"], {

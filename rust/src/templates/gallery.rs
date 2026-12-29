@@ -56,6 +56,46 @@ fn sizes_attr(sizes: &Sizes) -> String {
 
 mod book;
 
+const PANORAMA_RATIO: f64 = 2.35;
+
+// Use only the visible, orientation-corrected dimensions from discovery.
+// A filename accent is specific to its layout, so leave flagged sets alone.
+fn smart_layout(photos: &[Value]) -> Option<&'static str> {
+    let count = photos.len();
+    if count < 3 {
+        return None;
+    }
+    let (mut portraits, mut landscapes, mut panoramas) = (0, 0, 0);
+    for photo in photos {
+        if ["placeholder", "full", "isolate", "feature"]
+            .iter()
+            .any(|&key| photo[key] == true)
+        {
+            return None;
+        }
+        let width = photo["w"].as_f64()?;
+        let height = photo["h"].as_f64()?;
+        if width <= 0. || height <= 0. {
+            return None;
+        }
+        if width < height {
+            portraits += 1;
+        } else if width > height {
+            landscapes += 1;
+            if width / height >= PANORAMA_RATIO {
+                panoramas += 1;
+            }
+        }
+    }
+    if panoramas >= count.div_ceil(3) || landscapes > count / 2 {
+        Some("landscape")
+    } else if portraits > count / 2 {
+        Some("people")
+    } else {
+        Some("featured")
+    }
+}
+
 // Indexed only while rendering published galleries. The two indices belong
 // to this snapshot and are never accepted from a visitor.
 #[derive(Clone, Debug)]
@@ -75,6 +115,7 @@ struct Photo<'a> {
     ratio: f64,
     src: String,
     marked: bool,
+    panorama: bool,
     share: bool,
     metadata: Option<Html>,
     sizes: OnceCell<Sizes>,
@@ -107,6 +148,7 @@ impl<'a> Photo<'a> {
             src: original(data, "src"),
             sizes: OnceCell::new(),
             marked: site.model["markPlaceholders"] == true && data["placeholder"] == true,
+            panorama: site.model["mobilePanorama"] == true && ratio >= PANORAMA_RATIO,
             share: site.public_url.configured() && metadata.is_some(),
             metadata,
         }
@@ -116,20 +158,41 @@ impl<'a> Photo<'a> {
         // WebKit can fetch a preloaded lazy image twice.
         let hinted = self.n == 1;
         let loading = if hinted { "eager" } else { "lazy" };
+        // Cover scales the whole source to the crop height. Account for the
+        // invisible sides in both the picture and the first tile's preload.
+        let sizes = if self.panorama {
+            fixed(&format!(
+                "(width < 700px) and (orientation: portrait) {:.4}vw, {}",
+                94. * self.ratio / 1.5,
+                sizes_attr(&sizes)
+            ))
+        } else {
+            sizes
+        };
         let attr = sizes_attr(&sizes);
         self.sizes.set(sizes).expect("one tile per photo");
         let alt = text(self.data, "alt");
+        let contextual = self.data["contextualAlt"] == true;
         let caption = text(self.data, "caption");
         let image = self.metadata.is_some();
         html! {
-            figure.ph style={"--r:" (self.ratio) ";" (style)}
+            figure.ph.panorama[self.panorama] style={"--r:" (self.ratio) ";" (style)}
                 itemprop=[image.then_some("image")] itemscope[image]
                 itemtype=[image.then_some("https://schema.org/ImageObject")] {
                 @if let Some(metadata) = &self.metadata { (metadata) }
                 a.frame id={"tile-" (self.n)} href={"#" (&self.id)}
-                    aria-label={"View photo " (self.n) @if !alt.is_empty() { ", " (alt) }} {
+                    aria-label={
+                        @if contextual {
+                            @if self.panorama { "View full panorama, " } @else { "View " }
+                            (alt)
+                        } @else {
+                            @if self.panorama { "View full panorama " } @else { "View photo " }
+                            (self.n) @if !alt.is_empty() { ", " (alt) }
+                        }
+                    } {
                     (picture(self.data, &attr, &html! {
-                        img loading=(loading) src=(&self.src) alt=(alt) width=(self.data["w"]) height=(self.data["h"]);
+                        img loading=(loading) src=(&self.src) alt=(alt) width=(self.data["w"]) height=(self.data["h"])
+                            style=[self.data["cropStyle"].as_str().filter(|_| self.panorama)];
                     }))
                     @if self.marked { span.ph__tag { "Placeholder" } }
                 }
@@ -160,10 +223,20 @@ impl<'a> Photo<'a> {
     fn shot(&self, gallery: &str, photos: &[Self], enquiry: Option<&str>) -> Html {
         let count = photos.len();
         let n = self.n;
+        let position = format!("Photo {n} of {count}");
+        // Focus lands on the group. Keep its position on the image for
+        // favourites, but announce the contextual label only on the group.
+        let contextual = self.data["contextualAlt"] == true;
+        let (group, alt) = if contextual {
+            (text(self.data, "alt"), position.as_str())
+        } else {
+            (position.as_str(), text(self.data, "alt"))
+        };
         let prev = &photos[if n == 1 { count - 1 } else { n - 2 }];
         let next = &photos[n % count];
         let caption = text(self.data, "caption");
         let settings = text(self.data, "viewerExif");
+        let description = text(self.data, "viewerDescription");
         // Several gallery slots can share one SVG. Only its painted area
         // should intercept taps in the viewer.
         let ratio = placeholders::by_path(text(self.data, "src")).map_or(self.ratio, |tile| {
@@ -191,23 +264,28 @@ impl<'a> Photo<'a> {
             }
         });
         html! {
-            div.shot id=(&self.id) tabindex="-1" role="group" aria-label={"Photo " (n) " of " (count)} style={"--r:" (ratio)} {
+            div.shot id=(&self.id) tabindex="-1" role="group" aria-label=(group) style={"--r:" (ratio)} {
                 span.shot-alias id={"shot-" (n)} tabindex="-1" {}
                 a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" {
                     span.backdrop {}
                 }
                 (picture(self.data, &viewer, &html! {
-                    img loading="lazy" fetchpriority="low" style=[detail] data-zoom=[zoom] src=(&self.src) alt=(text(self.data,"alt"));
+                    img loading="lazy" fetchpriority="low" style=[detail] data-zoom=[zoom] src=(&self.src) alt=(alt)
+                        aria-hidden=[contextual.then_some("true")];
                 }))
                 div.controls {
                     @if count > 1 {
                         a.prev href={"#" (&prev.id)} aria-label="Previous photograph" { (chevron()) }
                     }
                     div.legend {
-                        span { (n) " / " (count) }
-                        @if !caption.is_empty() || !settings.is_empty() {
-                            p {
+                        span aria-hidden=[contextual.then_some("true")] { (n) " / " (count) }
+                        @if !caption.is_empty() || !description.is_empty() || !settings.is_empty() {
+                            p tabindex=[(!caption.is_empty() || !description.is_empty()).then_some("0")] {
                                 (caption)
+                                @if !description.is_empty() {
+                                    @if !caption.is_empty() { br; }
+                                    (description)
+                                }
                                 @if !settings.is_empty() { span.exif { (settings) } }
                             }
                         }
@@ -220,7 +298,15 @@ impl<'a> Photo<'a> {
                             @if self.share { "/photo/" (gallery) "." (&self.id) }
                             @else { "/" (gallery) }
                             "#" (&self.id)
-                        } { "Photo link" }
+                        } {
+                            svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                                stroke-linejoin="round" aria-hidden="true" {
+                                path d="M12 15V3m-5 5 5-5 5 5M4 12v9h16v-9" {}
+                            }
+                            "Share"
+                        }
+                        span.share-status role="status" {}
                         @if let Some(key) = enquiry {
                             a.enquire href={"/contact?photo=" (key)} { "Enquire" }
                             @if key.len() <= crate::contact::MAX_KEY {
@@ -259,18 +345,30 @@ pub(super) fn render(
         .enumerate()
         .map(|(i, p)| Photo::new(p, i, site, &mut seen))
         .collect();
-    let layout = text(category, "layout");
+    let id = text(category, "id");
+    let layout = site
+        .appearance
+        .galleries
+        .get(id)
+        .and_then(|g| g.layout.as_deref())
+        .or_else(|| {
+            if site.model["smartLayouts"] == true {
+                smart_layout(items(category, "photos"))
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| text(category, "layout"));
     let tiles = if layout == "film" {
         film(&photos)
     } else {
         book::render(&photos, layout, site.appearance.gallery_spacing)
     };
     let preload = photos.first().map_or_else(|| html! {}, hint);
-    let id = text(category, "id");
     (
         preload,
         html! {
-            section.gallery aria-label={(text(category,"title")) " gallery"} { (tiles) }
+            section.gallery data-gallery=(id) aria-label={(text(category,"title")) " gallery"} { (tiles) }
             @if !photos.is_empty() {
                 div.viewer role="region" aria-label="Photo viewer" {
                     @for photo in &photos {
@@ -360,6 +458,44 @@ mod tests {
         render(&json!({"id":"coast","layout":layout,"photos":photos}), true)
             .1
             .into_string()
+    }
+
+    #[test]
+    fn smart_layout_uses_the_mix_independently_of_order() {
+        for (widths, expected) in [
+            ([65, 80, 75, 150, 235], "people"),
+            ([135, 70, 150, 180, 100], "landscape"),
+            ([65, 65, 65, 235, 300], "landscape"),
+            ([65, 65, 65, 234, 300], "people"),
+            ([65, 80, 100, 125, 150], "featured"),
+            ([100; 5], "featured"),
+        ] {
+            let mut photos = frames(&widths);
+            assert_eq!(smart_layout(&photos), Some(expected));
+            photos.reverse();
+            assert_eq!(smart_layout(&photos), Some(expected));
+        }
+        assert_eq!(smart_layout(&frames(&[235, 70, 70])), Some("landscape"));
+    }
+
+    #[test]
+    fn smart_layout_keeps_small_unknown_demo_and_flagged_sets() {
+        let photos = frames(&[50; 3]);
+        for n in 0..3 {
+            assert_eq!(smart_layout(&photos[..n]), None);
+        }
+        for key in ["w", "h"] {
+            let mut missing = photos.clone();
+            missing[1][key] = Value::Null;
+            assert_eq!(smart_layout(&missing), None);
+            missing[1][key] = json!(0);
+            assert_eq!(smart_layout(&missing), None);
+        }
+        for flag in ["placeholder", "full", "isolate", "feature"] {
+            let mut flagged = photos.clone();
+            flagged[2][flag] = json!(true);
+            assert_eq!(smart_layout(&flagged), None);
+        }
     }
 
     fn group_sizes(html: &str, class: &str) -> Vec<usize> {

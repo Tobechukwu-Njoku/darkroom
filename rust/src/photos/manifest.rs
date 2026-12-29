@@ -6,7 +6,6 @@ use std::{
     io::{self, BufReader, Read, Seek, Write},
     os::unix::fs::MetadataExt,
     path::PathBuf,
-    sync::Arc,
 };
 
 use axum::body::Bytes;
@@ -15,10 +14,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
+    captions::Captions,
     files::{self, Entry, Stamp},
-    is_image, metadata, webp,
+    inspection, is_image, metadata, webp,
 };
-use crate::Config;
+use crate::{Config, config::PhotoOrder};
 
 pub(super) const LADDER: [u32; 6] = [400, 800, 1200, 1600, 2000, 2400];
 // A separate WebP for protected zoom, outside the responsive source list.
@@ -44,8 +44,9 @@ pub(super) struct Variant {
 #[serde(deny_unknown_fields)]
 pub(super) struct Photo {
     pub source: Stamp,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub watermark: Option<String>,
+    // Preserve the disk key for existing marked and plain generations.
+    #[serde(default, rename = "watermark", skip_serializing_if = "Option::is_none")]
+    pub copy_id: Option<String>,
     // Only the open original can supply this, never the on-disk cache.
     #[serde(skip)]
     pub id: String,
@@ -56,6 +57,11 @@ pub(super) struct Photo {
     // missing or unreadable EXIF block isn't scanned again on every refresh.
     #[serde(skip)]
     pub viewer_exif: Option<String>,
+    #[serde(skip)]
+    pub captions: Option<Captions>,
+    // Private sort key. Never copy it into a tile or the disk manifest.
+    #[serde(skip)]
+    pub date_taken: Option<time::PrimitiveDateTime>,
     pub variants: Vec<Variant>,
 }
 
@@ -73,7 +79,7 @@ pub(super) fn source_key(path: &str, stamp: Stamp) -> String {
 
 impl Photo {
     fn cache_key(&self, path: &str) -> String {
-        match &self.watermark {
+        match &self.copy_id {
             Some(mark) => digest(
                 &serde_json::to_vec(&(source_key(path, self.source), mark)).expect("cache key"),
             ),
@@ -82,11 +88,25 @@ impl Photo {
     }
 
     fn same_generation(&self, other: &Self) -> bool {
-        self.source == other.source && self.watermark == other.watermark
+        self.source == other.source && self.copy_id == other.copy_id
     }
 
     pub fn landscape(&self) -> bool {
         f64::from(self.width) > f64::from(self.height) * 1.1
+    }
+
+    // Once a portrait hits the height cap several requested widths can
+    // describe exactly the same pixels. Encode the first such width only.
+    pub(super) fn first_width(&self, w: u32) -> u32 {
+        let size = self.fit(w);
+        if self.copy_id.is_none() && size == (self.width, self.height) {
+            return w; // The plain encoder never generates full-size copies.
+        }
+        LADDER
+            .into_iter()
+            .take_while(|&n| n < w)
+            .find(|&n| self.fit(n) == size)
+            .unwrap_or(w)
     }
 
     // The ladder label is the requested box width. On a tall portrait
@@ -114,6 +134,7 @@ type Index = BTreeMap<String, Photo>;
 // Keep the existing top-level photo keys. Dotfiles can never be gallery paths.
 #[derive(Default, Serialize, Deserialize)]
 struct DiskIndex {
+    // Keep writing true so a rollback won't sweep ambiguous Node filenames.
     #[serde(default, rename = ".v2-swept")]
     swept: bool,
     #[serde(flatten)]
@@ -155,11 +176,14 @@ struct Mounts {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Library {
-    pub(super) watermark: Option<Arc<super::Watermark>>,
+    pub(super) copies: crate::appearance::Copies,
     pub(super) root: PathBuf,
     pub(super) locale: Option<String>,
+    pub(super) photo_order: PhotoOrder,
     pub(super) cache: PathBuf,
     pub(super) photos: Index,
+    // Includes visible image files still being written or unreadable at probe time.
+    pub(super) discovered: usize,
     photo_dirs: BTreeSet<DirectoryId>,
     verified: Option<Mounts>,
     ready: bool,
@@ -170,7 +194,7 @@ pub(crate) struct Library {
 
 impl Library {
     pub(crate) fn protected(&self) -> bool {
-        self.watermark.as_ref().is_some_and(|m| m.protect)
+        self.copies.protected()
     }
 
     pub(crate) fn scan(
@@ -179,6 +203,9 @@ impl Library {
         writes: Option<&super::Writes>,
     ) -> io::Result<Self> {
         let candidate = writes.and_then(super::Writes::take_candidate);
+        if previous.is_none() {
+            tracing::info!("scanning photo folders");
+        }
         let mut library =
             Self::scan_with(cfg, previous, writes, |file| metadata::dimensions(file))?;
         // A producer may finish a derivative well before it commits the
@@ -237,7 +264,7 @@ impl Library {
         mut probe: impl FnMut(&File) -> io::Result<Option<metadata::Dimensions>>,
     ) -> io::Result<Self> {
         let mut library = Self {
-            watermark: cfg.appearance.watermark()?,
+            copies: cfg.appearance.copies()?,
             decoded: previous.map_or_else(
                 || WebpHistory {
                     automatic: cfg.appearance.automatic(),
@@ -247,6 +274,7 @@ impl Library {
             ),
             root: cfg.photos_dir.clone(),
             locale: cfg.photo_locale.clone(),
+            photo_order: cfg.photo_order,
             cache: cfg.cache_dir.clone(),
             ..Self::default()
         };
@@ -269,6 +297,9 @@ impl Library {
         // A failed photo probe leaves the directory inventory intact. An
         // unclassified entry or unreadable directory may hide a cache alias.
         let mut complete = true;
+        // A missing date is reusable for date-taken only if we looked for it.
+        let reusable =
+            previous.filter(|p| p.photo_order.needs_date() == cfg.photo_order.needs_date());
         let incomplete = &mut library.incomplete;
         let mut pending = vec![String::new()];
         while let Some(folder) = pending.pop() {
@@ -303,13 +334,17 @@ impl Library {
                 if *entry == Entry::Directory {
                     pending.push(path);
                 } else if is_image(name) {
-                    let mark = library.watermark.as_ref().map(|m| &m.id);
-                    let old = previous
+                    library.discovered += 1;
+                    if previous.is_none() && library.discovered.is_multiple_of(1000) {
+                        tracing::info!(discovered = library.discovered, "scanning photo folders");
+                    }
+                    let copy_id = library.copies.id();
+                    let old = reusable
                         .and_then(|p| p.photos.get(&path))
-                        .filter(|p| p.watermark.as_ref() == mark);
-                    match discover(&dir, name, &path, old, writes, cfg.show_exif, &mut probe) {
+                        .filter(|p| p.copy_id.as_deref() == copy_id);
+                    match discover(&dir, name, &path, old, writes, cfg, &mut probe) {
                         Ok(mut photo) => {
-                            photo.watermark = mark.cloned();
+                            photo.copy_id = copy_id.map(str::to_owned);
                             library.photos.insert(path, photo);
                         }
                         Err(_) => {
@@ -402,6 +437,7 @@ impl Library {
         let (stamp, disk) = read_disk(&cache)?;
         let stored = disk.photos;
         let mut next = self.photos.clone();
+        let mut obsolete = Vec::new();
         for (path, photo) in &mut next {
             photo.variants.clear();
             if let Some(old) = stored
@@ -409,9 +445,11 @@ impl Library {
                 .filter(|old| old.same_generation(photo) && photo.width > 0)
             {
                 photo.load_variants(path, &cache, old, &self.photos[path], &mut self.decoded);
+                if photo.copy_id.is_none() {
+                    photo.retire_duplicates(&mut obsolete, || self.confirmed(path));
+                }
             }
         }
-        let mut obsolete = Vec::new();
         for (path, old) in &stored {
             if next.get(path).is_some_and(|p| p.same_generation(old)) {
                 continue;
@@ -421,11 +459,8 @@ impl Library {
             if self.uncertain(path) || !self.confirmed(path) {
                 next.insert(path.clone(), old.clone());
             } else {
-                obsolete.push(old.cache_key(path));
+                obsolete.extend(old.slots(path).cloned());
             }
-        }
-        if !disk.swept {
-            sweep_v2(&cache)?;
         }
         let index = DiskIndex {
             swept: true,
@@ -446,19 +481,13 @@ impl Library {
             }
         }
         self.ready = true;
-        for key in obsolete {
-            // A rejected corrupt variant is no longer listed. Derive the finite
-            // set of owned names, never a pathname supplied by the manifest.
-            for w in LADDER.into_iter().chain([DETAIL]) {
-                for format in ["webp", "avif"] {
-                    let file = format!("v3-{key}-{w}.{format}");
-                    if let Err(e) = fs::unlinkat(&cache, file, AtFlags::empty())
-                        && e != rustix::io::Errno::NOENT
-                    {
-                        tracing::warn!("cannot remove obsolete photo variant: {e}");
-                    }
-                }
-            }
+        // Commit first. A failed write must leave the old index usable.
+        let failures = obsolete
+            .iter()
+            .filter(|v| remove_owned(&cache, v).is_err())
+            .count();
+        if failures != 0 {
+            tracing::warn!(failures, "could not remove some obsolete photo variants");
         }
         Ok(())
     }
@@ -505,7 +534,7 @@ fn discover(
     path: &str,
     previous: Option<&Photo>,
     writes: Option<&super::Writes>,
-    show_exif: bool,
+    cfg: &Config,
     probe: &mut impl FnMut(&File) -> io::Result<Option<metadata::Dimensions>>,
 ) -> io::Result<Photo> {
     let mut file = files::open(dir, name, false)?;
@@ -514,7 +543,9 @@ fn discover(
     if writes.is_some_and(|w| !w.ready(path, source, old.is_some(), &file)) {
         return Err(io::ErrorKind::WouldBlock.into());
     }
-    if let Some(old) = old.filter(|p| p.viewer_exif.is_some() == show_exif) {
+    if let Some(old) = old.filter(|p| {
+        p.viewer_exif.is_some() == cfg.show_exif && p.captions.is_some() == cfg.show_photo_captions
+    }) {
         return Ok(old.clone());
     }
     let (width, height, orientation) = probe(&file)?.unwrap_or((0, 0, 1));
@@ -523,18 +554,31 @@ fn discover(
     } else {
         String::new()
     };
-    let viewer_exif = show_exif.then(|| super::viewer::settings(&file));
+    let by_date = cfg.photo_order.needs_date();
+    let metadata = if cfg.show_exif || cfg.show_photo_captions || by_date {
+        let source = inspection::Source::Gallery {
+            read_captions: cfg.show_photo_captions,
+        };
+        inspection::extract(&file, source).unwrap_or_default()
+    } else {
+        inspection::Metadata::default()
+    };
+    let viewer_exif = cfg
+        .show_exif
+        .then(|| super::viewer::settings(metadata.exif.as_ref()));
     if Stamp::read(&file)? != source {
         return Err(io::ErrorKind::WouldBlock.into());
     }
     Ok(Photo {
         source,
-        watermark: None,
+        copy_id: None,
         id,
         width,
         height,
         orientation,
         viewer_exif,
+        date_taken: if by_date { metadata.date_taken() } else { None },
+        captions: cfg.show_photo_captions.then_some(metadata.captions),
         variants: vec![],
     })
 }
@@ -561,20 +605,13 @@ fn original_id(file: &mut File, source: Stamp) -> io::Result<String> {
 }
 
 impl Photo {
-    fn load_variants(
-        &mut self,
-        path: &str,
-        cache: &File,
-        stored: &Self,
-        prior: &Self,
-        decoded: &mut WebpHistory,
-    ) {
+    // Admission and retirement require the same unambiguous, derived names.
+    fn slots(&self, path: &str) -> impl Iterator<Item = &Variant> {
         // Record conflicts before opening any file.
         // Sort by width and put WebP first at a tie.
         let mut slots = BTreeMap::new();
-        for variant in &stored.variants {
-            let detail =
-                self.watermark.is_some() && variant.w == DETAIL && variant.format == "webp";
+        for variant in &self.variants {
+            let detail = self.copy_id.is_some() && variant.w == DETAIL && variant.format == "webp";
             if !detail
                 && (!LADDER.contains(&variant.w)
                     || !matches!(variant.format.as_str(), "webp" | "avif"))
@@ -590,17 +627,50 @@ impl Photo {
                 })
                 .or_insert(Some(variant));
         }
-        for variant in slots.into_values().flatten() {
-            let file = format!(
-                "v3-{}-{}.{}",
-                self.cache_key(path),
-                variant.w,
-                variant.format
-            );
-            if file != variant.file {
+        let key = self.cache_key(path);
+        slots
+            .into_values()
+            .flatten()
+            .filter(move |v| v.file == format!("v3-{key}-{}.{}", v.w, v.format))
+    }
+
+    fn retire_duplicates(&mut self, obsolete: &mut Vec<Variant>, confirmed: impl FnOnce() -> bool) {
+        // Never drop the only copy of a partial ladder, even if it has a
+        // larger label than the encoder would choose today.
+        let mut duplicates = Vec::new();
+        for (i, v) in self.variants.iter().enumerate() {
+            if v.stamp.is_none() {
                 continue;
             }
-            match verify(cache, &file, variant, prior, self.fit(variant.w), decoded) {
+            let first = self.first_width(v.w);
+            if first < v.w
+                && self.variants[..i].iter().any(|other| {
+                    other.w == first
+                        && other.format == v.format
+                        && other.stamp.is_some()
+                        && other.hash == v.hash
+                })
+            {
+                duplicates.push(i);
+            }
+        }
+        if !duplicates.is_empty() && confirmed() {
+            for i in duplicates.into_iter().rev() {
+                obsolete.push(self.variants.remove(i));
+            }
+        }
+    }
+
+    fn load_variants(
+        &mut self,
+        path: &str,
+        cache: &File,
+        stored: &Self,
+        prior: &Self,
+        decoded: &mut WebpHistory,
+    ) {
+        for variant in stored.slots(path) {
+            match verify(cache, variant, prior, self.fit(variant.w), decoded) {
                 Ok((stamp, tint)) => self.variants.push(Variant {
                     stamp: Some(stamp),
                     tint,
@@ -670,7 +740,6 @@ thread_local! {
 
 fn verify(
     cache: &File,
-    name: &str,
     variant: &Variant,
     prior: &Photo,
     size: (u32, u32),
@@ -678,7 +747,7 @@ fn verify(
 ) -> io::Result<(Stamp, Option<[u8; 3]>)> {
     #[cfg(test)]
     VERIFY_CALLS.set(VERIFY_CALLS.get() + 1);
-    let mut file = files::open(cache, name, false)?;
+    let mut file = files::open(cache, &variant.file, false)?;
     let stamp = Stamp::read(&file)?;
     if stamp.size != variant.bytes || stamp.size == 0 {
         return Err(io::ErrorKind::InvalidData.into());
@@ -686,13 +755,13 @@ fn verify(
     if let Some(known) = prior
         .variants
         .iter()
-        .find(|v| v.file == name && v.hash == variant.hash && v.stamp == Some(stamp))
+        .find(|v| v.file == variant.file && v.hash == variant.hash && v.stamp == Some(stamp))
     {
         return Ok((stamp, known.tint));
     }
     // Even a valid full-size WebP with matching manifest hash must not
     // reproduce the original bytes. Use the source identity for both reads.
-    if prior.watermark.is_some() && stamp.size == prior.source.size {
+    if prior.copy_id.is_some() && stamp.size == prior.source.size {
         if original_id(&mut file, prior.source)? == prior.id {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -717,19 +786,25 @@ fn verify(
         return Err(io::ErrorKind::InvalidData.into());
     }
     file.rewind()?;
+    verify_hash(&file, stamp, variant)?;
+    Ok((stamp, None))
+}
+
+fn verify_hash(file: &File, stamp: Stamp, variant: &Variant) -> io::Result<()> {
     let mut hash = Sha256::new();
     let mut buf = [0; 8192];
+    let mut reader = file.take(stamp.size);
     loop {
-        let len = file.read(&mut buf)?;
+        let len = reader.read(&mut buf)?;
         if len == 0 {
             break;
         }
         hash.update(&buf[..len]);
     }
-    if hex(&hash.finalize()) != variant.hash || Stamp::read(&file)? != stamp {
+    if hex(&hash.finalize()) != variant.hash || Stamp::read(file)? != stamp {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok((stamp, None))
+    Ok(())
 }
 
 fn check_webp(
@@ -777,26 +852,29 @@ fn check_webp(
     Ok(result)
 }
 
-fn sweep_v2(cache: &File) -> io::Result<()> {
-    let mut count = 0_u64;
-    let mut bytes = 0_u64;
-    for item in fs::Dir::read_from(cache)? {
-        let item = item?;
-        let name = item.file_name();
-        let Some(key) = name.to_bytes().strip_suffix(b".webp") else {
-            continue;
-        };
-        if key.len() != 32 || !key.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-            continue;
-        }
-        let stat = fs::statat(cache, name, AtFlags::SYMLINK_NOFOLLOW)?;
-        if fs::FileType::from_raw_mode(stat.st_mode) == fs::FileType::RegularFile {
-            fs::unlinkat(cache, name, AtFlags::empty())?;
-            count += 1;
-            bytes = bytes.saturating_add(stat.st_size.unsigned_abs());
-        }
+// Under the producers' directory lock, only retire a listed regular file
+// whose contents still match. A name alone cannot identify a generated file.
+fn remove_owned(cache: &File, variant: &Variant) -> io::Result<()> {
+    let name = &variant.file;
+    if files::relative_type(cache, name)? != fs::FileType::RegularFile {
+        return Ok(());
     }
-    tracing::info!(count, bytes, "removed old v2 photo cache entries");
+    let file = files::open(cache, name, false)?;
+    let meta = file.metadata()?;
+    let stamp = Stamp::from_metadata(&meta);
+    if meta.nlink() != 1 || stamp.size != variant.bytes || stamp.size == 0 {
+        return Ok(());
+    }
+    if let Some(verified) = variant.stamp {
+        if verified != stamp {
+            return Ok(());
+        }
+    } else {
+        verify_hash(&file, stamp, variant)?;
+    }
+    if Stamp::read(&files::open(cache, name, false)?)? == stamp {
+        fs::unlinkat(cache, name, AtFlags::empty())?;
+    }
     Ok(())
 }
 

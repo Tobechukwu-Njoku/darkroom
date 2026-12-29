@@ -26,7 +26,7 @@ module.exports = async function favourites(browser, base, exif, checkIcon) {
     await page.locator('.shot:target:focus .close').waitFor();
     await page.locator('.shot:target .zoom:enabled').waitFor();
     const playback = await page.locator('.shot:target .fullscreen').count() ? ['play', 'fullscreen'] : ['play'];
-    for (const control of ['close', 'prev', 'zoom', ...playback, 'next', 'permalink', 'enquire', 'favourite']) {
+    for (const control of ['close', 'prev', 'zoom', ...playback, 'thumbnails', 'exhibit', 'next', 'permalink', 'enquire', 'favourite']) {
       await key('Tab');
       await page.locator('.shot:target .' + control + ':focus').waitFor();
     }
@@ -37,6 +37,11 @@ module.exports = async function favourites(browser, base, exif, checkIcon) {
     await key('+');
     await page.locator('.shot:target.magnified').waitFor();
     const first = await choice();
+    if (exif) {
+      const title = await page.locator('.intro h1').textContent();
+      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('darkroom.favourites.v1')));
+      assert.equal(saved[0].label, title + ' · Photo 1 of 6');
+    }
     assert.equal(first, 'urban.' + new URL(page.url()).hash.slice(1));
     assert.equal(await page.locator('.shot:target.magnified').count(), 1);
     await key('0');

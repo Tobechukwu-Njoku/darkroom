@@ -4,28 +4,35 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: blob: data:; font-src 'self' file: data:; frame-src 'self' about:; base-uri 'none'; form-action 'none'">
-  <title>Appearance · Darkroom</title>
+  <title>Darkroom Studio · Offline portfolio setup</title>
   <link rel="stylesheet" href="customiser/fonts.css">
   <link rel="stylesheet" href="customiser/editor.css">
   <script defer src="customiser/editor.js"></script>
+  <script defer src="customiser/vendor/qrcodegen.js"></script>
+  <script defer src="customiser/qr.js"></script>
+  <script defer src="customiser/templates.js"></script>
   <script defer src="customiser/preview.js"></script>
+  <script defer src="customiser/studio.js"></script>
+  <script defer src="customiser/bundle.js"></script>
+  <script defer src="customiser/profiles.js"></script>
+  <script defer src="customiser/folders.js"></script>
+  <script defer src="customiser/captions.js"></script>
+  <script defer src="customiser/organiser.js"></script>
 </head>
 <body>
   <header class="top">
-    <h1><img src="assets/icon.png" alt="" width="32" height="32"> Darkroom <span>Appearance</span></h1>
+    <h1><img src="assets/icon.png" alt="" width="32" height="32"> Darkroom Studio <span>Offline</span></h1>
     <div class="actions">
+      <button id="openQr" aria-haspopup="dialog">QR code</button>
       <button id="reset" aria-describedby="protection">Reset</button>
       <button id="import" aria-describedby="protection">Import</button>
       <input type="file" id="settings" accept=".json,application/json" hidden>
-      <button id="download" aria-describedby="protection">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
-        Download appearance.json
-      </button>
+      <button id="goExport" class="primary">Review &amp; export →</button>
     </div>
   </header>
-  <p id="protection"><strong id="policy"></strong> Import your current <code>appearance.json</code> before editing.
+  <p id="protection"><strong id="policy"></strong> Import your current <code>appearance.json</code> or Studio bundle before editing.
     Replacing or deleting it can make originals public. To keep them protected, keep
-    <code>PROTECT_ORIGINALS=true</code> in your site’s environment. Reset keeps active protection and its watermark settings.</p>
+    <code>PROTECT_ORIGINALS=true</code> (marked) or <code>PROTECT_ORIGINALS=unmarked</code> in your site’s environment. Reset keeps active protection and its watermark settings.</p>
   <p id="notice" role="status">Extract the whole ZIP, keep the folders together and enable JavaScript to open this editor.</p>
   <main>
     <section class="preview" aria-label="Live preview">
@@ -43,13 +50,160 @@
         </div>
       </div>
       <div class="stage">
-        <div class="screen"><iframe title="Featured gallery sample · scroll to see more"></iframe></div>
+        <div class="screen"><iframe title="Gallery preview · scroll to see more"></iframe></div>
       </div>
     </section>
 
-    <section class="controls" aria-label="Appearance settings">
-      <div class="group">
-        <h2 id="font-label">Typography</h2>
+    <section class="controls" aria-label="Portfolio setup">
+      <p id="currentProfile" hidden></p>
+      <nav id="steps" aria-label="Setup steps">
+        <button aria-controls="identity" aria-current="step">Site</button>
+        <button aria-controls="galleries">Galleries</button>
+        <button aria-controls="style">Style</button>
+        <button aria-controls="protect">Protect</button>
+        <button aria-controls="export">Export</button>
+      </nav>
+      <section id="identity" class="group">
+        <h2 tabindex="-1">Name your portfolio</h2>
+        <p>Start here or jump to any step. Studio is optional. You can keep publishing straight from folders.</p>
+        <p class="hint">Everything stays in this tab. Nothing is uploaded or saved automatically. Export before closing or refreshing.</p>
+        <h3>Public details · Unraid</h3>
+        <p id="identityHelp">Leave blank to keep your current values. Copy changes from Export into Unraid. Never enter passwords or private details.</p>
+        <label for="siteName">Site name</label>
+        <input type="text" id="siteName" autocomplete="off" maxlength="120" placeholder="e.g. Alex Rowan" aria-describedby="identityHelp">
+        <label for="siteSlogan">Slogan</label>
+        <input type="text" id="siteSlogan" autocomplete="off" maxlength="160" placeholder="e.g. Landscape photography" aria-describedby="identityHelp">
+        <p>These values appear in the preview. A blank name shows a sample. On your site, <code>name</code> and <code>slogan</code> in <code>content.json</code> override their Unraid values. To remove a slogan, clear it where it’s set.</p>
+        <details id="profiles">
+          <summary>Profiles for multiple sites</summary>
+          <p>Save each site’s settings under a private name in this tab. Save again after edits. Photos, logos and other previews stay out of profiles.</p>
+          <label for="profileName">Profile name</label>
+          <input type="text" id="profileName" maxlength="60" autocomplete="off" placeholder="e.g. Prints">
+          <div class="actions">
+            <button id="saveProfile" class="primary">Save profile</button>
+            <button id="newProfile">Start blank</button>
+          </div>
+          <div id="savedProfiles" hidden>
+            <label for="profileList">Saved profiles</label>
+            <select id="profileList" autocomplete="off"></select>
+            <div class="actions">
+              <button id="switchProfile">Switch to saved profile</button>
+              <button id="backupProfiles">Back up all profiles</button>
+              <button id="confirmBackup" hidden>I saved the backup</button>
+            </div>
+          </div>
+          <p>Back up before closing or refreshing. The private file includes all saved profiles, filenames and photo text. Unsaved edits stay out. Use <strong>Import</strong> to restore it, then switch to a profile.</p>
+          <p id="profileStatus" role="status"></p>
+        </details>
+      </section>
+      <section class="group" id="galleries" hidden>
+        <h2 tabindex="-1">Set up galleries</h2>
+        <p>Put only public photos in Photos. A gallery missing from the menu can still be accessible by link.</p>
+        <p><strong>Private drafts</strong> stay outside all site folders. For <code>Drafts/Wildlife/fox.jpg</code>,
+          choose <code>Drafts</code> below to preview offline. Keep exported settings private too.
+          Copy only finished galleries into Photos when ready to publish.</p>
+        <label for="publishing">Gallery selection · Unraid</label>
+        <select id="publishing" autocomplete="off" aria-describedby="publishingHelp">
+          <option value="">Keep current settings</option>
+          <option value="auto">Discover folders automatically</option>
+          <option value="builtins">Choose built-in galleries</option>
+        </select>
+        <p id="publishingHelp">Copy the selection from Export. A categories list in <code>content.json</code> takes priority.</p>
+        <div id="discovery" class="hint" hidden>
+          Review all folders first. Put photos directly inside each gallery, like <code>Photos/Wildlife/fox.jpg</code>. New folders appear automatically unless <code>autoScanFolders</code> is false.
+        </div>
+        <fieldset id="builtInChoices" hidden>
+          <legend>Choose at least one folder</legend>
+          <div id="folders"></div>
+          <p>Use these exact folder names inside Photos. Preview shows the first selection unless you’re editing a gallery below.</p>
+        </fieldset>
+        <h3>Gallery settings · appearance.json</h3>
+        <div id="folderDrop" class="hint">
+          <button id="chooseFolder" aria-describedby="folderHelp" hidden>Choose Photos folder</button>
+          <input id="photoFolder" type="file" webkitdirectory multiple hidden>
+          <p id="folderHelp">Drop your Photos folder here. Use the parent folder, like <code>Photos/Wildlife/fox.jpg</code>.
+            This replaces local photo previews and uses automatic gallery IDs. Only edits go into your settings.
+            For custom IDs or if folders aren’t supported, enter a gallery link and choose photos below.</p>
+          <p id="folderStatus" role="status"></p>
+          <button id="cancelFolder" hidden>Cancel folder import</button>
+        </div>
+        <details id="organiser">
+          <summary>Organise galleries</summary>
+          <p>Copy a gallery link from your site map, or type its ID. Choose <strong>Open for text</strong> to edit captions without changing gallery order. <strong>Add</strong> or Enter in the field saves the gallery in your list, including any custom order.</p>
+          <label for="galleryId">Gallery link or ID</label>
+          <div class="actions">
+            <input id="galleryId" list="builtins" placeholder="e.g. featured" autocomplete="off" spellcheck="false">
+            <datalist id="builtins"></datalist>
+            <button id="addGallery">Add</button>
+            <button id="textGallery">Open for text</button>
+          </div>
+          <p id="galleryStatus" role="status"></p>
+          <div id="gallerySettings" hidden>
+            <ol id="galleryList" aria-label="Galleries to customise"></ol>
+            <div class="actions">
+              <button id="earlier">Move up</button>
+              <button id="later">Move down</button>
+              <button id="forget">Remove</button>
+            </div>
+            <label class="sample"><input type="checkbox" id="useGalleryOrder"> Show these galleries first</label>
+            <p>Moving a gallery or turning this on saves the whole list. The first published gallery becomes Home by default, or the first card on a multi-gallery covers page. Others follow in their usual order. Remove clears just that gallery’s choices and previews.</p>
+            <h3 id="editing"></h3>
+            <label class="position" for="layout">Layout
+              <select id="layout"><option value="">Site default</option></select>
+            </label>
+            <p>Try Desktop and Mobile. The preview estimates the layout using the first three available local photos.</p>
+            <h3>Photos &amp; cover</h3>
+            <p>Choose photos from this gallery. Select a thumbnail for the cover. Photos stay in this tab. Keep the exact filenames on the site.</p>
+            <div class="actions">
+              <button id="chooseCovers">Choose photos</button>
+              <button id="clearCover">Use default cover</button>
+            </div>
+            <p id="currentCover" role="status"></p>
+            <p>Darkroom checks the published photos. Without a match it tries <code>cover.jpg</code>, then picks automatically.</p>
+            <h3>Photo text, order &amp; focal points</h3>
+            <p>Use <strong>Edit text</strong> for a public title, description or screen reader text. Match the gallery ID and filename exactly. Only unique matches in a gallery receive edits.</p>
+            <p>Drag a row or use the arrows to move photos. Moving saves the whole list, including earlier choices. Other photos follow in site order. Choose the files again to see missing thumbnails.</p>
+            <p>Use <strong>Focal point</strong> to keep a subject in view on covers and mobile panorama previews. This leaves the order and full photo unchanged.</p>
+            <div class="actions">
+              <button id="usePhotoOrder">Use this order</button>
+              <button id="clearPhotoOrder">Clear order</button>
+            </div>
+            <p id="orderStatus" role="status"></p>
+            <ol id="covers" aria-label="Photo order, cover, text and focal points"></ol>
+            <div id="missingText" hidden>
+              <h3>Other saved photo text</h3>
+              <p>Choose a filename to edit its text, or select the photo again to see it.</p>
+              <div class="actions"></div>
+            </div>
+            <div id="missingPoints" hidden>
+              <h3>Other saved focal points</h3>
+              <p>Choose these files again to see their photos.</p>
+              <div class="actions"></div>
+            </div>
+          </div>
+        </details>
+      </section>
+      <section class="group" id="style" hidden>
+        <h2 tabindex="-1">Style your site</h2>
+        <p>Compare Desktop and Mobile as you edit. The preview uses sample galleries and up to three photos.</p>
+        <section id="templates" aria-labelledby="templates-title">
+          <h3 id="templates-title">Portfolio templates</h3>
+          <label class="position" for="template">Preview
+            <select id="template" autocomplete="off" aria-describedby="templateStatus">
+              <option value="">Current settings</option>
+            </select>
+          </label>
+          <p id="templateStatus" role="status"></p>
+          <div class="actions">
+            <button id="applyTemplate" disabled>Apply template</button>
+            <button id="undoTemplate" disabled>Undo template</button>
+          </div>
+          <p>Apply replaces typography, theme, gallery spacing and photo corners.
+            Only saved galleries using Site default get a new layout.
+            To include a folder preview, add its ID in Galleries.
+            Your own layouts and branding stay in place.</p>
+        </section>
+        <h3 id="font-label">Typography</h3>
         <div class="picker">
           <button id="type" role="combobox" aria-expanded="false" aria-controls="presets"
                   aria-labelledby="font-label type"></button>
@@ -58,69 +212,156 @@
         <fieldset>
           <legend>Theme</legend>
           <div id="swatches"></div>
-          <p id="autoHelp" hidden>Auto estimates colours from the closest landscape to 3:2, or the first photo. The site samples a resized WebP, so colours may differ. Grey or unavailable covers use neutral colours.</p>
+          <p id="autoHelp" hidden>Auto estimates colours from the cover among your preview photos. The site samples a resized WebP, so colours may differ. Grey or unavailable covers use neutral colours.</p>
         </fieldset>
-      </div>
-      <div class="group">
-        <h2>Layout &amp; branding</h2>
+        <h3>Layout &amp; branding</h3>
         <p>Move a slider to set pixels. Choose Default to follow the gallery and screen size.</p>
         <div id="sizes"></div>
-        <p>Small screens cap name and logo sizes. Film and full-screen photos stay square.</p>
+        <p>Small screens cap name and logo sizes. Viewer corners default to 8 pixels and use smaller values down to 0 for square corners. Film, zoomed photos and fullscreen slideshows stay square.</p>
+        <h3>Preview only</h3>
+        <p>The trial name appears only on this step. Images stay in this tab. Selecting a gallery cover saves its filename.</p>
+        <label for="name">Trial name</label>
+        <input id="name" type="text" placeholder="Use site name" autocomplete="off" maxlength="120">
         <label class="sample"><input type="checkbox" id="sampleLogo"> Try a sample logo</label>
-      </div>
-      <div class="group">
-        <h2>Watermark</h2>
-        <p>Optional. Copy a visible, still <code>watermark.png</code> to your config folder to mark display copies. The preview switch only affects this tab.</p>
-        <label class="sample"><input type="checkbox" id="showWatermark"> <span id="watermarkLabel">Preview sample watermark</span></label>
-        <div class="actions">
-          <button id="chooseWatermark">Choose PNG</button>
-          <input type="file" id="watermark" accept="image/png" hidden>
-          <button id="useSample" hidden>Use sample</button>
-        </div>
-        <label class="position" for="watermarkPosition">Position
-          <select id="watermarkPosition">
-            <option value="bottom-right">Bottom right</option>
-            <option value="bottom-left">Bottom left</option>
-            <option value="center">Centre</option>
-            <option value="top-right">Top right</option>
-            <option value="top-left">Top left</option>
-          </select>
-        </label>
-        <div id="percentages"></div>
-        <p>Size fits inside that share of both photo dimensions. Opacity scales your PNG’s own opacity. Try a transparent background.</p>
-        <label class="sample"><input type="checkbox" id="protectOriginals" aria-describedby="protectionHelp"> Protect originals</label>
-        <p id="protectionHelp">A watermark alone leaves originals public. Protection serves only marked copies, including zoom up to 3840 pixels. People can still save those copies.</p>
-        <p>With protection on, a missing <code>watermark.png</code> stops startup. Without protection you can leave it out. A broken or fully transparent PNG stops startup either way.</p>
-      </div>
-      <div class="group">
-        <h2>Preview only</h2>
-        <p>Your name and images stay in this tab. Nothing is uploaded or included in the download.</p>
-        <label for="name">Photographer name</label>
-        <input id="name" type="text" value="Alex Rowan" autocomplete="off" maxlength="120">
         <div class="actions">
           <button id="photos">Choose photos</button>
           <button id="logo">Choose logo</button>
-          <input type="file" id="pictures" accept="image/jpeg,image/png,image/webp,image/avif" multiple hidden>
+          <input type="file" id="pictures" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple hidden>
           <input type="file" id="mark" accept="image/png" hidden>
         </div>
-        <p>Up to three JPEG, PNG, WebP or AVIF photos and a PNG logo.</p>
+        <p>JPEG, PNG, WebP, AVIF or GIF photos and a PNG logo. Preview shows up to three photos.</p>
         <button id="samples" hidden>Restore sample images</button>
-      </div>
-      <div class="group">
-        <details open>
-          <summary>Apply to your portfolio</summary>
-          <ol>
-            <li>Import your current file before editing. Check Protect originals before downloading <code>appearance.json</code>. Put it beside <code>content.json</code> in your site’s config folder (mounted at <code>/config</code> in Docker). Keep the exact filename.</li>
-            <li>Copy your own <code>watermark.png</code> separately for watermarking. No preview images are saved or uploaded.</li>
-            <li>For a logo, copy <code>logo.png</code> separately to the same folder. The entire PNG becomes public, including metadata. Use a small transparent image.</li>
-            <li>Environment settings override this file. Clear only overrides you want the file to control, such as <code>TYPOGRAPHY</code> or <code>WATERMARK_SIZE</code>. Keep <code>PROTECT_ORIGINALS=true</code> for protection. Restart Darkroom or recreate your container after environment changes.</li>
-          </ol>
-          <p>Reset only changes the editor. If Protect originals is on, Reset keeps it on and preserves your watermark choices.</p>
+      </section>
+      <section class="group" id="protect" hidden>
+        <h2 tabindex="-1">Photo protection</h2>
+        <label class="position" for="protectOriginals">Protect originals
+          <select id="protectOriginals" aria-describedby="protectionHelp">
+            <option value="false">Off · Public originals</option>
+            <option value="true">On · Watermarked copies</option>
+            <option value="unmarked">On · Unmarked copies</option>
+          </select>
+        </label>
+        <p id="protectionHelp">Both protection options serve only display copies, including zoom up to 3840 pixels. People can still save them. Earlier downloads cannot be revoked.</p>
+        <p>Only watermarked protection requires a PNG. With that choice a missing <code>watermark.png</code> stops startup. Unmarked copies omit any installed mark. A broken or fully transparent PNG stops startup in all modes.</p>
+        <div id="watermarkControls">
+          <h3>Watermark</h3>
+          <p>A watermark alone leaves originals public.</p>
+          <p>Optional. Copy a visible, still <code>watermark.png</code> to your config folder to mark display copies. The preview switch only affects this tab.</p>
+          <label class="sample"><input type="checkbox" id="showWatermark"> <span id="watermarkLabel">Preview sample watermark</span></label>
+          <div class="actions">
+            <button id="chooseWatermark">Choose PNG</button>
+            <input type="file" id="watermark" accept="image/png" hidden>
+            <button id="useSample" hidden>Use sample</button>
+          </div>
+          <label class="position" for="watermarkPosition">Position
+            <select id="watermarkPosition">
+              <option value="bottom-right">Bottom right</option>
+              <option value="bottom-left">Bottom left</option>
+              <option value="center">Centre</option>
+              <option value="top-right">Top right</option>
+              <option value="top-left">Top left</option>
+            </select>
+          </label>
+          <div id="percentages"></div>
+          <p>Size fits inside that share of both photo dimensions. Opacity scales your PNG’s own opacity. Try a transparent background.</p>
+        </div>
+      </section>
+      <section class="group" id="export" hidden>
+        <h2 tabindex="-1">Apply to your portfolio</h2>
+        <p>Review Desktop and Mobile. Studio can’t read your current site or apply changes for you.</p>
+        <p id="summary"></p>
+        <details id="reviewText" hidden>
+          <summary></summary>
+          <p>Check every entry, including files outside this preview. Text applies when a filename matches, even after replacing a photo. Return to Galleries to change it.</p>
+          <ol></ol>
         </details>
-        <p id="storage"></p>
+        <p id="exportPolicy" class="hint"></p>
+        <h3>Save a copy for Studio</h3>
+        <p id="bundleHelp">Keep your public name, slogan, gallery choices and appearance together. The bundle includes saved filenames and photo text. Keep it private. Choose <strong>Import</strong> to reopen it.</p>
+        <button id="downloadBundle" aria-describedby="bundleHelp exportPolicy">Download Studio bundle</button>
+        <p id="bundleStatus" role="status"></p>
+        <p>To install, follow the steps below. Keep the bundle outside Config. Supply photos, branding files, any <code>content.json</code> and other container settings separately.</p>
+        <h3>1. Save the appearance file</h3>
+        <button id="download" aria-describedby="protection" class="primary">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+          Download appearance.json
+        </button>
+        <p id="downloadStatus" role="status"></p>
+        <p>Skip the download if you only changed Unraid values. Otherwise back up your current file and put the download in <strong>Path 03: Config</strong> (<code>/config</code>). Keep the exact filename.</p>
+        <p>Copy your own <code>watermark.png</code> and <code>logo.png</code> separately if used. The entire logo becomes public, including metadata.</p>
+        <h3>2. Copy your Unraid values</h3>
+        <p>Open Docker → Darkroom → Edit, or Add Container → Darkroom for a new site. Check <strong>Path 01: Photos</strong> contains only public files. Select and copy each value into its matching field. Leave other fields unchanged.</p>
+        <div id="unraid"></div>
+        <h3>3. Check overrides and apply</h3>
+        <p>In Advanced View, choose <code>inherit</code> for styles you want the file to control. Environment settings take priority. <strong>Var 46: Protect originals</strong> set to <code>false</code> makes originals public even with a protected file.</p>
+        <p>Click Apply to recreate the container after settings changes. For file changes alone, restart Darkroom. Check the site map and protection before sharing.</p>
+      </section>
+      <div class="actions" id="navigation">
+        <button id="back" hidden>← Back</button>
+        <button id="next" class="primary">Next →</button>
       </div>
     </section>
   </main>
+
+  <dialog id="captionEditor" aria-labelledby="captionTitle" aria-describedby="captionHelp">
+    <h2 id="captionTitle"></h2>
+    <p id="captionHelp">All text here is public once installed. Typing checks a field. Uncheck to keep the site’s own text. Check and leave blank to clear that field.</p>
+    <div class="captionGrid">
+      <div id="captionFields"></div>
+      <div class="textPreview">
+        <img id="captionPhoto" alt="">
+        <strong>Preview of your edits</strong>
+        <div id="captionPreview"></div>
+        <p>Studio can’t see existing site or Lightroom text. Without alt text the site uses other photo text, a filename or a position label.</p>
+      </div>
+    </div>
+    <p id="captionError" role="alert"></p>
+    <div class="actions">
+      <button id="cancelText">Cancel</button>
+      <button id="applyText" class="primary">Apply text</button>
+    </div>
+  </dialog>
+
+  <dialog id="focal" aria-labelledby="focusTitle" aria-describedby="focusHelp">
+    <h2 id="focusTitle"></h2>
+    <p id="focusHelp"></p>
+    <div id="focusImages">
+      <div id="focusTarget">
+        <img alt="Full photo" draggable="false">
+        <span></span>
+      </div>
+      <div>
+        <img id="crop" alt="Cropped preview">
+        <p>3:2 crop</p>
+      </div>
+    </div>
+    <label>Horizontal <input type="range" id="focusX" min="0" max="100" autofocus><span aria-hidden="true"></span></label>
+    <label>Vertical <input type="range" id="focusY" min="0" max="100"><span aria-hidden="true"></span></label>
+    <div class="actions">
+      <button id="resetPoint">Reset to centre</button>
+      <button id="cancelPoint">Cancel</button>
+      <button id="applyPoint" class="primary">Apply</button>
+    </div>
+  </dialog>
+
+  <dialog id="qr" aria-labelledby="qrTitle">
+    <div class="toolbar">
+      <h2 id="qrTitle">QR code for print</h2>
+      <button id="closeQr">Close</button>
+    </div>
+    <p id="qrHelp">Copy a public gallery address or use Share on a photo. Anyone can read the entire link. Leave out passwords and private tokens. Studio works offline and can’t check that the page is public.</p>
+    <label for="qrUrl">Public gallery or photo URL</label>
+    <textarea id="qrUrl" rows="3" autofocus inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+      placeholder="https://photos.example/coast" aria-describedby="qrHelp qrStatus"></textarea>
+    <button id="makeQr" class="primary">Create QR code</button>
+    <p id="qrStatus" role="status"></p>
+    <div id="qrResult" hidden>
+      <p>Destination<br><bdi dir="ltr" id="qrDestination"></bdi></p>
+      <canvas id="qrPreview" role="img" aria-label="QR code" aria-describedby="qrDestination"></canvas>
+      <button id="downloadQr" class="primary" aria-describedby="qrDestination">Download QR PNG</button>
+      <p>Keep the white border. Scan a test print before making copies.</p>
+    </div>
+  </dialog>
 
   <!-- A separate viewport lets the real gallery CSS resolve media queries and viewport units. -->
   <template id="portfolio">
@@ -130,6 +371,8 @@
       * { animation: none !important; transition: none !important; }
       button.menu { cursor: default; }
       .watermark { position: absolute; background: center / 100% 100% no-repeat; pointer-events: none; }
+      .strip .frame { container-type: size; display: grid; place-items: center; }
+      .strip .exposure { position: relative; width: min(100cqw, 100cqh * var(--r)); aspect-ratio: var(--r); }
     </style>
     <div class="ambient" aria-hidden="true">
       <span class="blob blob--1"></span><span class="blob blob--2"></span><span class="blob blob--3"></span>
@@ -139,17 +382,10 @@
         <div class="brand">
           <img class="brand__logo" hidden alt="">
           <span class="brand__name"></span>
-          <span class="brand__slogan">Landscape photography</span>
+          <span class="brand__slogan"></span>
         </div>
         <nav inert>
-          <ul class="nav__list">
-            <li><span class="nav__link" aria-current="page">Featured</span></li>
-            <li><span class="nav__link">Landscape</span></li>
-            <li><span class="nav__link">Urban</span></li>
-            <li><span class="nav__link">Film</span></li>
-            <li><span class="nav__link">About</span></li>
-            <li><span class="nav__link">Contact</span></li>
-          </ul>
+          <ul class="nav__list"></ul>
           <button class="menu">☰</button>
         </nav>
       </div>
@@ -160,7 +396,7 @@
         <h1 class="intro__title">Featured</h1>
         <p class="intro__tagline">“Along the Pacific coast”</p>
       </header>
-      <div class="book featured"></div>
+      <div id="tiles" class="book featured"></div>
     </main>
   </template>
 </body>

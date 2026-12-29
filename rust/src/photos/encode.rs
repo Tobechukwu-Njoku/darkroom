@@ -48,12 +48,20 @@ impl Job {
             return Ok(());
         }
         let mut pixels = resize(&bytes, &library.photos[&self.path], self.w)?;
-        if let Some(mark) = &library.watermark {
+        if let crate::appearance::Copies::Marked(mark) = &library.copies {
             mark.apply(&mut pixels)?;
         }
-        let output = encode(&pixels, self.format)?;
-        if library.watermark.is_some() && output == bytes {
-            return Err(io::Error::other("marked image matches original bytes"));
+        let mut output = encode(&pixels, self.format)?;
+        // A small WebP already encoded with our settings can round-trip
+        // byte for byte. Try a different quality before failing closed.
+        if library.copies == crate::appearance::Copies::Unmarked
+            && self.format == "webp"
+            && output == bytes
+        {
+            output = encode_webp(&pixels, 75.)?;
+        }
+        if library.copies.id().is_some() && output == bytes {
+            return Err(io::Error::other("display copy matches original bytes"));
         }
         manifest::publish(library, &self.path, self.w, self.format, &output)
     }
@@ -61,6 +69,10 @@ impl Job {
 
 pub(crate) struct Pipeline {
     library: Arc<Library>,
+    reported: Option<CacheUsage>,
+    progress: Progress,
+    last_progress: Option<(Progress, bool)>,
+    waiting: bool,
     pending: VecDeque<Job>,
     running: Vec<Job>,
     limit: usize,
@@ -68,11 +80,73 @@ pub(crate) struct Pipeline {
     done: mpsc::UnboundedReceiver<Job>,
 }
 
+#[derive(Default, Clone, Copy)]
+struct Copies {
+    required: usize,
+    ready: usize,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Progress {
+    discovered: usize,
+    processed: usize,
+    skipped: usize,
+    variants_ready: usize,
+    variants_required: usize,
+}
+
+impl Progress {
+    fn count(discovered: usize, copies: &[Copies]) -> Self {
+        let mut counts = Self {
+            discovered,
+            skipped: discovered - copies.len(),
+            ..Self::default()
+        };
+        for photo in copies {
+            counts.variants_required += photo.required;
+            counts.variants_ready += photo.ready;
+            if photo.required == 0 {
+                counts.skipped += 1;
+            } else if photo.ready == photo.required {
+                counts.processed += 1;
+            }
+        }
+        counts
+    }
+
+    fn remaining(self) -> usize {
+        self.discovered - self.skipped - self.processed
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct CacheUsage {
+    files: u64,
+    bytes: u64,
+}
+
+impl CacheUsage {
+    fn verified(library: &Library) -> Self {
+        let mut usage = Self::default();
+        for variant in library.photos.values().flat_map(|p| &p.variants) {
+            if let Some(stamp) = variant.stamp {
+                usage.files += 1;
+                usage.bytes = usage.bytes.saturating_add(stamp.size);
+            }
+        }
+        usage
+    }
+}
+
 impl Pipeline {
     pub(crate) fn new(limit: usize) -> Self {
         let (send, done) = mpsc::unbounded_channel();
         Self {
             library: Arc::default(),
+            reported: None,
+            progress: Progress::default(),
+            last_progress: None,
+            waiting: false,
             pending: VecDeque::new(),
             running: vec![],
             limit,
@@ -87,7 +161,20 @@ impl Pipeline {
     pub(crate) fn reconcile(&mut self, library: Arc<Library>, retry: bool) {
         // Don't mark a new source as queued until the index can accept
         // output. A busy producer or missing mount will trigger a rescan.
-        if !library.cache_ready() || (!retry && Arc::ptr_eq(&self.library, &library)) {
+        if !library.cache_ready() {
+            if !self.waiting && self.pending.is_empty() && self.running.is_empty() {
+                tracing::info!(
+                    discovered = library.discovered,
+                    "waiting for photo folders or cache before processing"
+                );
+                self.waiting = true;
+                self.last_progress = None;
+            }
+            return;
+        }
+        self.waiting = false;
+        if !retry && Arc::ptr_eq(&self.library, &library) {
+            self.report_usage();
             return;
         }
         if retry {
@@ -96,10 +183,14 @@ impl Pipeline {
             self.pending.retain(|job| job.missing(&library));
         }
         let mut jobs = VecDeque::new();
+        // Count each eligible slot once, independently of queue order and retries.
+        // Reconciled photos contain only verified variants. Even a successful
+        // worker return can mean the source changed and nothing was published.
+        let mut copies = vec![Copies::default(); library.photos.len()];
         for format in ["webp", "avif"] {
             let zoom = (format == "webp" && library.protected()).then_some(DETAIL);
             for w in LADDER.into_iter().chain(zoom) {
-                for (path, photo) in &library.photos {
+                for ((path, photo), count) in library.photos.iter().zip(&mut copies) {
                     if !eligible(path, photo, w) {
                         continue;
                     }
@@ -109,8 +200,11 @@ impl Pipeline {
                         w,
                         format,
                     };
-                    if (retry || !job.missing(&self.library))
-                        && job.missing(&library)
+                    count.required += 1;
+                    let missing = job.missing(&library);
+                    count.ready += usize::from(!missing);
+                    if missing
+                        && (retry || !job.missing(&self.library))
                         && !self.running.contains(&job)
                     {
                         jobs.push_back(job);
@@ -120,7 +214,64 @@ impl Pipeline {
         }
         jobs.append(&mut self.pending);
         self.pending = jobs;
+        self.progress = Progress::count(library.discovered, &copies);
         self.library = library;
+        self.report_usage();
+    }
+
+    fn report_progress(&mut self, idle: bool) {
+        let now = self.progress;
+        if let Some((last, was_idle)) = self.last_progress {
+            // A retry with no change should not repeat the same warning.
+            if last == now && (was_idle || !idle || now.remaining() == 0) {
+                if idle {
+                    self.last_progress = Some((now, true));
+                }
+                return;
+            }
+            // Coalesce updates during a batch, including new arrivals.
+            let step = (now.variants_required / 10).max(25);
+            if !idle
+                && !was_idle
+                && now.variants_ready.abs_diff(last.variants_ready) < step
+                && now.variants_required.abs_diff(last.variants_required) < step
+            {
+                return;
+            }
+        }
+        tracing::info!(
+            discovered = now.discovered,
+            processed = now.processed,
+            skipped = now.skipped,
+            remaining = now.remaining(),
+            variants_ready = now.variants_ready,
+            variants_required = now.variants_required,
+            "photo processing"
+        );
+        if idle && now.remaining() != 0 {
+            tracing::warn!(
+                "some photo copies are missing. Check the originals and cache write access. Darkroom will retry automatically"
+            );
+        }
+        self.last_progress = Some((now, idle));
+    }
+
+    // One initial snapshot, then changed totals only when the queue drains.
+    fn report_usage(&mut self) {
+        let idle = self.pending.is_empty() && self.running.is_empty();
+        self.report_progress(idle);
+        if self.reported.is_some() && !idle {
+            return;
+        }
+        let usage = CacheUsage::verified(&self.library);
+        if self.reported != Some(usage) {
+            tracing::info!(
+                files = usage.files,
+                bytes = usage.bytes,
+                "verified photo cache usage"
+            );
+            self.reported = Some(usage);
+        }
     }
 
     pub(crate) fn dispatch(&mut self) {
@@ -133,10 +284,10 @@ impl Pipeline {
             let done = self.send.clone();
             rayon::spawn_fifo(move || {
                 // A decoder panic must not abort the server or strand a slot.
-                match std::panic::catch_unwind(|| job.run(&library)) {
-                    Ok(Ok(())) => (),
-                    Ok(Err(e)) => tracing::warn!("cannot generate photo variant: {e}"),
-                    Err(_) => tracing::warn!("photo encoder panicked"),
+                // Report missing copies together after reconciliation. Decoder
+                // errors may contain private data and repeat for every size.
+                if std::panic::catch_unwind(|| job.run(&library)).is_err() {
+                    tracing::warn!("photo encoder panicked");
                 }
                 let _ = done.send(job);
             });
@@ -150,20 +301,13 @@ impl Pipeline {
 }
 
 // Bound the snapshot, decoded pixels and working buffers per worker.
-// Marked images need a final copy at natural size even for small originals.
+// Marked and protected images need a copy even for small originals.
 fn eligible(path: &str, photo: &Photo, w: u32) -> bool {
     photo.width > 0
         && photo.source.size <= 128 * 1024 * 1024
         && u64::from(photo.width) * u64::from(photo.height) <= 100_000_000
-        && if photo.watermark.is_some() {
-            LADDER
-                .into_iter()
-                .rev()
-                .find(|&n| n < w)
-                .is_none_or(|last| photo.fit(last) != photo.fit(w))
-        } else {
-            photo.fit(w) != (photo.width, photo.height)
-        }
+        && photo.first_width(w) == w
+        && (photo.copy_id.is_some() || photo.fit(w) != (photo.width, photo.height))
         && path.rsplit_once('.').is_some_and(|(_, ext)| {
             ["jpg", "jpeg", "png", "webp"]
                 .iter()
@@ -261,15 +405,19 @@ fn convert_to_srgb(image: &mut RgbaImage, icc: &[u8]) -> io::Result<()> {
 }
 
 // Pass only the oriented pixel plane. No container metadata is copied.
+fn encode_webp(image: &RgbaImage, quality: f32) -> io::Result<Vec<u8>> {
+    webpx::EncoderConfig::new()
+        .quality(quality)
+        .thread_level(0)
+        .encode_rgba(image, image.width(), image.height(), webpx::Unstoppable)
+        .map_err(io::Error::other)
+}
+
 fn encode(image: &RgbaImage, format: &str) -> io::Result<Vec<u8>> {
-    let (w, h) = image.dimensions();
     if format == "webp" {
-        return webpx::EncoderConfig::new()
-            .quality(80.)
-            .thread_level(0)
-            .encode_rgba(image, w, h, webpx::Unstoppable)
-            .map_err(io::Error::other);
+        return encode_webp(image, 80.);
     }
+    let (w, h) = image.dimensions();
     ravif::Encoder::new()
         .with_num_threads(Some(1))
         .with_quality(80.)
@@ -281,6 +429,9 @@ fn encode(image: &RgbaImage, format: &str) -> io::Result<Vec<u8>> {
         .map(|encoded| encoded.avif_file)
         .map_err(io::Error::other)
 }
+
+#[cfg(test)]
+mod progress_tests;
 
 #[cfg(test)]
 mod watermark_tests;
@@ -428,13 +579,15 @@ mod tests {
 
     fn fixture(width: u32, height: u32, orientation: u8) -> Photo {
         Photo {
-            watermark: None,
+            copy_id: None,
             source: Stamp::read(&tempfile::tempfile().expect("file")).expect("stamp"),
             id: String::new(),
             width,
             height,
             orientation,
             viewer_exif: None,
+            date_taken: None,
+            captions: None,
             variants: vec![],
         }
     }
@@ -483,6 +636,52 @@ mod tests {
                 assert!(p[0] >= 252, "{x}: {p:?}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn capped_portrait_queues_one_job_per_size_and_reports_verified_totals() -> io::Result<()> {
+        use std::io::Seek;
+
+        const TALL: &[u8] = include_bytes!("../../tests/fixtures/tall.png");
+        const LARGE: &[u8] = include_bytes!("../../tests/fixtures/2000.webp");
+        let mut log = tempfile::tempfile()?;
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(log.try_clone()?)
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let dir = tempfile::tempdir()?;
+        let (cfg, _) = crate::startup_at(&Env::empty(), dir.path()).expect("config");
+        fs::create_dir_all(&cfg.photos_dir)?;
+        fs::write(cfg.photos_dir.join("private.png"), TALL)?;
+        let first = Arc::new(Library::scan(&cfg, None, None)?);
+        let mut queue = Pipeline::new(1);
+        queue.reconcile(first.clone(), false);
+        for format in ["webp", "avif"] {
+            let widths: Vec<_> = queue
+                .pending
+                .iter()
+                .filter(|j| j.format == format)
+                .map(|j| j.w)
+                .collect();
+            assert_eq!(widths, [400, 800, 1200]);
+        }
+        manifest::publish(&first, "private.png", 1200, "webp", LARGE)?;
+        fs::write(cfg.cache_dir.join("unrelated.webp"), LARGE)?;
+        let next = Arc::new(Library::scan(&cfg, Some(&first), None)?);
+        queue.reconcile(next.clone(), false);
+        assert_eq!(queue.reported, Some(CacheUsage::default()));
+        queue.pending.clear();
+        queue.reconcile(next.clone(), false);
+        queue.reconcile(next, false);
+        log.rewind()?;
+        let mut text = String::new();
+        log.read_to_string(&mut text)?;
+        assert_eq!(text.matches("verified photo cache usage").count(), 2);
+        assert!(text.contains("files=0 bytes=0"));
+        assert!(text.contains(&format!("files=1 bytes={}", LARGE.len())));
+        assert!(!text.contains("private.png") && !text.contains("unrelated.webp"));
         Ok(())
     }
 

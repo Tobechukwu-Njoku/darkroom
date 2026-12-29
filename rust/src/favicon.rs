@@ -62,7 +62,7 @@ impl Loader {
             },
             Err(error) => error.to_string(),
         };
-        let message = format!("cannot use {}: {error}", path.display());
+        let message = format!("cannot use favicon.png in the Config folder: {error}");
         if previous.as_ref().is_none_or(|f| f.message != message) {
             tracing::warn!("{message}; keeping the last valid favicon or bundled default");
         }
@@ -168,7 +168,9 @@ mod tests {
         std::fs::write(&path, &BUNDLED[..8]).expect("partial PNG");
         assert_eq!(loader.load(&path, &old), old);
         let first = loader.failure.load_full().expect("failure recorded");
-        assert!(first.message.contains(&path.display().to_string()));
+        assert!(first.message.contains("cannot use favicon.png"));
+        assert!(first.message.contains("Config folder"));
+        assert!(!first.message.contains(&dir.path().display().to_string()));
         assert_eq!(loader.load(&path, &old), old);
         assert!(Arc::ptr_eq(
             &first,

@@ -38,9 +38,22 @@ const position = byId('watermarkPosition');
 const positions = Object.fromEntries([...position.options].map(option => [option.value, true]));
 const watermarkKeys = ['watermarkPosition', ...Object.keys(percentages), 'protectOriginals'];
 const title = text => text[0].toUpperCase() + text.slice(1);
-const storageKey = 'darkroom.appearance.v1';
 const maxBytes = 16 * 1024;
+const textLabels = { caption: 'Title', description: 'Description', alt: 'Alt text for screen readers' };
+const validText = value => typeof value === 'string' && !/[\p{Cs}\p{Cc}]/u.test(value.replaceAll('\n', ''));
 let settings = {};
+const layouts = ['featured', 'fauna', 'people', 'landscape', 'urban', 'film'];
+const reservedIds = ['about', 'contact', 'thanks', 'healthz', 'sitemap', 'images', 'api', 'assets'];
+
+function galleryId(value) {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]+$/.test(value) &&
+    !reservedIds.includes(value);
+}
+
+function photoName(value) {
+  return typeof value === 'string' && !value.startsWith('.') &&
+    !/[/\\\p{Cc}\p{Cs}]/u.test(value) && /\.(jpe?g|png|webp|avif|gif)$/i.test(value);
+}
 
 function notice(message, error = false) {
   byId('notice').textContent = message;
@@ -48,16 +61,50 @@ function notice(message, error = false) {
   if (message) window.scrollTo(0, 0);
 }
 
-// JSON.parse alone collapses duplicate keys and turns 16.0 or 16e0 into
-// integers. Check the original tokens too, skipping quoted strings.
-function validate(text) {
-  const data = JSON.parse(text);
+// Return the number of validated keys, including nested objects, for the
+// duplicate-key check on the original JSON (standalone or in a bundle).
+function validateAppearance(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
-  const structure = text.replace(/"(?:[^"\\]|\\.)*"/gu, '""').replace(/\b(true|false)\b/g, '');
-  if (structure.split(':').length - 1 !== Object.keys(data).length ||
-      /[-.eE]/.test(structure)) throw new Error();
+  let fields = Object.keys(data).length;
   for (const [key, value] of Object.entries(data)) {
-    if (key === 'protectOriginals') {
+    if (key === 'photoText') {
+      if (!Array.isArray(value)) throw new Error();
+      const seen = new Set();
+      for (const entry of value) {
+        if (!galleryId(entry?.gallery) || !photoName(entry.file)) throw new Error();
+        const id = entry.gallery + '/' + entry.file;
+        const keys = Object.keys(entry).filter(k => k !== 'gallery' && k !== 'file');
+        if (seen.has(id) || !keys.length ||
+            keys.some(k => !Object.hasOwn(textLabels, k) || !validText(entry[k]))) throw new Error();
+        seen.add(id);
+        fields += keys.length + 2;
+      }
+    } else if (key === 'galleries') {
+      if (!Array.isArray(value)) throw new Error();
+      const seen = new Set();
+      for (const gallery of value) {
+        if (!galleryId(gallery?.id) || seen.has(gallery.id) ||
+            Object.keys(gallery).some(k => !['id', 'layout', 'cover', 'photoOrder', 'focalPoints'].includes(k)) ||
+            ('layout' in gallery && !layouts.includes(gallery.layout)) ||
+            ('cover' in gallery && !photoName(gallery.cover))) throw new Error();
+        const names = gallery.photoOrder;
+        if (names !== undefined && (!Array.isArray(names) || !names.every(photoName) ||
+            new Set(names).size !== names.length)) throw new Error();
+        const points = gallery.focalPoints;
+        if (points !== undefined) {
+          if (!points || typeof points !== 'object' || Array.isArray(points)) throw new Error();
+          for (const [name, pair] of Object.entries(points)) {
+            if (!photoName(name) || !Array.isArray(pair) || pair.length !== 2 ||
+                !pair.every(n => Number.isInteger(n) && n >= 0 && n <= 100)) throw new Error();
+            fields++;
+          }
+        }
+        fields += Object.keys(gallery).length;
+        seen.add(gallery.id);
+      }
+    } else if (key === 'protectOriginals') {
+      if (typeof value !== 'boolean' && value !== 'unmarked') throw new Error();
+    } else if (key === 'useGalleryOrder') {
       if (typeof value !== 'boolean') throw new Error();
     } else if (key === 'theme' || key === 'typography' || key === 'watermarkPosition') {
       if (typeof value !== 'string') throw new Error();
@@ -71,16 +118,7 @@ function validate(text) {
       if (!Number.isInteger(value) || value < min || value > max) throw new Error();
     }
   }
-  return data;
-}
-
-function updateStorage(action) {
-  try {
-    action(localStorage);
-    byId('storage').textContent = 'Only appearance settings are remembered in this browser. Keep a downloaded copy.';
-  } catch {
-    byId('storage').textContent = 'Browser storage unavailable. Download your settings before closing this tab.';
-  }
+  return fields;
 }
 
 const type = byId('type');
@@ -127,8 +165,8 @@ function closeList(commit) {
   prefix = '';
   if (commit) {
     settings.typography = choices[active];
-    refresh();
-    save();
+    refreshStyle();
+    saveStyle('typography');
   }
 }
 
@@ -190,7 +228,7 @@ for (const [key, [bg, glass, accent]] of Object.entries(themes)) {
   input.value = key;
   input.onchange = () => {
     settings.theme = key;
-    save();
+    saveStyle('theme');
   };
   const swatch = document.createElement('span');
   swatch.setAttribute('aria-hidden', 'true');
@@ -227,13 +265,13 @@ for (const [key, [label, min, max]] of Object.entries(sliders)) {
     settings[key] = event.target.valueAsNumber;
     if (percent) byId('showWatermark').checked = true;
     showSize(key);
-    save();
+    saveStyle(key);
   };
   byId(key + '-default').onclick = () => {
     delete settings[key];
     byId(key).focus();
     showSize(key);
-    save();
+    saveStyle(key);
   };
 }
 
@@ -243,26 +281,51 @@ position.onchange = () => {
   save();
 };
 
-const exposure = 'Replacing appearance.json with an unprotected file can make originals public. Keep PROTECT_ORIGINALS=true in the environment to prevent this.';
+const exposure = 'Replacing appearance.json with an unprotected file can make originals public. Keep PROTECT_ORIGINALS=true (marked) or PROTECT_ORIGINALS=unmarked in the environment to prevent this.';
+const protection = byId('protectOriginals');
 
-byId('protectOriginals').onchange = event => {
-  const input = event.target;
-  if (!input.checked && !confirm(exposure + '\n\nTurn off protection in the editor?')) {
-    input.checked = true;
+function confirmProtection(next) {
+  if (settings.protectOriginals && !next) {
+    return confirm(exposure + '\n\nTurn off protection in the editor?');
+  }
+  if (settings.protectOriginals === true && next === 'unmarked') {
+    return confirm('Remove the visible watermark from display copies? Originals will stay protected.');
+  }
+  return true;
+}
+
+protection.onchange = () => {
+  const next = { true: true, false: false, unmarked: 'unmarked' }[protection.value];
+  if (next === undefined || !confirmProtection(next)) {
+    protection.value = String(settings.protectOriginals ?? false);
     return;
   }
-  settings.protectOriginals = input.checked;
-  if (input.checked) byId('showWatermark').checked = true;
+  settings.protectOriginals = next;
+  if (next) byId('showWatermark').checked = next === true;
   save();
 };
 
 function showPolicy() {
-  byId('policy').textContent = settings.protectOriginals
+  if (!byId('export').hidden) reviewPhotoText();
+  byId('downloadStatus').textContent = '';
+  byId('bundleStatus').textContent = '';
+  const unmarked = settings.protectOriginals === 'unmarked';
+  byId('watermarkControls').hidden = unmarked;
+  byId('policy').textContent = unmarked
+    ? 'Protection on in this file. No visible watermark.'
+    : settings.protectOriginals
     ? 'Protection on in this file. Install watermark.png separately.'
     : 'Protection off in this file.';
+  byId('exportPolicy').textContent = byId('policy').textContent + (settings.protectOriginals
+    ? ' Keep PROTECT_ORIGINALS=' + settings.protectOriginals + ' in the environment.'
+    : ' Replacing a protected file can make originals public.');
+  byId('summary').textContent = Object.keys(settings).length
+    ? [title(settings.typography ?? 'modern'), title(settings.theme ?? 'classic'),
+      'Galleries customised: ' + (settings.galleries?.length ?? 0)].join(' · ')
+    : 'No appearance choices yet. This file would restore defaults.';
 }
 
-function refresh() {
+function refreshStyle() {
   const key = settings.typography ?? 'modern';
   describe(type, key);
   for (const option of list.children) {
@@ -272,93 +335,150 @@ function refresh() {
     input.checked = input.value === (settings.theme ?? 'classic');
   }
   for (const key of Object.keys(sliders)) showSize(key);
+}
+
+function refresh() {
+  refreshStyle();
   position.value = settings.watermarkPosition ?? 'bottom-right';
-  byId('protectOriginals').checked = settings.protectOriginals ?? false;
-  byId('showWatermark').checked = watermarkKeys.some(key => Boolean(settings[key]));
+  protection.value = String(settings.protectOriginals ?? false);
+  byId('showWatermark').checked = settings.protectOriginals !== 'unmarked' &&
+    watermarkKeys.some(key => Boolean(settings[key]));
   showPolicy();
 }
 
 function save() {
   notice('');
   showPolicy();
-  updateStorage(storage => storage.setItem(storageKey, JSON.stringify(settings)));
   render();
 }
 
 let importing = 0;
 let failedImport = false;
+function disableDownloads(disabled) {
+  byId('download').disabled = byId('downloadBundle').disabled = disabled;
+  byId('saveProfile').disabled = byId('backupProfiles').disabled = disabled;
+}
+
+function cancelSettingsImport() {
+  ++importing;
+  disableDownloads(false);
+}
+
+// Clearing a value can leave native Undo pointing at the previous site,
+// especially when the next value is also empty. Replace the control itself.
+function freshTextField(field, value = '') {
+  const next = field.cloneNode(false);
+  next.value = value;
+  next.oninput = field.oninput;
+  next.onkeydown = field.onkeydown;
+  field.replaceWith(next);
+  return next;
+}
+
+function openSettings({ site, appearance }, name) {
+  if (site) {
+    // A pending import may finish while another tool is open.
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    labelDraft(name);
+    restoreSetup(site);
+    restoreSampleBranding();
+  }
+  settings = appearance;
+  resetTemplates();
+  refresh();
+  if (byId('export').hidden) reviewPhotoText();
+  openOrganiser();
+  save();
+}
+
 byId('import').onclick = () => byId('settings').click();
 byId('settings').onchange = async event => {
   const file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
   const attempt = ++importing;
-  byId('download').disabled = true;
+  disableDownloads(true);
   try {
-    if (file.size > maxBytes) throw new Error();
-    const bytes = await file.arrayBuffer();
-    if (bytes.byteLength > maxBytes) throw new Error();
-    const data = validate(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+    if (file.size > backupLimit) throw new Error();
+    const data = readSettings(await file.arrayBuffer());
     if (attempt !== importing) return;
-    if (settings.protectOriginals && !data.protectOriginals &&
-        !confirm(exposure + '\n\nImport this file and turn off protection in the editor?')) {
+    if (data.format === backupFormat) {
+      restoreProfiles(data.profiles);
+      return;
+    }
+    const { site, appearance } = data;
+    if (!confirmProtection(appearance.protectOriginals) ||
+        (site ? !confirm('Replace all Studio settings, including site and gallery choices? This clears local previews.') :
+          profiles.size && !confirm('Replace appearance edits for this site? Site details and saved profiles stay unchanged.'))) {
       notice('Import cancelled. Your settings are unchanged.');
       return;
     }
     failedImport = false;
-    settings = data;
-    refresh();
-    save();
-    notice('Imported appearance settings. Preview images stay in this tab.');
+    openSettings(data);
+    notice(site ? 'Imported Studio bundle. Review protection and gallery choices in Export before installing.' :
+      'Imported appearance settings. Unraid values are unchanged.');
   } catch {
     if (attempt !== importing) return;
     failedImport = true;
-    notice('Could not import. Use a valid appearance.json up to 16 KiB with supported settings and whole numbers. Your settings are unchanged. Do not replace your site file with this earlier version.', true);
+    notice('Could not import. Use appearance.json up to 16 KiB, a Studio v1 bundle up to 18 KiB or a v1 profile backup up to 1 MiB. Your settings are unchanged. Do not replace your site file with this earlier version.', true);
   } finally {
-    if (attempt === importing) byId('download').disabled = false;
+    if (attempt === importing) disableDownloads(false);
   }
 };
 
-byId('download').onclick = () => {
+function currentBundle() {
+  if (publishing.value === 'builtins' && !selectedFolders().length) {
+    notice('Choose at least one built-in gallery or keep current settings before saving a bundle.', true);
+    return;
+  }
+  try {
+    return studioBundle(siteDraft(), structuredClone(settings));
+  } catch {
+    notice('Check the public name, slogan, gallery choices and 16 KiB appearance limit before saving.', true);
+  }
+}
+
+function downloadFile(file, filename) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
+function downloadSettings(bundle) {
+  if (new Blob([JSON.stringify(settings)]).size > maxBytes) {
+    notice('Your settings exceed 16 KiB. Shorten photo text or a photo order, reset some focal points or remove a gallery entry before downloading.', true);
+    return;
+  }
+  const value = bundle ? currentBundle() : settings;
+  if (!value) return;
+  const limit = bundle ? bundleLimit : maxBytes;
+  let file = new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' });
+  if (file.size > limit) file = new Blob([JSON.stringify(value)], { type: 'application/json' });
   const warning = [
     failedImport && 'The last import failed. This download uses the settings in the editor instead.',
     !settings.protectOriginals && exposure,
   ].filter(Boolean).join('\n');
   if (warning && !confirm(warning + '\n\nDownload these settings?')) return;
-  const link = document.createElement('a');
-  const file = new Blob([JSON.stringify(settings, null, 2) + '\n'], { type: 'application/json' });
-  link.href = URL.createObjectURL(file);
-  link.download = 'appearance.json';
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-  notice(settings.protectOriginals
-    ? 'Protection enabled in this download. Install watermark.png separately and keep PROTECT_ORIGINALS=true in the environment. Restart Darkroom.'
-    : 'Protection off in this download. ' + exposure);
-};
+  downloadFile(file, bundle ? 'darkroom-studio.json' : 'appearance.json');
+  if (bundle) byId('bundleStatus').textContent = 'Reopen darkroom-studio.json with Import. Only install appearance.json.';
+  else byId('downloadStatus').textContent = 'Check your downloads for appearance.json. Copy any Unraid values below before closing.';
+}
+byId('download').onclick = () => downloadSettings(false);
+byId('downloadBundle').onclick = () => downloadSettings(true);
 
 byId('reset').onclick = () => {
-  ++importing;
-  byId('download').disabled = false;
+  if (profiles.size && !confirm('Reset this draft and discard unsaved edits? Saved profiles stay unchanged.')) return;
+  cancelSettingsImport();
   const protectedReset = settings.protectOriginals;
-  settings = protectedReset
+  const appearance = protectedReset
     ? Object.fromEntries(Object.entries(settings).filter(([key]) => watermarkKeys.includes(key)))
     : {};
-  byId('name').value = byId('name').defaultValue;
-  updateStorage(storage => protectedReset
-    ? storage.setItem(storageKey, JSON.stringify(settings))
-    : storage.removeItem(storageKey));
-  refresh();
-  restoreImages();
+  openSettings({ site: {}, appearance });
   notice(protectedReset
     ? 'Editor reset. Protection and watermark settings kept. Preview images cleared.'
     : 'Editor reset to Darkroom defaults. Your site and downloaded files are unchanged.');
 };
 
-updateStorage(storage => {
-  const saved = storage.getItem(storageKey);
-  if (saved && saved.length <= maxBytes) {
-    try { settings = validate(saved); }
-    catch { storage.removeItem(storageKey); }
-  }
-});
 refresh();

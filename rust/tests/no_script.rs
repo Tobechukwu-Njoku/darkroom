@@ -397,12 +397,18 @@ async fn discovered_names_are_data_in_the_gallery_and_directory_inventory() -> s
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/featured");
     std::fs::create_dir_all(&dir)?;
+    let filename = "javascript:alert(1)<script>\"><img onerror=x>.jpg";
+    std::fs::write(dir.join(filename), include_bytes!("fixtures/wide.jpeg"))?;
+    std::fs::create_dir(root.path().join("config"))?;
     std::fs::write(
-        dir.join("javascript:alert(1)<script>\"><img onerror=x>.jpg"),
-        include_bytes!("fixtures/wide.jpeg"),
+        root.path().join("config/appearance.json"),
+        serde_json::to_vec(&serde_json::json!({"galleries":[
+            {"id":"featured","cover":filename,"focalPoints":{(filename):[14,86]}}
+        ]}))?,
     )?;
     let mut env = darkroom::jsenv::Env::empty();
     env.set("PUBLIC_URL", "https://photos.example")
+        .set("HOME_PAGE", "covers")
         .set("GALLERY_FEATURED_TAGLINE", "java\tscript:alert(1)")
         .set("SITE_NAME", "</title><script>alert(1)</script>");
     let (cfg, content) = darkroom::startup_at(&env, root.path()).expect("config");

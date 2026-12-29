@@ -98,8 +98,18 @@ fn unraid_choices(target: &str) -> String {
     };
     match target {
         "SHOW_PLACEHOLDERS" | "MARK_PLACEHOLDERS" | "SMTP_SECURE" => "true|false".into(),
-        "TRUST_PROXY" | "HSTS_ENABLED" | "EARLY_HINTS" | "SHOW_EXIF" => "false|true".into(),
-        "ENCODE_CONCURRENCY" => format!("2|1|{}", numbers(3, 8)),
+        "TRUST_PROXY"
+        | "HSTS_ENABLED"
+        | "EARLY_HINTS"
+        | "SHOW_EXIF"
+        | "SHOW_PHOTO_CAPTIONS"
+        | "MOBILE_PANORAMA"
+        | "SMART_LAYOUTS"
+        | "SHOW_GALLERY_INTROS" => "false|true".into(),
+        "RESOURCE_PROFILE" => "balanced|low-power|performance".into(),
+        "ENCODE_CONCURRENCY" => format!("profile|{}", numbers(1, 8)),
+        "PHOTO_ORDER" => "filename|newest|oldest|date-taken".into(),
+        "HOME_PAGE" => "gallery|covers".into(),
         "TRUST_PROXY_HOPS" => numbers(1, 32),
         // Unraid substitutes the whole option list for an empty selection.
         "TYPOGRAPHY" => {
@@ -114,7 +124,7 @@ fn unraid_choices(target: &str) -> String {
         "WATERMARK_POSITION" => "inherit|bottom-right|bottom-left|top-right|top-left|center".into(),
         "WATERMARK_SIZE" => format!("inherit|{}", numbers(5, 50)),
         "WATERMARK_OPACITY" => format!("inherit|{}", numbers(1, 100)),
-        "PROTECT_ORIGINALS" => "inherit|false|true".into(),
+        "PROTECT_ORIGINALS" => "inherit|false|true|unmarked".into(),
         // Explicit empty IDs would fail validation on a root start.
         "PUID" => "99".into(),
         "PGID" => "100".into(),
@@ -177,12 +187,34 @@ fn unraid_selects_the_first_choice_and_passes_only_that_value() {
     let defaults = config(&Env::empty());
     assert_eq!(selected.show_placeholders, defaults.show_placeholders);
     assert_eq!(selected.mark_placeholders, defaults.mark_placeholders);
+    assert_eq!(selected.photo_order, defaults.photo_order);
+    assert!(!selected.home_covers && !defaults.home_covers);
     assert_eq!(selected.show_exif, defaults.show_exif);
+    assert!(!selected.show_photo_captions);
+    assert!(!selected.show_gallery_intros);
+    assert!(!selected.mobile_panorama);
+    assert!(!selected.smart_layouts && !defaults.smart_layouts);
     assert_eq!(selected.mail.secure, defaults.mail.secure);
     assert_eq!(selected.trust_proxy, defaults.trust_proxy);
     assert_eq!(selected.http.hsts_enabled, defaults.http.hsts_enabled);
     assert_eq!(selected.http.early_hints, defaults.http.early_hints);
     assert_eq!(selected.encode_concurrency, defaults.encode_concurrency);
+}
+
+#[test]
+fn unraid_profile_controls_workers_until_a_number_is_selected() {
+    let mut env = unraid_env();
+    let workers = |env: &Env| {
+        darkroom::config::Config::from_env(env, &["featured"])
+            .expect("valid config")
+            .encode_concurrency
+    };
+    for (profile, expected) in [("balanced", 2), ("low-power", 1), ("performance", 4)] {
+        env.set("RESOURCE_PROFILE", profile);
+        assert_eq!(workers(&env), expected);
+    }
+    env.set("ENCODE_CONCURRENCY", "2");
+    assert_eq!(workers(&env), 2);
 }
 
 async fn check_unraid_heading(env: &Env, root: &Path, heading: &str) -> std::io::Result<()> {
@@ -222,6 +254,8 @@ async fn unraid_inherits_file_protection_and_fonts_until_overridden() -> std::io
             .to_string()
             .contains("protectOriginals requires watermark.png")
     );
+    env.set("PROTECT_ORIGINALS", "unmarked");
+    check_unraid_heading(&env, root.path(), "--heading: 'Cormorant Garamond'").await?;
     env.set("PROTECT_ORIGINALS", "false")
         .set("TYPOGRAPHY", "editorial");
     check_unraid_heading(&env, root.path(), "--heading: 'Playfair Display'").await
@@ -320,12 +354,13 @@ fn offline_editor_warns_before_replacing_protection_settings() {
         "Reset keeps active protection",
         "make originals public",
         "PROTECT_ORIGINALS=true",
+        "PROTECT_ORIGINALS=unmarked",
     ] {
         assert!(warning.contains(text), "{text}");
     }
     assert!(html.contains("A watermark alone leaves originals public"));
     assert!(html.contains("missing <code>watermark.png</code> stops startup"));
-    assert!(html.contains("fully transparent PNG stops startup either way"));
+    assert!(html.contains("fully transparent PNG stops startup in all modes"));
 }
 
 #[test]
@@ -334,6 +369,7 @@ fn container_and_proxy_settings_are_documented() {
     for name in [
         "HSTS_ENABLED",
         "EARLY_HINTS",
+        "RESOURCE_PROFILE",
         "ENCODE_CONCURRENCY",
         "TRUST_PROXY_HOPS",
         "TRUSTED_PROXIES",

@@ -39,6 +39,7 @@ const samples = [
   { src: 'customiser/forest.svg', ratio: 1.5, alt: 'Mist among the firs' },
 ];
 let photos = samples;
+let activeGallery;
 let logo;
 let watermark;
 const revision = { pictures: 0, mark: 0, watermark: 0 };
@@ -62,7 +63,8 @@ const sample = sampleWatermark();
 function placeWatermark(image) {
   const layer = image.nextElementSibling;
   const { naturalWidth: width, naturalHeight: height } = image;
-  layer.hidden = !byId('showWatermark').checked || !width || !height;
+  layer.hidden = settings.protectOriginals === 'unmarked' ||
+    !byId('showWatermark').checked || !width || !height;
   if (layer.hidden) return;
   const mark = watermark ?? sample;
   const size = byId('watermarkSize').valueAsNumber;
@@ -100,21 +102,28 @@ function revealWatermark() {
 
 // Match gallery_cover, then sample the same cell centres as photos/webp.rs.
 // Browser decoding and scaling approximate the server's small WebP.
-function coverPalette(images) {
-  let cover = images[0];
+function previewCover() {
+  const chosen = photos.find(photo => photo.name === activeGallery?.cover && photo.name);
+  const named = photos.find(photo => /^cover\.[^.]+$/i.test(photo.name));
+  if (chosen || named) return chosen ?? named;
+  let cover = photos[0];
   let best = Infinity;
-  for (const image of images) {
-    const ratio = image.naturalWidth / image.naturalHeight;
+  for (const image of photos) {
+    const ratio = image.ratio;
     const crop = Math.max(ratio / 1.5, 1.5 / ratio);
     if (ratio > 1 && crop < best) {
       best = crop;
       cover = image;
     }
   }
+  return cover;
+}
+
+function coverPalette(cover) {
   const canvas = document.createElement('canvas');
-  const scale = Math.min(1, 400 / cover.naturalWidth, 2400 / cover.naturalHeight);
-  const w = canvas.width = Math.max(1, Math.round(cover.naturalWidth * scale));
-  const h = canvas.height = Math.max(1, Math.round(cover.naturalHeight * scale));
+  const scale = Math.min(1, 400 / cover.width, 2400 / cover.height);
+  const w = canvas.width = Math.max(1, Math.round(cover.width * scale));
+  const h = canvas.height = Math.max(1, Math.round(cover.height * scale));
   const ctx = canvas.getContext('2d');
   if (!ctx) return themes.auto;
   ctx.drawImage(cover, 0, 0, w, h);
@@ -151,23 +160,62 @@ function shades(tint) {
 const sunset = shades([255, 110, 0]);
 let automatic = sunset;
 
+function updatePalette() {
+  if (photos === samples) automatic = sunset;
+  else {
+    try { automatic = coverPalette(previewCover().image); }
+    catch { automatic = themes.auto; }
+  }
+}
+
+function previewLayout() {
+  if (!activeGallery) return selectedFolders()[0] ?? 'featured';
+  if (previewTemplate() && settings.galleries?.includes(activeGallery) && acceptsLayout(activeGallery)) {
+    return previewTemplate().layout;
+  }
+  return activeGallery.layout ?? (layouts.includes(activeGallery.id) ? activeGallery.id : 'featured');
+}
+
 function showImages() {
   if (!preview) return;
+  const visible = showCovers();
+  const layout = previewLayout();
+  const selected = selectedFolders();
+  const names = activeGallery ? entries.map(g => g.id) :
+    selected.length ? selected.map(title) : ['Featured', 'Landscape', 'Urban', 'Film'];
+  const index = activeGallery ? entries.indexOf(activeGallery) : 0;
+  const nav = preview.querySelector('.nav__list');
+  nav.replaceChildren();
+  for (const [i, name] of [...names, 'About', 'Contact'].entries()) {
+    const li = preview.createElement('li');
+    const label = preview.createElement('span');
+    label.className = 'nav__link';
+    if (i === index) label.setAttribute('aria-current', 'page');
+    label.textContent = name;
+    li.append(label);
+    nav.append(li);
+  }
+  const number = value => String(value).padStart(2, '0');
+  preview.querySelector('.intro__title').textContent = names[index];
+  preview.querySelector('.intro__index').textContent = number(index + 1) + ' / ' + number(names.length);
+  preview.querySelector('.intro__tagline').hidden = Boolean(activeGallery || selected.length);
   const mark = preview.querySelector('.brand__logo');
   mark.hidden = !logo && !byId('sampleLogo').checked;
   if (mark.hidden) mark.removeAttribute('src');
   else mark.src = logo?.src ?? 'assets/icon.png';
 
-  const book = preview.querySelector('.book');
+  const book = preview.querySelector('#tiles');
+  book.className = layout === 'film' ? 'roll' : 'book ' + layout;
   book.replaceChildren();
-  const tiles = photos.map(({ src, ratio, alt }) => {
+  const tiles = visible.map(({ src, ratio, alt, name }) => {
+    const text = name && activeGallery && savedText(name);
     const tile = preview.createElement('figure');
     tile.className = 'ph';
     tile.style.setProperty('--r', ratio);
     const container = preview.createElement('div');
     container.className = 'frame';
     const img = preview.createElement('img');
-    img.alt = alt;
+    img.alt = text?.alt || text?.description || text?.caption || alt;
     img.onload = () => placeWatermark(img);
     img.src = src;
     const layer = preview.createElement('span');
@@ -175,43 +223,91 @@ function showImages() {
     layer.hidden = true;
     container.append(img, layer);
     tile.append(container);
+    if (text?.caption) {
+      const caption = preview.createElement('figcaption');
+      caption.textContent = text.caption;
+      tile.append(caption);
+    }
     return tile;
   });
 
-  // Match the three-photo Featured lead in templates/gallery/book.rs.
-  // Keep unsuitable user photos full-width instead of cropping to fit.
-  const [a, b, c] = photos.map(photo => photo.ratio);
+  arrange(book, tiles, layout, visible.map(photo => photo.ratio));
+  render();
+}
+
+// Try the possible groupings of our one to three photos using book.rs's
+// aspect ratio targets. The site can also consider later photos and captions.
+function arrange(book, tiles, layout, ratios) {
+  if (layout === 'film') {
+    book.style.setProperty('--desk', 2);
+    book.style.setProperty('--tab', 2);
+    const strip = preview.createElement('div');
+    strip.className = 'strip';
+    for (const [index, tile] of tiles.entries()) {
+      const number = preview.createElement('span');
+      number.className = 'num';
+      number.textContent = '0' + (index + 1);
+      tile.append(number);
+      // Base the mark on the contained image, excluding the film border.
+      const holder = tile.querySelector('.frame');
+      const print = preview.createElement('div');
+      print.className = 'exposure';
+      print.append(...holder.children);
+      holder.append(print);
+      strip.append(tile);
+    }
+    book.append(strip);
+    return;
+  }
+  const sum = row => row.reduce((total, r) => total + r, 0);
+  const target = { featured: 2.6, fauna: 3.55, people: 1.9, landscape: 1.6, urban: 2.2 }[layout];
+  function plan(start) {
+    if (start === ratios.length) return { cost: 0, rows: [] };
+    let best = { cost: Infinity };
+    for (let end = start + 1; end <= ratios.length; end++) {
+      const row = ratios.slice(start, end);
+      const single = (layout === 'featured' && start === 0) || row.some(r => r >= 2.65);
+      if (single && row.length > 1) continue;
+      if (row.length > 2 && ['urban', 'people'].includes(layout)) continue;
+      if (layout === 'landscape' && row.length > 1 && row.some(r => r >= 1.1)) continue;
+      if (row.some(r => r < (layout === 'people' ? .26 : .18) * sum(row))) continue;
+      const rest = plan(end);
+      const cost = rest.cost + (single ? 0 : (sum(row) - target) ** 2);
+      if (cost < best.cost) best = { cost, rows: [row, ...rest.rows] };
+    }
+    return best;
+  }
+  const { cost, rows } = plan(0);
+  const [a, b, c] = ratios;
   const right = 1 / (1 / b + 1 / c);
   const share = a / (a + right);
-  const stack = share >= .37 && share <= .68 && right / b >= .29 && right / c >= .29 &&
-    photos.every(photo => photo.ratio < 2.65);
-  if (stack) {
+  const stack = (layout === 'featured' || (layout === 'urban' && (a + right - 1.75) ** 2 < cost)) &&
+    share >= .37 && share <= .68 && right / b >= .29 && right / c >= .29 && ratios.every(r => r < 2.65);
+  const edge = { landscape: 132, fauna: 160, people: 116 }[layout] ?? 120;
+  for (const row of stack ? [ratios] : rows) {
     const line = preview.createElement('div');
-    line.className = 'line stack';
-    line.style.setProperty('--limit', Math.min(120, 82 * (a + right)) + 'svh');
-    line.style.setProperty('--left', `calc(${100 * share}% - var(--gap) * ${(1 - right) * share})`);
-    line.append(...tiles);
-    book.append(line);
-  } else {
-    for (const [i, tile] of tiles.entries()) {
-      const line = preview.createElement('div');
-      line.className = 'line';
-      line.style.setProperty('--limit', Math.min(120, 82 * photos[i].ratio) + 'svh');
-      tile.style.setProperty('--column', '100%');
+    line.className = stack ? 'line stack' : 'line';
+    const width = stack ? a + right : sum(row);
+    line.style.setProperty('--limit', Math.min(edge, (layout === 'landscape' ? 86 : 82) * width) + 'svh');
+    if (stack) line.style.setProperty('--left', 'calc(' + 100 * share + '% - var(--gap) * ' + (1 - right) * share + ')');
+    for (const ratio of row) {
+      const tile = tiles.shift();
+      const part = ratio / width;
+      if (!stack) tile.style.setProperty('--column', 'calc(' + 100 * part + '% - var(--gap) * ' + (row.length - 1) * part + ')');
       line.append(tile);
-      book.append(line);
     }
+    book.append(line);
   }
-  render();
 }
 
 function render() {
   if (!preview) return;
   const root = preview.documentElement.style;
-  const [heading, body] = presets[settings.typography ?? 'modern'];
-  const auto = settings.theme === 'auto';
-  const [bg, glass, accent] = auto ? automatic : themes[settings.theme ?? 'classic'];
-  const tinted = Boolean(settings.theme && settings.theme !== 'classic');
+  const style = { ...settings, ...previewTemplate()?.style };
+  const [heading, body] = presets[style.typography ?? 'modern'];
+  const auto = style.theme === 'auto';
+  const [bg, glass, accent] = auto ? automatic : themes[style.theme ?? 'classic'];
+  const tinted = Boolean(style.theme && style.theme !== 'classic');
   byId('autoHelp').hidden = !auto;
   const swatch = document.querySelector('.auto span').style;
   swatch.setProperty('--bg', automatic[0]);
@@ -241,10 +337,15 @@ function render() {
   root.setProperty('--glow', tinted ? glass : '');
   for (const key of Object.keys(sizes)) {
     const property = '--' + key.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
-    root.setProperty(property, settings[key] === undefined ? '' : settings[key] + 'px');
+    root.setProperty(property, style[key] === undefined ? '' : style[key] + 'px');
   }
-  preview.querySelector('.book').style.setProperty('--gap', (settings.gallerySpacing ?? 12) + 'px');
-  preview.querySelector('.brand__name').textContent = byId('name').value.trim() || byId('name').defaultValue;
+  const gap = { fauna: 8, people: 18 }[previewLayout()] ?? 12;
+  preview.querySelector('#tiles').style.setProperty('--gap', (style.gallerySpacing ?? gap) + 'px');
+  const trial = !byId('style').hidden && byId('name').value.trim();
+  preview.querySelector('.brand__name').textContent = trial || byId('siteName').value.trim() || 'Alex Rowan';
+  const slogan = preview.querySelector('.brand__slogan');
+  slogan.textContent = byId('siteSlogan').value.trim();
+  slogan.hidden = !slogan.textContent;
   preview.querySelectorAll('.frame img').forEach(placeWatermark);
 }
 
@@ -261,24 +362,24 @@ function setWatermark(image) {
   byId('watermarkLabel').textContent = image ? 'Preview my watermark' : 'Preview sample watermark';
 }
 
-function restoreImages() {
-  ++revision.pictures;
+function restoreSampleBranding() {
   ++revision.mark;
   ++revision.watermark;
   setWatermark();
-  release([...photos, logo]);
-  photos = samples;
-  automatic = sunset;
+  release([logo]);
   logo = undefined;
   byId('sampleLogo').checked = false;
   byId('sampleLogo').parentElement.hidden = false;
   byId('samples').hidden = true;
-  showImages();
 }
 
 byId('name').oninput = render;
 byId('sampleLogo').onchange = showImages;
-byId('samples').onclick = restoreImages;
+byId('samples').onclick = () => {
+  restoreSampleBranding();
+  clearGalleryPreviews();
+  selectGallery(activeGallery, true);
+};
 byId('showWatermark').onchange = render;
 for (const id of ['showWatermark', 'watermarkPosition', 'watermarkSize', 'watermarkOpacity', 'protectOriginals']) {
   byId(id).addEventListener('change', revealWatermark);
@@ -319,18 +420,41 @@ function hasInk(image) {
   return false;
 }
 
+// Keep a small still thumbnail for each row. Only the three visible preview
+// tiles need to display the original blobs, even for a large selection.
+function thumbnail(image, size) {
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1, size / Math.max(image.naturalWidth, image.naturalHeight));
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+function localPhoto(file, image, size) {
+  return {
+    file, name: file.name, image: size ? thumbnail(image, size) : image,
+    ratio: image.naturalWidth / image.naturalHeight, alt: 'Local preview photo',
+  };
+}
+
 for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWatermark', 'watermark']]) {
   byId(button).onclick = () => byId(id).click();
   byId(id).onchange = async event => {
     const files = [...event.target.files];
     event.target.value = '';
     if (!files.length) return;
+    if (id === 'pictures') cancelFolder();
     const attempt = ++revision[id];
     const loaded = [];
     const isWatermark = id === 'watermark';
     const pngOnly = id !== 'pictures';
+    const organising = !pngOnly && activeGallery;
     try {
-      if (files.length > (pngOnly ? 1 : 3)) throw new Error();
+      if (organising) {
+        const names = files.map(file => file.name);
+        if (!names.every(photoName) || new Set(names).size !== names.length) throw new Error();
+      } else if (files.length > (pngOnly ? 1 : 3)) throw new Error();
       for (const file of files) {
         if (!byId(id).accept.split(',').includes(file.type)) throw new Error();
         if (pngOnly) await checkPng(file, isWatermark);
@@ -340,6 +464,9 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
         await image.decode();
         if (attempt !== revision[id]) return;
         if (pngOnly && image.naturalWidth * image.naturalHeight > 4194304) throw new Error();
+        if (!pngOnly) {
+          loaded[loaded.length - 1] = { ...localPhoto(file, image, organising && 200), src: image.src };
+        }
       }
       if (isWatermark) {
         if (!hasInk(loaded[0])) throw new Error();
@@ -350,12 +477,13 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
         logo = loaded[0];
         byId('sampleLogo').parentElement.hidden = true;
       } else {
-        try { automatic = coverPalette(loaded); }
-        catch { automatic = themes.auto; }
         release(photos);
-        photos = loaded.map(image => ({
-          src: image.src, ratio: image.naturalWidth / image.naturalHeight, alt: 'Local preview photo',
-        }));
+        photos = loaded.splice(0);
+        if (organising) previews.set(organising.id, {
+          folder: previews.get(organising.id)?.folder,
+          photos: photos.map(({ src, ...photo }) => photo),
+        });
+        updatePalette();
       }
       loaded.length = 0;
       byId('samples').hidden = false;
@@ -367,7 +495,9 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
         ? 'Choose a visible, still PNG watermark up to 4 MiB and 4096 pixels per side. The previous preview is unchanged.'
         : pngOnly
         ? 'Choose a smaller PNG logo, up to 4 MiB and 4096 pixels per side. A transparent square works well.'
-        : 'Choose one to three photos this browser can open as JPEG, PNG, WebP or AVIF.', true);
+        : organising
+        ? 'Choose photos with distinct, visible filenames this browser can open as JPEG, PNG, WebP, AVIF or GIF. The previous selection is unchanged.'
+        : 'Choose one to three photos this browser can open as JPEG, PNG, WebP, AVIF or GIF.', true);
     } finally {
       release(loaded);
     }
@@ -379,5 +509,3 @@ frame.onload = () => {
   showImages();
   notice('');
 };
-frame.srcdoc = '<!doctype html><html lang="en"><title>Featured</title>' +
-  byId('portfolio').innerHTML + '</html>';

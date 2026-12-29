@@ -9,6 +9,189 @@
     return width && viewer.children[Math.round(viewer.scrollLeft / width)];
   }
 
+  // Only copy pixels the gallery already has. drawImage reads the whole
+  // selected source, including the sides of a cropped panorama.
+  let preview;
+  function clearPreview() {
+    if (!preview) return;
+    preview.tile.removeEventListener('load', paintPreview);
+    preview.layer.remove();
+    preview = null;
+  }
+  function copyPixels(tile, limit) {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, limit / Math.max(tile.naturalWidth, tile.naturalHeight));
+    canvas.width = Math.max(1, Math.round(tile.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(tile.naturalHeight * scale));
+    try {
+      canvas.getContext('2d').drawImage(tile, 0, 0, canvas.width, canvas.height);
+    } catch {
+      return;
+    }
+    return canvas;
+  }
+  function paintPreview() {
+    const { tile, img, layer } = preview;
+    if (img.complete || !tile.naturalWidth || tile.currentSrc === tile.src) return;
+    const canvas = copyPixels(tile, 640);
+    if (!canvas) return;
+    layer.className = 'preview';
+    layer.setAttribute('aria-hidden', 'true');
+    layer.append(canvas);
+    img.parentElement.after(layer);
+  }
+  function previewVisible() {
+    const shot = visible();
+    if (preview && preview.shot === shot) return;
+    clearPreview();
+    if (!shot) return;
+    const img = shot.querySelector('picture img');
+    if (img.complete) return;
+    // The return link identifies the exact occurrence, even after a swipe
+    // leaves the fragment pointing at a different photo.
+    const link = document.getElementById(shot.querySelector('.close').hash.slice(1));
+    const tile = link?.querySelector('img');
+    if (!tile || link.hash !== '#' + shot.id || tile.src !== img.src) return;
+    preview = { shot, tile, img, layer: document.createElement('div') };
+    if (tile.complete) paintPreview();
+    else tile.addEventListener('load', paintPreview, { once: true });
+  }
+  viewer.addEventListener('load', async event => {
+    const view = preview;
+    if (view?.img !== event.target) return;
+    try {
+      await view.img.decode();
+      if (preview === view && view.layer.isConnected && !view.shot.matches('.magnified') &&
+          matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+        await view.layer.animate({ opacity: [1, 0] }, 120).finished;
+      }
+    } catch {
+      // Source selection can change during decode.
+    } finally {
+      if (preview === view) clearPreview();
+    }
+  }, true);
+  viewer.addEventListener('error', event => {
+    if (preview?.img === event.target) clearPreview();
+  }, true);
+  viewer.addEventListener('scroll', previewVisible);
+  viewer.addEventListener('focusin', previewVisible);
+  window.addEventListener('hashchange', previewVisible);
+  window.addEventListener('pageshow', previewVisible);
+  window.addEventListener('resize', previewVisible);
+  window.addEventListener('pagehide', clearPreview);
+
+  function rememberGallery() {
+    const gallery = document.querySelector('.gallery[data-gallery]');
+    const id = gallery?.dataset.gallery;
+    if (!id || id.length > 256) return;
+    const key = 'darkroom.positions.v1';
+    const limit = 12;
+    const valid = value => value === null ||
+      (typeof value === 'string' && /^photo-[a-f0-9]{32}(-\d{1,10})?$/.test(value));
+    function read() {
+      const raw = localStorage.getItem(key);
+      if (!raw || raw.length > 8192) return [];
+      let entries;
+      try { entries = JSON.parse(raw); } catch { return []; }
+      if (!Array.isArray(entries) || entries.length > limit) return [];
+      return entries.filter(e => e && typeof e.id === 'string' && /^[\w-]{1,256}$/.test(e.id) &&
+        valid(e.photo) && valid(e.anchor) && Number.isFinite(e.offset) && e.offset >= 0 && e.offset <= 1)
+        .map(({ id, photo, anchor, offset }) => ({ id, photo, anchor, offset }));
+    }
+
+    // Use only this gallery's rendered links. The same gallery can appear
+    // at home, at its named path and on a shared photo page.
+    const tile = photo => photo && gallery.querySelector('.frame[href="#' + photo + '"]');
+    let last, resume, changed = false;
+    function current() {
+      const shot = visible();
+      if (shot) {
+        last = shot.id;
+        changed = true;
+      }
+    }
+
+    // Track the tile nearest the viewport centre independently of the
+    // last full view. The fraction is 0 on entry and 1 on leaving the
+    // viewport, so the same point survives a different tile size.
+    function position() {
+      const shot = visible();
+      if (shot) return { anchor: shot.id, offset: 0.5 };
+      let anchor = null, offset = 0;
+      if (scrollY > 0) {
+        for (const frame of gallery.querySelectorAll('.frame')) {
+          const { top, height } = frame.getBoundingClientRect();
+          const fraction = (innerHeight - top) / (innerHeight + height);
+          if (Math.abs(fraction - 0.5) < Math.abs(offset - 0.5)) {
+            anchor = frame.hash.slice(1);
+            offset = fraction;
+          }
+        }
+      }
+      return { anchor, offset };
+    }
+    function save() {
+      if (!changed || document.prerendering) return;
+      try {
+        const entries = read().filter(e => e.id !== id);
+        const { anchor, offset } = position();
+        const photo = visible()?.id || last || null;
+        if (anchor || photo) entries.unshift({ id, photo, anchor, offset });
+        if (entries.length) localStorage.setItem(key, JSON.stringify(entries.slice(0, limit)));
+        else localStorage.removeItem(key);
+        changed = false;
+      } catch { /* Storage may be unavailable or full. */ }
+    }
+
+    // Never race native history restoration, a deep link or someone
+    // already interacting while the page loads. Leave focus and URL alone.
+    let interrupted = location.href.includes('#');
+    const interrupt = () => { interrupted = true; };
+    for (const event of ['pointerdown', 'wheel', 'keydown', 'focusin']) {
+      window.addEventListener(event, interrupt, { once: true, passive: true });
+    }
+    window.addEventListener('scroll', () => { interrupted = changed = true; });
+    viewer.addEventListener('scroll', current);
+    window.addEventListener('hashchange', () => {
+      interrupted = true;
+      if (viewer.clientWidth) resume?.remove();
+      current();
+    });
+    window.addEventListener('pagehide', save);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+
+    function restore() {
+      let saved;
+      try { saved = read().find(e => e.id === id); } catch { return; }
+      current();
+      if (!saved || viewer.clientWidth) return;
+      const previous = tile(saved.photo);
+      // A visitor can open and close a newer photo before pageshow.
+      if (previous && !last) last = previous.hash.slice(1);
+      if (interrupted || scrollY || location.href.includes('#') || viewer.querySelector('[autofocus]') ||
+          performance.getEntriesByType('navigation')[0]?.type !== 'navigate') return;
+      if (previous) {
+        resume = document.createElement('a');
+        resume.className = 'resume';
+        resume.href = previous.hash;
+        resume.textContent = 'Resume photo ' + previous.id.slice('tile-'.length);
+        gallery.prepend(resume);
+      }
+      const frame = tile(saved.anchor);
+      if (frame) {
+        const { top, height } = frame.getBoundingClientRect();
+        window.scrollBy(0, top - innerHeight + saved.offset * (innerHeight + height));
+      }
+    }
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) return;
+      if (document.prerendering) document.addEventListener('prerenderingchange', restore, { once: true });
+      else restore();
+    }, { once: true });
+  }
+  rememberGallery();
+
   let active, drag, gesture, tap;
   const failed = new Set();
   const label = button => {
@@ -84,6 +267,20 @@
     if (visible() === view.shot && needsDetail(view)) view.shot.append(layer);
   }
 
+  // Detail depends on the fitted width and zoom scale, never the pan offset.
+  function refreshDetail(view) {
+    clearTimeout(view.timer);
+    if (view.layer) {
+      if (!needsDetail(view)) view.layer.remove();
+      else if (!view.layer.isConnected) view.shot.append(view.layer);
+    } else if (!view.original && view.img.dataset.zoom) {
+      view.timer = setTimeout(() => {
+        view.timer = null;
+        upgrade(view);
+      }, 120);
+    }
+  }
+
   function fitPhoto() {
     if (!active) return;
     const { shot, layer, timer } = active;
@@ -140,24 +337,101 @@
     }
     if (scale !== active.scale) {
       active.scale = scale;
-      clearTimeout(active.timer);
-      if (active.layer) {
-        if (!needsDetail(active)) active.layer.remove();
-        else if (!active.layer.isConnected) shot.append(active.layer);
-      } else if (!active.original && active.img.dataset.zoom) {
-        const view = active;
-        view.timer = setTimeout(() => {
-          view.timer = null;
-          upgrade(view);
-        }, 120);
-      }
+      refreshDetail(active);
     }
   }
 
   const scale = () => active?.scale || 1;
   const toggle = point => change(scale() > 1 ? 1 : 2, point);
-  const photo = e => e.target.matches('picture img') && e.target.closest('.shot') === visible();
+  const photo = e => !exhibition && e.target.matches('picture img') && e.target.closest('.shot') === visible();
   const modified = e => e.ctrlKey || e.metaKey || e.altKey;
+
+  // Keep the fitted picture in place while the controls fade.
+  let playing, interval, idle, exhibition;
+  function reveal() {
+    clearTimeout(idle);
+    viewer.classList.remove('idle');
+    if (exhibition && !playing) return;
+    idle = setTimeout(() => {
+      if (!viewer.clientWidth) return;
+      if (!playing && viewer.querySelector('.close:focus-visible, .controls :focus-visible, .filmstrip :focus-visible')) return;
+      viewer.classList.add('idle');
+    }, playing ? 2000 : 4000);
+  }
+  function showPhoto() {
+    // Slideshow advances also move focus and change the fragment.
+    if (!playing) reveal();
+  }
+  window.addEventListener('pageshow', showPhoto);
+  window.addEventListener('hashchange', showPhoto);
+  viewer.addEventListener('focusin', showPhoto);
+  // WebKit can report a pointer move at the last tap position when a
+  // slide changes under it. Keep the exhibition dark until real input.
+  let pointer;
+  viewer.addEventListener('pointermove', e => {
+    if (!exhibition || pointer?.x !== e.x || pointer.y !== e.y) reveal();
+    pointer = { x: e.x, y: e.y };
+  });
+  // A touch click can be hit-tested again after reveal() or pause() has
+  // put a control under the finger. Capture the original target first.
+  let idleTouch;
+  viewer.addEventListener('pointerdown', e => {
+    pointer = { x: e.x, y: e.y };
+    idleTouch = e.pointerType === 'touch' && viewer.classList.contains('idle') ? e.target : null;
+    reveal();
+  }, true);
+  viewer.addEventListener('click', e => {
+    const target = idleTouch;
+    idleTouch = null;
+    reveal();
+    // Keyboard and assistive clicks have no tap count. A swipe or pinch
+    // may have left a touch without a corresponding click.
+    if (!target || !e.detail || target === e.target) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    target.closest('.close')?.click();
+  }, true);
+  viewer.addEventListener('wheel', reveal, { passive: true });
+  viewer.addEventListener('scroll', e => {
+    if (e.target.matches('.legend p')) reveal();
+  }, true);
+  document.addEventListener('keydown', () => {
+    if (viewer.clientWidth) reveal();
+  });
+
+  let copiedTimer;
+  function clearCopied() {
+    clearTimeout(copiedTimer);
+    const notice = viewer.querySelector('.share-status:not(:empty)');
+    if (notice) notice.textContent = '';
+  }
+  viewer.addEventListener('click', async e => {
+    const link = e.target.closest('.permalink');
+    if (!link || e.defaultPrevented || e.button || modified(e) || e.shiftKey) return;
+    e.preventDefault();
+    // Resolve the root-relative permalink without inheriting URL credentials.
+    const url = new URL(link.getAttribute('href'), location.origin).href;
+    const status = link.parentElement.querySelector('.share-status');
+    clearCopied();
+    if (navigator.share) {
+      try {
+        await navigator.share({ url });
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      window.prompt('Copy this photo link', url);
+      return;
+    }
+    reveal();
+    status.textContent = 'Link copied';
+    copiedTimer = setTimeout(clearCopied, 2000);
+  });
+
   viewer.addEventListener('click', e => {
     if (e.target.closest('.zoom')) toggle();
   });
@@ -171,7 +445,7 @@
     change(scale() * Math.exp(-e.deltaY * unit * 0.002), e);
   }, { passive: false });
   document.addEventListener('keydown', e => {
-    if (modified(e) || e.defaultPrevented || !visible() || document.querySelector('dialog[open]')) return;
+    if (exhibition || modified(e) || e.defaultPrevented || !visible() || document.querySelector('dialog[open]')) return;
     const step = Math.SQRT2;
     switch (e.key) {
       case '+': case '=': change(scale() * step); break;
@@ -280,30 +554,189 @@
     control.title = title;
     control.setAttribute('aria-label', title);
   }
+  function textButton(name, text) {
+    const control = document.createElement('button');
+    control.type = 'button';
+    control.className = name;
+    control.textContent = text;
+    return control;
+  }
   const fullscreen = document.fullscreenEnabled && viewer.requestFullscreen && document.exitFullscreen;
   for (const legend of viewer.querySelectorAll('.legend')) {
     legend.append(button('play', '<path d="M6 3v18l14-9Z"/><path d="M5 4h5v16H5zm9 0h5v16h-5z"/>', 'Play slideshow'));
     if (fullscreen) legend.append(button('fullscreen', '<path fill="none" stroke="currentColor" stroke-width="2" d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>', 'Enter fullscreen'));
+    const thumbnails = button('thumbnails', '<path fill="none" stroke="currentColor" stroke-width="1.7" d="M1 6h5v12H1zM9.5 6h5v12h-5zM18 6h5v12h-5z"/>', 'Show thumbnails');
+    thumbnails.setAttribute('aria-expanded', 'false');
+    legend.append(thumbnails);
+    const start = textButton('exhibit', 'Exhibition');
+    setLabel(start, 'Start exhibition');
+    legend.append(start);
   }
 
-  let playing, interval, idle;
-  function reveal() {
-    clearTimeout(idle);
-    viewer.classList.remove('idle');
-    if (playing) idle = setTimeout(() => viewer.classList.add('idle'), 2000);
+  // One strip follows the visible slide. Never build a second gallery of
+  // images or request the viewer's fallback (which can be an original).
+  const strip = document.createElement('nav');
+  strip.className = 'filmstrip';
+  strip.setAttribute('aria-label', 'Nearby photographs');
+  function thumbnail(shot, index) {
+    const link = document.createElement('a');
+    link.href = '#' + shot.id;
+    link.textContent = index + 1;
+    const tile = document.getElementById(shot.querySelector('.close').hash.slice(1));
+    link.setAttribute('aria-label', tile.getAttribute('aria-label'));
+    const img = tile.querySelector('img');
+    const loaded = img.naturalWidth ? img : shot.querySelector('picture img');
+    if (loaded.naturalWidth) {
+      const canvas = copyPixels(loaded, 160);
+      if (canvas) link.replaceChildren(canvas);
+    } else {
+      // The server lists each format's encoded sizes in ascending order.
+      const source = tile.querySelector('source[type="image/webp"]') || tile.querySelector('source');
+      if (source) {
+        const thumb = new Image();
+        thumb.alt = '';
+        thumb.fetchPriority = 'low';
+        thumb.hidden = true;
+        thumb.addEventListener('load', () => {
+          thumb.hidden = false;
+          link.replaceChildren(thumb);
+        });
+        link.append(thumb);
+        thumb.src = source.srcset.split(' ')[0];
+      }
+    }
+    return link;
   }
+  function centreCurrent() {
+    const current = strip.querySelector('[aria-current]');
+    if (current) strip.scrollLeft = current.offsetLeft + (current.offsetWidth - strip.clientWidth) / 2;
+  }
+  function moveStrip(shot) {
+    const old = strip.parentElement;
+    if (old === shot) return;
+    if (old) {
+      const toggle = old.querySelector('.thumbnails');
+      toggle.setAttribute('aria-expanded', 'false');
+      setLabel(toggle, 'Show thumbnails');
+      strip.remove();
+    }
+    const links = new Map(Array.from(strip.children, link => [link.hash, link]));
+    strip.replaceChildren();
+    const count = viewer.childElementCount;
+    const index = shot && Math.round(viewer.scrollLeft / viewer.clientWidth);
+    const start = Math.max(0, Math.min(index - 3, count - 7));
+    for (let i = start; shot && i < Math.min(start + 7, count); i++) {
+      const target = viewer.children[i];
+      const link = links.get('#' + target.id) || thumbnail(target, i);
+      links.delete(link.hash);
+      if (target === shot) link.setAttribute('aria-current', 'true');
+      else link.removeAttribute('aria-current');
+      strip.append(link);
+    }
+    for (const link of links.values()) link.querySelector('img')?.removeAttribute('src');
+    if (!shot) return;
+    const toggle = shot.querySelector('.thumbnails');
+    toggle.setAttribute('aria-expanded', 'true');
+    setLabel(toggle, 'Hide thumbnails');
+    shot.append(strip);
+    centreCurrent();
+  }
+  function followStrip() {
+    if (strip.isConnected) moveStrip(visible());
+  }
+  viewer.addEventListener('scroll', followStrip);
+  window.addEventListener('resize', centreCurrent);
+  window.addEventListener('hashchange', followStrip);
+  window.addEventListener('pagehide', () => moveStrip(null));
+  viewer.addEventListener('click', e => {
+    if (!e.target.closest('.thumbnails')) return;
+    const shot = visible();
+    if (!shot) return;
+    moveStrip(strip.isConnected ? null : shot);
+    // Adding or removing the row changes the fitted bounds for zoom and pan.
+    if (active) {
+      const previousWidth = active.fit.width;
+      shot.classList.remove('magnified');
+      active.fit = active.img.getBoundingClientRect();
+      active.frame = active.img.parentElement.getBoundingClientRect();
+      if (scale() > 1) {
+        shot.classList.add('magnified');
+        change(active.scale);
+        if (active.fit.width !== previousWidth) refreshDetail(active);
+      }
+    }
+    if (!e.detail) strip.querySelector('[aria-current]')?.focus({ preventScroll: true });
+  });
+  strip.addEventListener('keydown', e => {
+    if (modified(e)) return;
+    if (e.key === 'Escape') {
+      const toggle = strip.parentElement.querySelector('.thumbnails');
+      toggle.click();
+      toggle.focus({ preventScroll: true });
+      e.preventDefault();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const link = e.key === 'ArrowLeft' ? e.target.previousElementSibling : e.target.nextElementSibling;
+      link?.focus();
+      e.preventDefault();
+    }
+  });
+
+  // Move one pair of controls with the show. Keep the ordinary controls
+  // out of the tab order, including the Close link behind the photo.
+  const panel = document.createElement('div');
+  panel.className = 'exhibition-controls';
+  const playback = textButton('play', 'Pause');
+  const exit = textButton('end-exhibition', 'Exit exhibition');
+  exit.setAttribute('aria-keyshortcuts', 'Escape');
+  panel.append(playback, exit);
+
+  function endExhibition() {
+    if (!exhibition) return;
+    const { restoreStrip, requested } = exhibition;
+    pause();
+    exhibition = null;
+    panel.remove();
+    viewer.classList.remove('exhibition');
+    const shot = visible();
+    if (shot) {
+      if (restoreStrip) moveStrip(shot);
+      // The scroll timeline can still hide the controls for one frame.
+      // Give focus back synchronously, before the next keyboard action.
+      const start = shot.querySelector('.exhibit');
+      start.style.visibility = 'visible';
+      start.focus({ preventScroll: true });
+      requestAnimationFrame(() => start.style.removeProperty('visibility'));
+      reveal();
+    }
+    if ((requested || !shot) && document.fullscreenElement === viewer) toggleFullscreen();
+  }
+
   function pause() {
     if (!playing) return;
     clearInterval(interval);
-    setLabel(playing, 'Play slideshow');
+    if (exhibition) playback.textContent = 'Resume';
+    else setLabel(playing, 'Play slideshow');
     playing = null;
     reveal();
   }
   function select(shot) {
-    if (playing) setLabel(playing, 'Play slideshow');
-    playing = shot.querySelector('.play');
-    setLabel(playing, 'Pause slideshow');
+    if (exhibition) {
+      exhibition.shot = shot;
+      shot.append(panel);
+      playback.textContent = 'Pause';
+      playing = playback;
+    } else {
+      if (playing) setLabel(playing, 'Play slideshow');
+      playing = shot.querySelector('.play');
+      setLabel(playing, 'Pause slideshow');
+    }
     playing.focus({ preventScroll: true });
+  }
+  function play() {
+    leave();
+    select(visible());
+    reveal();
+    interval = setInterval(advance, 7000);
   }
   function advance() {
     const shot = visible();
@@ -315,42 +748,72 @@
     select(next);
   }
 
-  viewer.addEventListener('click', async e => {
-    if (e.target.closest('.play')) {
-      if (playing) return pause();
-      leave();
-      select(visible());
-      reveal();
-      interval = setInterval(advance, 7000);
-    } else if (e.target.closest('.fullscreen')) {
-      try {
-        if (document.fullscreenElement === viewer) await document.exitFullscreen();
-        else await viewer.requestFullscreen();
-      } catch {
-        // A browser or embedding policy can still refuse the request.
-        for (const control of viewer.querySelectorAll('.fullscreen')) control.hidden = true;
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement === viewer) await document.exitFullscreen();
+      else {
+        const show = exhibition;
+        await viewer.requestFullscreen();
+        // An exit can beat an asynchronous fullscreen request.
+        if (show && !exhibition && document.fullscreenElement === viewer) await document.exitFullscreen();
       }
+    } catch {
+      // A browser or embedding policy can still refuse the request.
+      for (const control of viewer.querySelectorAll('.fullscreen')) control.hidden = true;
+    }
+  }
+  viewer.addEventListener('click', e => {
+    if (e.target.closest('.exhibit')) {
+      const requested = !!fullscreen && !document.fullscreenElement;
+      exhibition = { restoreStrip: strip.isConnected, requested };
+      moveStrip(null);
+      viewer.classList.add('exhibition');
+      play();
+      if (requested) toggleFullscreen();
+    } else if (e.target === exit) endExhibition();
+    else if (e.target.closest('.play')) {
+      if (playing) pause();
+      else play();
+    } else if (e.target.closest('.fullscreen')) {
+      toggleFullscreen();
     }
   });
   document.addEventListener('fullscreenchange', () => {
-    pause();
     const full = document.fullscreenElement === viewer;
+    if (!full) endExhibition();
+    if (!exhibition) pause();
+    reveal();
     // Close navigates to a tile that is inert until fullscreen ends.
     if (!full) document.querySelector('.frame:target')?.focus();
     for (const control of viewer.querySelectorAll('.fullscreen')) {
       setLabel(control, full ? 'Exit fullscreen' : 'Enter fullscreen');
     }
   });
+  // On Back, restore the normal layout before other hash listeners read
+  // geometry. Otherwise WebKit can reopen with both control rows hidden.
   window.addEventListener('hashchange', () => {
+    if (exhibition && !exhibition.shot.matches(':target')) return endExhibition();
     if (playing && !playing.closest('.shot').matches(':target')) pause();
-    if (document.fullscreenElement === viewer && !viewer.clientWidth) document.exitFullscreen();
+    if (document.fullscreenElement === viewer && !viewer.clientWidth) toggleFullscreen();
+  }, true);
+  window.addEventListener('pagehide', () => {
+    if (exhibition) exhibition.restoreStrip = false;
+    endExhibition();
+    pause();
   });
-  window.addEventListener('pagehide', pause);
   document.addEventListener('visibilitychange', pause);
   document.addEventListener('keydown', e => {
+    if (exhibition && e.key === 'Escape') {
+      e.preventDefault();
+      return endExhibition();
+    }
+    if (exhibition && !modified(e) && e.key === ' ' && e.target !== exit) {
+      e.preventDefault();
+      if (!e.repeat) playback.click();
+      return;
+    }
     if (e.target !== playing || !['Enter', ' '].includes(e.key)) pause();
   });
-  viewer.addEventListener('pointermove', () => { if (playing) reveal(); });
   viewer.addEventListener('wheel', pause, { passive: true });
   for (const event of ['pointerdown', 'click']) {
     viewer.addEventListener(event, e => {

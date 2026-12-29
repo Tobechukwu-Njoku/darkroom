@@ -27,6 +27,9 @@ fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_target(false)
         .with_writer(std::io::stderr)
+        // A disconnected log reader can break stderr. Reporting that failure
+        // back to stderr with eprintln! would panic inside the photo watcher.
+        .log_internal_errors(false)
         .init();
 
     let mut args = std::env::args_os().skip(1);
@@ -44,24 +47,67 @@ fn main() -> ExitCode {
 
     let preflight = command
         .as_deref()
-        .is_some_and(|arg| arg == "check-metadata");
+        .and_then(std::ffi::OsStr::to_str)
+        .filter(|arg| matches!(*arg, "check-metadata" | "check-quality"));
+    let publication = command
+        .as_deref()
+        .is_some_and(|arg| arg == "check-publication");
     if let Err(error) = runtime::drop_privileges() {
+        if publication {
+            tracing::error!("Cannot start the check. Verify PUID and PGID.");
+            return ExitCode::from(2);
+        }
         tracing::error!("cannot set process credentials: {error}");
-        return ExitCode::from(if preflight { 2 } else { 1 });
+        return ExitCode::from(if preflight.is_some() { 2 } else { 1 });
+    }
+
+    if publication {
+        let out = std::io::stdout().lock();
+        let result = match args.next() {
+            None => darkroom::check_publication(&app_root, out),
+            Some(flag) if flag == "--html" && args.next().is_none() => {
+                darkroom::check_publication_html(&app_root, out)
+            }
+            Some(flag) if flag == "--duplicates" && args.next().is_none() => {
+                darkroom::check_publication_with_duplicates(&app_root, out)
+            }
+            _ => {
+                tracing::error!(
+                    "usage: darkroom check-publication [--html | --duplicates] (uses PHOTOS_DIR)"
+                );
+                return ExitCode::from(2);
+            }
+        };
+        let Ok(status) = result else {
+            tracing::error!("Incomplete publication check. Cannot write the report.");
+            return ExitCode::from(2);
+        };
+        return ExitCode::from(status);
     }
 
     // Staged originals are independent of the site, including its .env and secrets.
-    if preflight {
+    if let Some(command) = preflight {
         let Some(root) = args
             .next()
             .filter(|s| !s.is_empty() && args.next().is_none())
         else {
-            tracing::error!("usage: darkroom check-metadata DIRECTORY");
+            tracing::error!("usage: darkroom {command} DIRECTORY");
             return ExitCode::from(2);
         };
-        let Ok(status) = darkroom::photos::check_metadata(root.as_ref(), std::io::stdout().lock())
-        else {
-            tracing::error!("incomplete metadata check: cannot read directory or write report");
+        let out = std::io::stdout().lock();
+        let (kind, result) = if command == "check-quality" {
+            (
+                "quality",
+                darkroom::photos::check_quality(root.as_ref(), out).map(|report| report.status()),
+            )
+        } else {
+            (
+                "metadata",
+                darkroom::photos::check_metadata(root.as_ref(), out),
+            )
+        };
+        let Ok(status) = result else {
+            tracing::error!("incomplete {kind} check: cannot read directory or write report");
             return ExitCode::from(2);
         };
         return ExitCode::from(status);
@@ -71,17 +117,20 @@ fn main() -> ExitCode {
 }
 
 fn run(app_root: &std::path::Path, command: Option<&std::ffi::OsStr>) -> ExitCode {
+    if command.is_none() {
+        let build = option_env!("DARKROOM_BUILD_INFO")
+            .filter(|info| !info.is_empty())
+            .unwrap_or("version=local revision=unknown build-date=unknown");
+        tracing::info!("Darkroom {build}");
+        tracing::info!(
+            "Supports gallery layouts, photo captions, watermarks and publication checks"
+        );
+    }
     let env = match darkroom::environment_at(app_root) {
         Ok(env) => env,
         Err(error) => {
-            let dotenv = app_root.join(".env");
             tracing::error!(
-                "cannot read {}: {error}",
-                if app_root.as_os_str() == "." {
-                    ".env".to_owned()
-                } else {
-                    dotenv.display().to_string()
-                }
+                "cannot read .env: {error}. Give the app user read access to .env and access to its parent folder."
             );
             return ExitCode::FAILURE;
         }
@@ -99,9 +148,9 @@ fn run(app_root: &std::path::Path, command: Option<&std::ffi::OsStr>) -> ExitCod
                 }
             };
         }
-        Some(other) => {
+        Some(_) => {
             tracing::error!(
-                "unknown command {other:?}; expected `content-js`, `check`, `check-metadata`, `--healthcheck` or nothing"
+                "unknown command. Use `content-js`, `check`, `check-publication`, `check-metadata`, `check-quality`, `--healthcheck` or no command"
             );
             return ExitCode::FAILURE;
         }
@@ -163,16 +212,14 @@ async fn serve(
     mut cfg: darkroom::config::Config,
     content: darkroom::content::Content,
 ) -> std::io::Result<()> {
-    runtime::check_readable(&cfg.photos_dir);
-    runtime::check_readable(&cfg.config_dir);
+    runtime::check_readable(&cfg.photos_dir, "PHOTOS_DIR", "Path 01: Photos → /photos");
+    runtime::check_readable(&cfg.config_dir, "CONFIG_DIR", "Path 03: Config → /config");
     let fallback = runtime::cache_fallback(&cfg.cache_dir);
     if let Some(temp) = &fallback {
         cfg.cache_dir = temp.path().to_owned();
     }
     tracing::info!(
-        "serving {} (photos: {}, uid={} gid={})",
-        content.model["name"],
-        cfg.photos_dir.display(),
+        "serving site (uid={} gid={})",
         rustix::process::geteuid().as_raw(),
         rustix::process::getegid().as_raw()
     );

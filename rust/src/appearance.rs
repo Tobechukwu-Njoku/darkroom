@@ -1,5 +1,6 @@
 //! Appearance is a startup snapshot. Keep font hints, page rebuilds and form responses in sync.
 use std::{
+    collections::HashMap,
     fmt::Write as _,
     fs::File,
     io::{self, Read},
@@ -22,6 +23,54 @@ const NAME: RangeInclusive<u8> = 16..=36;
 const LOGO: RangeInclusive<u8> = 24..=80;
 const MARK_SIZE: RangeInclusive<u8> = 5..=50;
 const OPACITY: RangeInclusive<u8> = 1..=100;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "serde_json::Value")]
+enum Protection {
+    Off,
+    Marked,
+    Unmarked,
+}
+
+impl TryFrom<serde_json::Value> for Protection {
+    type Error = &'static str;
+
+    fn try_from(value: serde_json::Value) -> Result<Self, Self::Error> {
+        match value {
+            serde_json::Value::Bool(false) => Ok(Self::Off),
+            serde_json::Value::Bool(true) => Ok(Self::Marked),
+            serde_json::Value::String(s) if s == "unmarked" => Ok(Self::Unmarked),
+            _ => Err("expected true, false or \"unmarked\""),
+        }
+    }
+}
+
+/// One startup policy for encoding, cache identity, public URLs and fallback.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Copies {
+    #[default]
+    Plain,
+    Marked(Arc<Watermark>),
+    Unmarked,
+}
+
+impl Copies {
+    pub fn protected(&self) -> bool {
+        match self {
+            Self::Plain => false,
+            Self::Marked(mark) => mark.protect,
+            Self::Unmarked => true,
+        }
+    }
+
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::Plain => None,
+            Self::Marked(mark) => Some(&mark.id),
+            Self::Unmarked => Some("unmarked-v1"),
+        }
+    }
+}
 
 /// Omission inherits the default. An explicit null is a type error.
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
@@ -50,7 +99,190 @@ struct Settings {
     #[serde(deserialize_with = "present")]
     watermark_opacity: Option<u8>,
     #[serde(deserialize_with = "present")]
-    protect_originals: Option<bool>,
+    protect_originals: Option<Protection>,
+    galleries: Vec<GallerySettings>,
+    use_gallery_order: bool,
+    photo_text: Vec<PhotoTextObject>,
+}
+
+// Derived structs also accept positional arrays. Require explicit field names
+// for public text and pass the map directly to Serde so it sees duplicate keys.
+struct PhotoTextObject(PhotoText);
+
+impl<'de> Deserialize<'de> for PhotoTextObject {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+        struct Object;
+        impl<'de> Visitor<'de> for Object {
+            type Value = PhotoTextObject;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a photo text object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                PhotoText::deserialize(MapAccessDeserializer::new(map)).map(PhotoTextObject)
+            }
+        }
+        d.deserialize_map(Object)
+    }
+}
+
+// Keep this separate from gallery ranks. Adding text must never move a gallery.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PhotoText {
+    pub gallery: String,
+    pub file: String,
+    #[serde(default, deserialize_with = "present")]
+    caption: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    pub description: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    alt: Option<String>,
+}
+
+impl PhotoText {
+    fn fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("caption", &self.caption),
+            ("description", &self.description),
+            ("alt", &self.alt),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value.as_deref()?)))
+    }
+
+    pub fn apply(&self, tile: &mut serde_json::Value) {
+        for (key, value) in self.fields() {
+            tile[key] = value.into();
+        }
+    }
+}
+
+pub(crate) type PhotoTexts = HashMap<String, HashMap<String, PhotoText>>;
+
+fn photo_text(entries: Vec<PhotoTextObject>) -> io::Result<PhotoTexts> {
+    let mut result = PhotoTexts::new();
+    for PhotoTextObject(entry) in entries {
+        photo_name(&entry.file)?;
+        if !valid_gallery_id(&entry.gallery)
+            || entry.fields().next().is_none()
+            || entry
+                .fields()
+                .any(|(_, value)| value.chars().any(|c| c.is_control() && c != '\n'))
+            || result
+                .entry(entry.gallery.clone())
+                .or_default()
+                .insert(entry.file.clone(), entry)
+                .is_some()
+        {
+            return Err(invalid("invalid or duplicate photo text"));
+        }
+    }
+    Ok(result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct GallerySettings {
+    id: String,
+    #[serde(default, deserialize_with = "present")]
+    layout: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    cover: Option<String>,
+    #[serde(default)]
+    photo_order: Vec<String>,
+    #[serde(default, deserialize_with = "focal_points")]
+    focal_points: HashMap<String, [u8; 2]>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Gallery {
+    pub layout: Option<String>,
+    pub cover: Option<String>,
+    pub photo_order: HashMap<String, usize>,
+    pub focal_points: HashMap<String, [u8; 2]>,
+    pub rank: usize,
+}
+
+fn photo_name(name: &str) -> io::Result<String> {
+    if !crate::photos::is_image(name)
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+    {
+        return Err(invalid("use just the photo filename in gallery settings"));
+    }
+    // Match the canonical last segment supplied by discovery. Never open a file.
+    Ok(crate::content::encode_uri_component(name))
+}
+
+// Read entries individually so duplicate filenames cannot silently overwrite a point.
+fn focal_points<'de, D: Deserializer<'de>>(d: D) -> Result<HashMap<String, [u8; 2]>, D::Error> {
+    use serde::de::{Error, MapAccess, Visitor};
+    struct Points;
+    impl<'de> Visitor<'de> for Points {
+        type Value = HashMap<String, [u8; 2]>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("filenames mapped to horizontal and vertical percentages")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut points = HashMap::new();
+            while let Some((name, [x, y])) = map.next_entry::<String, [u8; 2]>()? {
+                let key = photo_name(&name).map_err(A::Error::custom)?;
+                if x > 100 || y > 100 || points.insert(key, [x, y]).is_some() {
+                    return Err(A::Error::custom("invalid or duplicate focal point"));
+                }
+            }
+            Ok(points)
+        }
+    }
+    d.deserialize_map(Points)
+}
+
+fn valid_gallery_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        && !crate::content::reserved_gallery_id(id)
+}
+
+fn galleries(entries: Vec<GallerySettings>) -> io::Result<HashMap<String, Gallery>> {
+    let mut choices = HashMap::new();
+    for (rank, entry) in entries.into_iter().enumerate() {
+        let id = &entry.id;
+        if !valid_gallery_id(id) || choices.contains_key(id) {
+            return Err(invalid("use each gallery ID from the site map only once"));
+        }
+        if let Some(layout) = entry.layout.as_deref()
+            && !matches!(
+                layout,
+                "featured" | "fauna" | "people" | "landscape" | "urban" | "film"
+            )
+        {
+            return Err(invalid("unknown gallery layout"));
+        }
+        let mut photo_order = HashMap::new();
+        for (index, name) in entry.photo_order.iter().enumerate() {
+            if photo_order.insert(photo_name(name)?, index).is_some() {
+                return Err(invalid("use each filename only once in a photo order"));
+            }
+        }
+        choices.insert(
+            entry.id,
+            Gallery {
+                rank,
+                layout: entry.layout,
+                cover: entry.cover.as_deref().map(photo_name).transpose()?,
+                photo_order,
+                focal_points: entry.focal_points,
+            },
+        );
+    }
+    Ok(choices)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -139,8 +371,11 @@ pub(crate) struct Appearance {
     watermark_position: Option<Position>,
     watermark_size: Option<u8>,
     watermark_opacity: Option<u8>,
-    protect_originals: Option<Result<bool, std::str::ParseBoolError>>,
+    protect_originals: Option<Result<Protection, ()>>,
     watermark: Option<Arc<Watermark>>,
+    pub galleries: HashMap<String, Gallery>,
+    pub use_gallery_order: bool,
+    pub photo_text: PhotoTexts,
 }
 
 fn invalid(reason: &str) -> io::Error {
@@ -194,7 +429,11 @@ impl Appearance {
             let raw = setting(key)?;
             let value = raw.parse().ok().filter(|v| range.contains(v));
             if value.is_none() {
-                tracing::warn!("Ignoring {key}. Expected an integer in {range:?}.");
+                tracing::warn!(
+                    "Ignoring {key}. Use a whole number from {} to {}.",
+                    range.start(),
+                    range.end()
+                );
             }
             value
         };
@@ -216,20 +455,30 @@ impl Appearance {
             watermark_position: setting("WATERMARK_POSITION").and_then(|s| {
                 let position = Position::select(s);
                 if position.is_none() {
-                    tracing::warn!("Ignoring WATERMARK_POSITION. Choose a corner or center.");
+                    tracing::warn!("Ignoring WATERMARK_POSITION. Use top-left, top-right, bottom-left, bottom-right or center.");
                 }
                 position
             }),
             watermark_size: number("WATERMARK_SIZE", MARK_SIZE),
             watermark_opacity: number("WATERMARK_OPACITY", OPACITY),
-            protect_originals: setting("PROTECT_ORIGINALS").map(|s| s.to_ascii_lowercase().parse()),
+            protect_originals: setting("PROTECT_ORIGINALS").map(|s| match s.to_ascii_lowercase().as_str() {
+                "false" => Ok(Protection::Off),
+                "true" => Ok(Protection::Marked),
+                "unmarked" => Ok(Protection::Unmarked),
+                _ => Err(()),
+            }),
             watermark: None,
+            galleries: HashMap::new(),
+            use_gallery_order: false,
+            photo_text: PhotoTexts::new(),
         }
     }
 
     pub fn load(&mut self, dir: &Path) -> io::Result<()> {
-        if let Some(bytes) = read(&dir.join("appearance.json"), MAX_JSON)? {
-            self.merge(&bytes)?;
+        if let Some(bytes) = read(&dir.join("appearance.json"), MAX_JSON).map_err(|error| {
+            io::Error::new(error.kind(), format!("cannot read appearance.json: {error}. Use a regular file the app user can read."))
+        })? {
+            self.merge(&bytes).map_err(|error| invalid(&format!("appearance.json: {error}")))?;
         }
         self.logo = logo(dir).unwrap_or_else(|error| {
             tracing::warn!("Ignoring logo.png: {error}");
@@ -245,33 +494,34 @@ impl Appearance {
                             self.watermark_position.unwrap_or_default(),
                             self.watermark_size.unwrap_or(20),
                             self.watermark_opacity.unwrap_or(65),
-                            protect,
+                            protect == Protection::Marked,
                         )
                         .map(Arc::new)
                     })
                     .transpose()
             })
-            .map_err(|error| invalid(&format!("cannot use watermark.png: {error}")))?;
-        self.watermark()?;
+            .map_err(|error| invalid(&format!("cannot use watermark.png: {error}. Use a readable, static PNG with visible artwork. Resize it to fit all limits (4 MiB file, 4096 pixels per side, 16 MiB decoded).")))?;
+        self.copies()?;
         Ok(())
     }
 
-    fn protection(&self) -> io::Result<bool> {
+    fn protection(&self) -> io::Result<Protection> {
         self.protect_originals
-            .clone()
-            .unwrap_or(Ok(false))
-            .map_err(|_| invalid("PROTECT_ORIGINALS must be true, false, inherit or blank"))
+            .unwrap_or(Ok(Protection::Off))
+            .map_err(|()| {
+                invalid("PROTECT_ORIGINALS must be true, false, unmarked, inherit or blank")
+            })
     }
 
-    pub fn watermark(&self) -> io::Result<Option<Arc<Watermark>>> {
-        if self.protection()? && self.watermark.is_none() {
-            return Err(invalid("protectOriginals requires watermark.png"));
+    pub fn copies(&self) -> io::Result<Copies> {
+        match (self.protection()?, &self.watermark) {
+            (Protection::Unmarked, _) => Ok(Copies::Unmarked),
+            (Protection::Marked, None) => Err(invalid(
+                "protectOriginals requires watermark.png. Add a visible PNG with that name to the Config folder to keep originals protected.",
+            )),
+            (_, Some(mark)) => Ok(Copies::Marked(mark.clone())),
+            (Protection::Off, None) => Ok(Copies::Plain),
         }
-        Ok(self.watermark.clone())
-    }
-
-    pub fn watermark_id(&self) -> Option<&str> {
-        self.watermark.as_ref().map(|mark| mark.id.as_str())
     }
 
     fn merge(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -287,19 +537,25 @@ impl Appearance {
                 e.column()
             ))
         })?;
+        self.galleries = galleries(file.galleries)?;
+        self.photo_text = photo_text(file.photo_text)?;
+        self.use_gallery_order = file.use_gallery_order;
         if let Some(name) = file.typography {
-            self.typography.get_or_insert(
-                Typography::select(name.trim()).ok_or_else(|| invalid("unknown typography"))?,
-            );
+            self.typography
+                .get_or_insert(Typography::select(name.trim()).ok_or_else(|| {
+                    invalid("unknown typography. Use a preset such as modern or editorial.")
+                })?);
         }
         if let Some(name) = file.theme {
             self.theme
-                .get_or_insert(Theme::select(name.trim()).ok_or_else(|| invalid("unknown theme"))?);
+                .get_or_insert(Theme::select(name.trim()).ok_or_else(|| {
+                    invalid("unknown theme. Choose classic, auto, ocean, forest or ember.")
+                })?);
         }
         if let Some(name) = file.watermark_position {
             self.watermark_position.get_or_insert(
                 Position::select(name.trim())
-                    .ok_or_else(|| invalid("unknown watermarkPosition"))?,
+                    .ok_or_else(|| invalid("unknown watermarkPosition. Use top-left, top-right, bottom-left, bottom-right or center."))?,
             );
         }
         if let Some(protect) = file.protect_originals {
@@ -335,7 +591,11 @@ impl Appearance {
         ] {
             if let Some(px) = value {
                 if !range.contains(&px) {
-                    return Err(invalid(&format!("{key} must be in {range:?}")));
+                    return Err(invalid(&format!(
+                        "{key} must be from {} to {}",
+                        range.start(),
+                        range.end()
+                    )));
                 }
                 target.get_or_insert(px);
             }
@@ -489,6 +749,43 @@ mod tests {
             r#"{"protectOriginals":"true"}"#,
             r#"{"protectOriginals":null}"#,
             r#"{"watermark":"../private"}"#,
+            r#"{"useGalleryOrder":"true"}"#,
+            r#"{"galleries":[{"id":"film"},{"id":"film"}]}"#,
+            r#"{"galleries":[{"id":"../private"}]}"#,
+            r#"{"galleries":[{"id":"about"}]}"#,
+            r#"{"galleries":[{"id":"film","cover":"../private.png"}]}"#,
+            r#"{"galleries":[{"id":"film","cover":"assets\\private.jpg"}]}"#,
+            r#"{"galleries":[{"id":"film","cover":"private.svg"}]}"#,
+            r#"{"galleries":[{"id":"film","layout":"private"}]}"#,
+            r#"{"galleries":[{"id":"film","cover":null}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":null}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":"private.jpg"}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":["private.jpg","private.jpg"]}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":["../private.jpg"]}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":[".private.png"]}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":["private\\x.png"]}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":["private\nx.jpg"]}]}"#,
+            r#"{"galleries":[{"id":"film","photoOrder":["private.svg"]}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":null}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":[]}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"../private.jpg":[0,50]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":[0,1],"private.jpg":[2,3]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":[101,50]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":[0,-1]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":[50,50.5]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":[50]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":[0,1,2]}}]}"#,
+            r#"{"galleries":[{"id":"film","focalPoints":{"private.jpg":["10%",90]}}]}"#,
+            r#"{"galleries":[{"id":"film","src":"private"}]}"#,
+            r#"{"photoText":null}"#,
+            r#"{"photoText":[["film","a.jpg","Title","Description","Alt"]]}"#,
+            r#"{"photoText":[{"gallery":"about","file":"a.jpg","alt":"private"}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"../private.jpg","alt":"a"}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg"}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg","caption":null}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg","alt":"a","alt":"b"}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg","description":"\u0000"}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg","alt":"a"},{"gallery":"film","file":"a.jpg","alt":"b"}]}"#,
         ] {
             let mut style = Appearance::from_env(&env);
             let error = style.merge(json.as_bytes()).expect_err(json);
@@ -508,7 +805,7 @@ mod tests {
         let load = |env: &Env| {
             let mut style = Appearance::from_env(env);
             style.load(dir.path())?;
-            style.watermark()
+            Ok::<_, io::Error>(style.watermark)
         };
         assert!(load(&env).is_err());
         fs::write(&path, b"invalid")?;
@@ -539,6 +836,7 @@ mod tests {
             " inherit ",
             "|false|true",
             "inherit|false|true",
+            "inherit|false|true|unmarked",
         ] {
             env.set("PROTECT_ORIGINALS", invalid);
             assert!(load(&env).is_err());

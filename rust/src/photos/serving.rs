@@ -170,7 +170,7 @@ impl Library {
         };
         let format = param("format");
         let hash = param("hash");
-        let fallback = if hash.is_some() || self.watermark.is_some() {
+        let fallback = if hash.is_some() || self.copies.id().is_some() {
             "no-store"
         } else {
             "public, max-age=86400"
@@ -179,14 +179,24 @@ impl Library {
         // In protected mode even an explicit original (including zoom),
         // unknown format or out-of-range width can only select a current
         // derivative. Prefer WebP for detail and for undecorated URLs.
+        // Several widths can hit the same height cap. Keep existing
+        // width and hash URLs usable after redundant copies are retired.
+        let equivalent = published
+            .filter(|p| p.copy_id.is_none() && p.width > 0 && LADDER.contains(&w))
+            .map(|p| p.first_width(w))
+            .filter(|&first| first < w);
         let preferred = variants.iter().filter(|v| {
-            !original && v.w != DETAIL && v.w >= w && format.as_ref().is_none_or(|f| f == &v.format)
+            !original
+                && v.w != DETAIL
+                && (v.w >= w
+                    || (Some(v.w) == equivalent && hash.as_ref().is_none_or(|h| h == &v.hash)))
+                && format.as_ref().is_none_or(|f| f == &v.format)
         });
-        let marked = self.protected() || (!original && self.watermark.is_some());
+        let prefer_copy = self.protected() || (!original && self.copies.id().is_some());
         let backup = variants
             .iter()
             .rev()
-            .filter(|v| marked && v.format == "webp" && (original || v.w != DETAIL));
+            .filter(|v| prefer_copy && v.format == "webp" && (original || v.w != DETAIL));
         for variant in preferred.chain(backup) {
             if let Ok(file) = files::source(&self.cache, &variant.file)
                 && let Ok(stamp) = Stamp::read(&file)

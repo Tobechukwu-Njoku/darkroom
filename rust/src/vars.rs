@@ -201,6 +201,21 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
+        name: "HOME_PAGE",
+        default: "gallery",
+        exempt: &[],
+    },
+    Var {
+        name: "SMART_LAYOUTS",
+        default: "false",
+        exempt: &[],
+    },
+    Var {
+        name: "PHOTO_ORDER",
+        default: "filename",
+        exempt: &[],
+    },
+    Var {
         name: "GALLERY_<ID>_TITLE",
         default: "per gallery",
         exempt: GALLERY_FAMILY,
@@ -222,6 +237,21 @@ pub const VARS: &[Var] = &[
     },
     Var {
         name: "SHOW_EXIF",
+        default: "false",
+        exempt: &[],
+    },
+    Var {
+        name: "SHOW_PHOTO_CAPTIONS",
+        default: "false",
+        exempt: &[],
+    },
+    Var {
+        name: "SHOW_GALLERY_INTROS",
+        default: "false",
+        exempt: &[],
+    },
+    Var {
+        name: "MOBILE_PANORAMA",
         default: "false",
         exempt: &[],
     },
@@ -294,8 +324,13 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
+        name: "RESOURCE_PROFILE",
+        default: "balanced",
+        exempt: &[],
+    },
+    Var {
         name: "ENCODE_CONCURRENCY",
-        default: "2",
+        default: "profile",
         exempt: &[],
     },
     Var {

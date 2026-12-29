@@ -5,6 +5,7 @@
 // Exercise the fallback with scripting disabled as well as normal pages.
 const assert = require('node:assert/strict');
 const favourites = require('./favourites.cjs');
+const position = require('./position.cjs');
 const slideshow = require('./slideshow.cjs');
 const { chromium, firefox, webkit } = require('playwright');
 const shot = n => '.shot:has(> #shot-' + n + ')';
@@ -46,6 +47,28 @@ async function checkIcon(page, selector, direction = 0) {
   if (direction) assert(tip * direction > 2, selector + ' tip offset ' + tip);
 }
 
+// Start on Previous and follow the normal controls through the scrollable text.
+async function checkLegendKeyboard(page, shot, javaScriptEnabled) {
+  if (javaScriptEnabled) {
+    await shot.locator('.zoom:enabled').waitFor();
+    await page.keyboard.press('Tab');
+    await shot.locator('.zoom:focus').waitFor();
+  }
+  await page.keyboard.press('Tab');
+  const paragraph = shot.locator('.legend p:focus-visible');
+  await paragraph.waitFor();
+  assert(await paragraph.evaluate(p =>
+    getComputedStyle(p).outlineStyle !== 'none' && p.scrollHeight > p.clientHeight && p.scrollTop === 0));
+  await page.keyboard.press('End');
+  // Poll from the driver so the check also works with page scripting disabled.
+  const atEnd = () => paragraph.evaluate(p => p.scrollTop + p.clientHeight >= p.scrollHeight - 1);
+  for (let i = 0; i < 40 && !await atEnd(); i++) await page.waitForTimeout(50);
+  assert(await atEnd(), JSON.stringify(await paragraph.evaluate(p =>
+    [p.scrollTop, p.clientHeight, p.scrollHeight])));
+  await page.keyboard.press('Tab');
+  await shot.locator(javaScriptEnabled ? '.play:focus' : '.next:focus').waitFor();
+}
+
 async function checkExif(browser, javaScriptEnabled) {
   for (const [width, height] of [[320, 568], [568, 280]]) {
     const page = await browser.newPage({
@@ -58,7 +81,7 @@ async function checkExif(browser, javaScriptEnabled) {
       const shot = page.locator('.shot').first();
       const second = page.locator('.shot').nth(1);
       await shot.locator('.exif').waitFor();
-      assert.match(await shot.locator('.legend').textContent(), /Evening light.*ISO 400/);
+      assert.match(await shot.locator('.legend').textContent(), /Evening light.*Last light over the harbour.*ISO 400/);
       const geometry = await shot.evaluate(el => {
         const img = el.querySelector('img');
         const box = img.getBoundingClientRect();
@@ -77,7 +100,22 @@ async function checkExif(browser, javaScriptEnabled) {
         JSON.stringify(geometry));
       await shot.locator('img').tap();
       assert.equal(await shot.locator('.zoom').count(), Number(javaScriptEnabled));
+      assert.equal(await shot.locator('.thumbnails').count(), Number(javaScriptEnabled));
+      assert.equal(await shot.locator('.exhibit').count(), Number(javaScriptEnabled));
       if (javaScriptEnabled) {
+        await shot.locator('.exhibit').tap();
+        await shot.locator('.exhibition-controls').waitFor();
+        assert.equal(await shot.locator('.legend p').isVisible(), false);
+        await shot.locator('.end-exhibition').tap();
+        await page.waitForFunction(() => !document.fullscreenElement);
+        await shot.locator('.legend p').waitFor();
+        await shot.locator('.thumbnails').tap();
+        const strip = await shot.locator('.filmstrip').boundingBox();
+        const caption = await shot.locator('.legend p').boundingBox();
+        const photo = await shot.locator('picture img').boundingBox();
+        assert(photo.height > 0 && photo.y + photo.height <= caption.y &&
+          caption.y + caption.height <= strip.y && strip.y + strip.height <= height);
+        await shot.locator('.thumbnails').tap();
         await shot.locator('.zoom').tap();
         await shot.locator('.zoom[aria-label="Reset photo zoom"]').waitFor();
         await shot.locator('.zoom').tap();
@@ -85,15 +123,21 @@ async function checkExif(browser, javaScriptEnabled) {
       await shot.locator('.next').tap();
       await second.locator('.close').waitFor();
       assert.equal(await second.locator('.exif').count(), 0);
+      assert.equal(await second.locator('.legend p').textContent(), 'Morning mist over '.repeat(10).trim());
+      await second.locator('.prev').focus();
+      await checkLegendKeyboard(page, second, javaScriptEnabled);
       await second.locator('.prev').focus();
       await page.keyboard.press('Enter');
       await shot.locator('.close').waitFor();
       await page.keyboard.press('Tab');
       await shot.locator('.close:focus').waitFor();
+      await page.keyboard.press('Tab');
+      await shot.locator('.prev:focus').waitFor();
+      await checkLegendKeyboard(page, shot, javaScriptEnabled);
       await page.touchscreen.tap(5, Math.floor(height / 2));
       await page.locator('#tile-1:focus').waitFor();
     } catch (error) {
-      throw new Error(browser.browserType().name() + ' EXIF at ' + width, { cause: error });
+      throw new Error(browser.browserType().name() + ' EXIF at ' + width + ' JS ' + javaScriptEnabled, { cause: error });
     } finally {
       await page.close();
     }
@@ -127,7 +171,7 @@ async function checkLetterbox(browser) {
 // the link on that slide and then follow the copied URL in a fresh document.
 async function checkSwipe(browser, action) {
   const page = await browser.newPage({
-    viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, javaScriptEnabled: ['favourite', 'slideshow'].includes(action),
+    viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, javaScriptEnabled: ['share', 'favourite', 'slideshow'].includes(action),
   });
   page.setDefaultTimeout(5000);
   try {
@@ -135,7 +179,12 @@ async function checkSwipe(browser, action) {
     await page.goto(new URL('/urban', process.argv[2]).href);
     await page.locator('#tile-1').tap();
     await page.locator(shot(1) + ' .close').waitFor();
-    if (action === 'slideshow') await page.locator(shot(1) + ' .play').tap();
+    if (action === 'share') await page.locator(shot(1) + ' .thumbnails').tap();
+    if (action === 'slideshow') {
+      await page.locator(shot(1) + ' .play').tap();
+      await page.clock.fastForward(3000);
+      await page.locator('.viewer.idle').waitFor();
+    }
     const start = page.url();
     const session = await page.context().newCDPSession(page);
     const touch = (type, x) => session.send('Input.dispatchTouchEvent', {
@@ -184,6 +233,9 @@ async function checkSwipe(browser, action) {
       await zoom.tap();
       await page.locator(shot(2) + ' .close').tap();
       await page.locator('#tile-2:focus').waitFor();
+      await page.goto(new URL('/about', start).href);
+      await page.goto(new URL('/urban', start).href);
+      assert.equal(await page.locator('.resume').getAttribute('href'), new URL(expected).hash);
       await page.locator('#show-favourites').tap();
       assert.equal(await page.locator('#favourites li a').getAttribute('href'), '/urban' + new URL(expected).hash);
       return;
@@ -197,6 +249,18 @@ async function checkSwipe(browser, action) {
       return;
     }
     const shared = new URL(permalink(new URL(expected).hash), start).href;
+    if (action === 'share') {
+      const current = page.locator(shot(2) + ' .filmstrip [aria-current]');
+      assert.equal(await current.getAttribute('href'), new URL(expected).hash);
+      await page.evaluate(() => {
+        navigator.share = async data => { window.shared = data; };
+      });
+      await page.touchscreen.tap(40, 32);
+      await page.waitForFunction(() => window.shared);
+      assert.deepEqual(await page.evaluate(() => window.shared), { url: shared });
+      assert.equal(page.url(), start);
+      return;
+    }
     await page.touchscreen.tap(40, 32);
     await page.waitForURL(shared);
     assert.equal(page.url(), shared);
@@ -204,6 +268,140 @@ async function checkSwipe(browser, action) {
     await page.goto(shared);
     await page.locator(shot(2) + ':target .close').tap();
     await page.locator('#tile-2:focus').waitFor();
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkImmersive(browser) {
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 568 }, hasTouch: true, reducedMotion: 'reduce',
+  });
+  page.setDefaultTimeout(5000);
+  try {
+    await page.clock.install();
+    await page.goto(new URL('/film#shot-1', process.argv[2]).href);
+    const first = page.locator(shot(1));
+    await first.locator('.zoom:enabled').waitFor();
+    const image = first.locator('picture img');
+    const fit = await image.boundingBox();
+    const opacity = selector => first.locator(selector).evaluate(el => getComputedStyle(el).opacity);
+    const idle = async () => {
+      await page.clock.fastForward(5000);
+      await page.locator('.viewer.idle').waitFor();
+      assert.equal(await opacity('.photo-actions'), '0');
+      assert.equal(await opacity('.zoom'), '0');
+    };
+    await idle();
+    assert.equal(await opacity('.legend p'), '0');
+    assert.deepEqual(await image.boundingBox(), fit);
+    assert.equal(await first.getByRole('link', { name: 'Share', exact: true }).count(), 1);
+    // Use the original coordinates so locator scrolling cannot wake the viewer.
+    const tap = () => page.touchscreen.tap(fit.x + fit.width / 2, fit.y + fit.height / 2);
+    await tap();
+    assert.equal(await opacity('.legend p'), '1');
+    assert.equal(await opacity('.photo-actions'), '1');
+    assert.deepEqual(await image.boundingBox(), fit);
+    assert.equal(new URL(page.url()).hash, '#shot-1');
+    await first.locator('.zoom').tap();
+    await idle();
+    await tap();
+    assert.equal(await first.locator('.zoom').getAttribute('aria-label'), 'Reset photo zoom');
+    await idle();
+    await page.keyboard.press('0');
+    assert.deepEqual(await image.boundingBox(), fit);
+    assert.equal(await opacity('.zoom'), '1');
+    await idle();
+    await first.locator('.shot-alias').focus();
+    await page.keyboard.press('Tab');
+    await first.locator('.close:focus-visible').waitFor();
+    await page.clock.fastForward(5000);
+    assert.equal(await opacity('.photo-actions'), '1');
+    await page.keyboard.press('Enter');
+    await page.locator('#tile-1:focus').waitFor();
+    await page.keyboard.press('Enter');
+    await first.locator('.close').waitFor();
+    assert.equal(await opacity('.zoom'), '1');
+    await idle();
+    await page.touchscreen.tap(5, 250);
+    await page.locator('#tile-1:focus').waitFor();
+  } catch (error) {
+    throw new Error(browser.browserType().name() + ' immersive viewer', { cause: error });
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkShare(browser) {
+  const page = await browser.newPage({ viewport: { width: 320, height: 568 } });
+  page.setDefaultTimeout(5000);
+  try {
+    await page.clock.install();
+    const gallery = new URL('/urban', process.argv[2]);
+    gallery.username = 'viewer';
+    gallery.password = require('node:crypto').randomUUID();
+    await page.goto(gallery.href);
+    const fragment = await page.locator('#tile-1').getAttribute('href');
+    gallery.hash = fragment;
+    await page.goto(gallery.href);
+    const start = await page.evaluate(() => location.href);
+    const url = new URL(permalink(fragment), gallery.origin).href;
+    const link = page.locator('.shot:target').getByRole('link', { name: 'Share', exact: true });
+    assert(await link.evaluate(a => !!a.username && !!a.password));
+    const notice = page.locator('.shot:target .share-status[role=status]');
+    await page.evaluate(() => {
+      window.calls = [];
+      navigator.share = async data => {
+        calls.push(data);
+        throw new DOMException('Cancelled', 'AbortError');
+      };
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true, value: { writeText: async text => calls.push(text) },
+      });
+      window.prompt = (_, text) => calls.push(['manual', text]);
+    });
+    await link.press('Enter');
+    assert.deepEqual(await page.evaluate(() => calls), [{ url }]);
+    assert.equal(await notice.textContent(), '');
+    await page.evaluate(() => {
+      navigator.share = undefined;
+      navigator.clipboard.writeText = text => new Promise(resolve => {
+        calls.push(text);
+        window.finishCopy = resolve;
+      });
+    });
+    await link.click();
+    await page.clock.fastForward(5000);
+    await page.evaluate(() => window.finishCopy());
+    assert.equal(await notice.textContent(), 'Link copied');
+    assert.equal(await notice.evaluate(el => getComputedStyle(el.parentElement).opacity), '1');
+    assert.equal(await page.evaluate(() => calls.at(-1)), url);
+    await page.clock.fastForward(2500);
+    assert.equal(await notice.textContent(), '');
+    await page.evaluate(() => {
+      navigator.share = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+      navigator.clipboard.writeText = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+    });
+    await link.click();
+    assert.equal(await notice.textContent(), '');
+    await page.evaluate(() => {
+      navigator.share = undefined;
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    });
+    await link.click();
+    assert.equal(await notice.textContent(), '');
+    assert.deepEqual(await page.evaluate(() => calls.slice(2)), [['manual', url], ['manual', url]]);
+    assert.equal(await link.evaluate(a => {
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
+      let prevented;
+      document.addEventListener('click', e => {
+        prevented = e.defaultPrevented;
+        e.preventDefault();
+      }, { once: true });
+      a.dispatchEvent(click);
+      return prevented;
+    }), false);
+    assert.equal(await page.evaluate(() => location.href), start);
   } finally {
     await page.close();
   }
@@ -322,7 +520,7 @@ async function check(page, width) {
   await page.goto(new URL('/urban', process.argv[2]).href);
   assert.equal(await page.locator('#show-favourites:visible, .favourite:visible').count(), 0);
   assert.equal(await page.locator('.zoom').count(), 0);
-  assert.equal(await page.locator('.play, .fullscreen').count(), 0);
+  assert.equal(await page.locator('.play, .fullscreen, .exhibit').count(), 0);
   if (width === 1440) {
     for (const panel of ['about', 'contact']) {
       const trigger = 'nav [popovertarget="panel-' + panel + '"]';
@@ -424,13 +622,18 @@ async function check(page, width) {
     try {
       if (engine === chromium) {
         await checkSwipe(browser, 'link');
+        await checkSwipe(browser, 'share');
         await checkSwipe(browser, 'enquire');
         await checkSwipe(browser, 'favourite');
         await checkSwipe(browser, 'slideshow');
       }
+      await checkShare(browser);
       await slideshow(browser, process.argv[2]);
       await favourites(browser, process.argv[2], process.argv.includes('--exif'), checkIcon);
-      if (previews) await checkShared(browser);
+      if (previews) {
+        await checkShared(browser);
+        await position(browser, process.argv[2]);
+      }
       if (engine !== firefox) await checkLetterbox(browser);
       for (const width of [390, 1440]) {
         const page = await browser.newPage({
@@ -446,6 +649,7 @@ async function check(page, width) {
         await page.close();
       }
       if (process.argv.includes('--exif')) {
+        await checkImmersive(browser);
         for (const enabled of [false, true]) await checkExif(browser, enabled);
       }
     } finally {

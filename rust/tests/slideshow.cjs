@@ -23,6 +23,38 @@ async function checkIdleGestures(browser, base) {
       await page.waitForFunction(() => getComputedStyle(document.querySelector('.shot:target .next')).opacity === '0');
     };
     const magnified = () => shot.evaluate(el => el.classList.contains('magnified'));
+    // Chromium hit-tests the compatibility click again after pointerdown.
+    // Tap where each control used to be, without moving the mouse there.
+    await page.evaluate(() => {
+      navigator.share = async () => { window.shared = true; };
+    });
+    const tapHidden = async (selector, playing = false) => {
+      const { x, y, width, height } = await shot.locator(selector).boundingBox();
+      if (playing) await idle();
+      else {
+        await page.clock.fastForward(5000);
+        await page.locator('.viewer.idle').waitFor();
+      }
+      const point = [x + width / 2, y + height / 2];
+      const target = await page.evaluate(([x, y]) => document.elementFromPoint(x, y).className, point);
+      await page.touchscreen.tap(...point);
+      assert.equal(await page.evaluate(() => !!window.shared), false, selector);
+      assert.equal(await page.locator('.favourite[aria-pressed=true], .magnified, [aria-label="Pause slideshow"]').count(), 0, selector);
+      if (target === 'backdrop') {
+        await page.locator('#tile-1:focus').waitFor();
+        await page.locator('#tile-1').tap();
+      } else {
+        assert(['legend', 'controls'].includes(target), target);
+        await page.locator('.viewer:not(.idle) .shot:target > #shot-1').waitFor();
+      }
+    };
+    for (const selector of ['.permalink', '.favourite', '.enquire', '.zoom', '.play', '.next']) {
+      await tapHidden(selector);
+    }
+    await tapHidden('.play', true);
+    await page.clock.fastForward(7100);
+    await shot.locator('#shot-1').waitFor();
+    await page.touchscreen.tap(160, 250);
     await idle();
     await page.mouse.wheel(0, -120);
     await page.locator('.viewer:not(.idle)').waitFor();
@@ -62,6 +94,11 @@ module.exports = async function slideshow(browser, base) {
     const pause = page.getByRole('button', { name: 'Pause slideshow' });
     const shot = page.locator('.shot:target');
     const tick = () => page.clock.fastForward(7100);
+    const wake = async () => {
+      if (mobile) await page.touchscreen.tap(160, 260);
+      else await page.mouse.move(20, 150);
+      await page.locator('.viewer:not(.idle)').waitFor();
+    };
     try {
       await page.clock.install();
       if (mobile) await page.addInitScript(() => {
@@ -75,7 +112,9 @@ module.exports = async function slideshow(browser, base) {
       const start = page.url();
       await tick();
       assert.equal(page.url(), start);
+      await page.locator('.viewer.idle').waitFor();
       assert.equal(await play.count(), 1);
+      await wake();
       const box = await play.boundingBox();
       assert.equal(Math.round(box.width), 44);
       assert.equal(Math.round(box.height), 44);
@@ -112,18 +151,21 @@ module.exports = async function slideshow(browser, base) {
       await play.waitFor();
       assert.equal(await shot.locator('.enquire').getAttribute('href'), '/contact?photo=urban.' + second.slice(1));
       assert.equal(new URL(await shot.locator('.permalink').getAttribute('href'), base).hash, second);
+      await page.evaluate(() => { navigator.share = async ({ url }) => { window.shared = url; }; });
+      await shot.locator('.permalink').click();
+      assert.equal(await page.evaluate(() => window.shared), await shot.locator('.permalink').evaluate(a => a.href));
       await shot.locator('.favourite').click();
       assert.equal(await shot.locator('.favourite[aria-pressed=true]').getAttribute('data-key'), 'urban.' + second.slice(1));
       await tick();
       assert.equal(new URL(page.url()).hash, second);
 
+      await wake();
       if (mobile) {
         await play.tap();
       } else {
         await play.click();
         await page.clock.fastForward(3000);
-        await page.mouse.move(20, 150);
-        await page.locator('.viewer:not(.idle)').waitFor();
+        await wake();
       }
       await pause.waitFor();
       await key('+');
@@ -140,6 +182,7 @@ module.exports = async function slideshow(browser, base) {
       await tick();
       assert.equal(new URL(page.url()).hash, second);
 
+      await wake();
       const full = shot.locator('.fullscreen');
       if (await full.count()) {
         await full.click();
@@ -148,9 +191,12 @@ module.exports = async function slideshow(browser, base) {
           return control.hidden || control.title === 'Exit fullscreen';
         });
         if (await full.isVisible()) {
+          const radius = () => shot.locator('picture img').evaluate(img => getComputedStyle(img).borderRadius);
           assert.equal(await full.getAttribute('aria-label'), 'Exit fullscreen');
+          assert.equal(await radius(), '0px');
           await full.click();
           await shot.locator('.fullscreen[aria-label="Enter fullscreen"]').waitFor();
+          assert.equal(await radius(), '8px');
           await full.click();
           await shot.locator('.fullscreen[aria-label="Exit fullscreen"]').waitFor();
         }

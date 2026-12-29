@@ -29,12 +29,99 @@ pub(crate) fn has_viewer(category: &Value) -> bool {
     !items(category, "photos").is_empty()
 }
 
-/// Choose from the published snapshot. Minimise cropping in a 3:2 frame,
-/// keeping the first photo in gallery order on ties or without a landscape.
-pub(crate) fn gallery_cover(category: &Value) -> Option<&Value> {
+fn published_name(photo: &Value) -> Option<&str> {
+    if !photo["photoId"].is_string() || photo["placeholder"] == true {
+        return None;
+    }
+    text(photo, "src").split_once('?')?.0.rsplit('/').next()
+}
+
+/// Only customise unambiguous published entries. Keep repeated source IDs in their
+/// original sequence so their numbered permalinks still identify the same shot.
+pub(crate) fn organise_photos(category: &mut Value, appearance: &Appearance) {
+    category
+        .as_object_mut()
+        .expect("validated category")
+        .remove("coverIndex");
+    let Some(choice) = appearance.galleries.get(text(category, "id")) else {
+        return;
+    };
+    if choice.photo_order.is_empty() && choice.focal_points.is_empty() {
+        return;
+    }
     let photos = items(category, "photos");
+    let mut names = std::collections::HashMap::new();
+    let mut ids = std::collections::HashMap::new();
+    for photo in photos {
+        if let Some(name) = published_name(photo) {
+            *names.entry(name).or_insert(0) += 1;
+        }
+        if let Some(id) = photo["photoId"].as_str() {
+            *ids.entry(id).or_insert(0) += 1;
+        }
+    }
+    let mut points = Vec::new();
+    let mut indices = Vec::with_capacity(photos.len());
+    for (i, photo) in photos.iter().enumerate() {
+        let name = published_name(photo)
+            .filter(|name| names[name] == 1 && ids[text(photo, "photoId")] == 1);
+        if let Some(point) = name.and_then(|n| choice.focal_points.get(n)) {
+            points.push((i, *point));
+        }
+        let rank = name.and_then(|n| choice.photo_order.get(n)).copied();
+        indices.push((i, rank.unwrap_or(usize::MAX)));
+    }
+    for (i, [x, y]) in points {
+        category["photos"][i]["cropStyle"] = format!("--focus:{x}% {y}%").into();
+    }
+    if choice.photo_order.is_empty() {
+        return;
+    }
+    indices.sort_by_key(|&(_, rank)| rank);
+    // Select before sorting so automatic cover ties and colours don't change.
+    let photos = items(category, "photos");
+    let Some(cover) = gallery_cover(category, choice.cover.as_deref()) else {
+        return;
+    };
+    let index = indices
+        .iter()
+        .map(|&(i, _)| &photos[i])
+        .position(|photo| std::ptr::eq(photo, cover))
+        .expect("gallery cover");
+    let photos = category["photos"].as_array_mut().expect("validated photos");
+    *photos = indices.into_iter().map(|(i, _)| photos[i].take()).collect();
+    category["coverIndex"] = index.into();
+}
+
+/// Prefer a unique published filename, then cover.jpg, then the best 3:2 fit.
+fn gallery_cover<'a>(category: &'a Value, choice: Option<&str>) -> Option<&'a Value> {
+    let photos = items(category, "photos");
+    if let Some(index) = category["coverIndex"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+    {
+        return photos.get(index);
+    }
+    let published = |photo: &Value| photo["photoId"].is_string() && photo["placeholder"] != true;
+    let mut candidates = photos.iter().filter(|photo| published(photo));
+    if let Some(name) = choice {
+        let mut matches = candidates
+            .clone()
+            .filter(|photo| published_name(photo) == Some(name));
+        if let Some(first) = matches.next()
+            && matches.all(|other| other["photoId"] == first["photoId"])
+        {
+            return Some(first);
+        }
+    }
+    if let Some(cover) = candidates.clone().find(|photo| photo["namedCover"] == true) {
+        return Some(cover);
+    }
+    // Keep the demo's original cover when the entire gallery is placeholders.
+    let first = candidates.next();
     photos
         .iter()
+        .filter(|photo| first.is_none() || published(photo))
         .filter_map(|photo| {
             let w = photo["w"].as_f64()?;
             let h = photo["h"].as_f64()?;
@@ -43,6 +130,7 @@ pub(crate) fn gallery_cover(category: &Value) -> Option<&Value> {
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(photo, _)| photo)
+        .or(first)
         .or_else(|| photos.first())
 }
 
@@ -80,6 +168,7 @@ pub(crate) struct Site<'a> {
     model: &'a Value,
     public_url: &'a PublicUrl,
     pub galleries: Vec<&'a Value>,
+    pub covers_home: bool,
     year: i32,
     appearance: &'a Appearance,
     css: Html,
@@ -94,13 +183,22 @@ impl<'a> Site<'a> {
     ) -> Self {
         // Node preserves repeated GALLERIES entries in the model. A URL has just one destination.
         let mut seen = std::collections::HashSet::new();
-        let galleries = items(model, "categories")
+        let mut galleries: Vec<_> = items(model, "categories")
             .iter()
             .filter(|c| seen.insert(text(c, "id")))
             .collect();
+        if appearance.use_gallery_order {
+            galleries.sort_by_key(|category| {
+                appearance
+                    .galleries
+                    .get(text(category, "id"))
+                    .map_or(usize::MAX, |g| g.rank)
+            });
+        }
         Self {
             model,
             public_url,
+            covers_home: model["homeCovers"] == true && galleries.len() > 1,
             galleries,
             year,
             appearance,
@@ -129,10 +227,15 @@ impl<'a> Site<'a> {
         }
     }
 
+    fn cover<'b>(&self, category: &'b Value) -> Option<&'b Value> {
+        let choice = self.appearance.galleries.get(text(category, "id"));
+        gallery_cover(category, choice.and_then(|g| g.cover.as_deref()))
+    }
+
     fn palette(&self, gallery: Option<&Value>) -> Palette {
         let tint = if self.appearance.automatic() {
             gallery
-                .and_then(gallery_cover)
+                .and_then(|gallery| self.cover(gallery))
                 .and_then(|cover| serde_json::from_value(cover["tint"].clone()).ok())
         } else {
             None
@@ -159,7 +262,7 @@ impl<'a> Site<'a> {
                         meta name="robots" content="noindex";
                     } @else {
                         @if describe { meta name="description" content=(&description); }
-                        @if let Some(category) = category && self.public_url.configured() {
+                        @if (is_gallery || id == "/") && self.public_url.configured() {
                             (self.preview(category, None, &canonical, &description))
                         } @else {
                             link rel="canonical" href=(&canonical);
@@ -235,7 +338,7 @@ impl<'a> Site<'a> {
         html! {
             header.site-header {
                 div.site-header__glass.glass {
-                    a.brand href="/" {
+                    a.brand href="/" aria-current=[(id == "/").then_some("page")] {
                         @if let Some(logo) = &self.appearance.logo {
                             img.brand__logo src=(&logo.path) alt="";
                         }
@@ -297,6 +400,7 @@ impl<'a> Site<'a> {
     pub fn gallery(&self, index: usize, category: &Value, published: &mut PhotoIndex) -> Html {
         let title = text(category, "title");
         let tagline = text(category, "tagline");
+        let introduction = text(category, "folderIntroduction");
         let (preload, gallery) = gallery::render(category, self, index, published);
         self.page(
             text(category, "id"),
@@ -307,6 +411,10 @@ impl<'a> Site<'a> {
                     div.intro__index { (format!("{:02} / {:02}", index + 1, self.galleries.len())) }
                     h1.intro__title { (title) }
                     @if !tagline.is_empty() { p.intro__tagline { "“" (tagline) "”" } }
+                    @if !introduction.is_empty() { p.intro__description { (introduction) } }
+                    @if self.model["homeCovers"] == true && !has_viewer(category) {
+                        p { "No photos yet" }
+                    }
                 }
                 (gallery)
             },
@@ -376,7 +484,7 @@ impl<'a> Site<'a> {
                 input type="hidden" name=(if multiple { "favourite" } else { "photo" }) value=(key);
                 a.enquiry href=(&photo.link) {
                     (picture(data, "80px", &html! {
-                        img src=(original(data, "src")) alt=(text(data, "alt"));
+                        img src=(original(data, "src")) alt=(if data["contextualAlt"] == true { "" } else { text(data, "alt") });
                     }))
                     span { (text(gallery, "title")) " · Photo " (photo.index + 1) }
                 }
@@ -465,6 +573,53 @@ impl<'a> Site<'a> {
         )
     }
 
+    fn covers(&self) -> Html {
+        let pair = self.covers_home && self.galleries.len() == 2;
+        let sizes = if pair {
+            "(min-width: 1280px) 588px, (min-width: 600px) 47vw, 94vw"
+        } else {
+            "(min-width: 1280px) 384px, (min-width: 960px) 31vw, (min-width: 600px) 47vw, 94vw"
+        };
+        html! {
+            ul.covers.covers--pair[pair] role="list" {
+                @for category in &self.galleries {
+                    @let id = text(category, "id");
+                    @let title = text(category, "title").trim();
+                    li {
+                        a.cover href={"/" (id)} {
+                            @if let Some(photo) = self.cover(category) {
+                                (picture(photo, sizes, &html! {
+                                    img loading="lazy" decoding="async" src=(original(photo, "src"))
+                                        alt="" width=(photo["w"]) height=(photo["h"]) style=[photo["cropStyle"].as_str()];
+                                }))
+                                @if self.model["markPlaceholders"] == true && photo["placeholder"] == true {
+                                    span.ph__tag { "Placeholder" }
+                                }
+                            } @else {
+                                span.cover__empty { "No photos yet" }
+                            }
+                            span { (if title.is_empty() { id } else { title }) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn home(&self) -> Html {
+        self.page(
+            "/",
+            "Galleries",
+            None,
+            &html! {
+                section.home {
+                    h1.intro__title { "Galleries" }
+                    (self.covers())
+                }
+            },
+        )
+    }
+
     pub fn sitemap(&self) -> Html {
         self.page(
             "sitemap",
@@ -473,27 +628,11 @@ impl<'a> Site<'a> {
             &html! {
                 section.site-map {
                     h1.intro__title { "Site map" }
-                    ul.covers {
-                        @for category in &self.galleries {
-                            li {
-                                a.cover href={"/" (text(category, "id"))} {
-                                    @if let Some(photo) = gallery_cover(category) {
-                                        (picture(photo, "(min-width: 1280px) 384px, (min-width: 960px) 31vw, (min-width: 600px) 47vw, 94vw", &html! {
-                                            img loading="lazy" decoding="async" src=(original(photo, "src"))
-                                                alt="" width=(photo["w"]) height=(photo["h"]);
-                                        }))
-                                        @if self.model["markPlaceholders"] == true && photo["placeholder"] == true {
-                                            span.ph__tag { "Placeholder" }
-                                        }
-                                    } @else {
-                                        span.cover__empty { "No photos yet" }
-                                    }
-                                    span { (text(category, "title")) }
-                                }
-                            }
-                        }
-                    }
+                    (self.covers())
                     ul.nav__list {
+                        @if self.covers_home {
+                            li { a.nav__link href="/" { "Home" } }
+                        }
                         li { a.nav__link href="/about" { "About" } }
                         li { a.nav__link href="/contact" { "Contact" } }
                     }
@@ -529,10 +668,92 @@ mod tests {
         let category = json!({"photos":[
             {"w":70,"h":100}, {"w":400,"h":100}, {"w":160,"h":100}, {"w":320,"h":200}
         ]});
-        assert_eq!(gallery_cover(&category), Some(&category["photos"][2]));
+        assert_eq!(gallery_cover(&category, None), Some(&category["photos"][2]));
         let portraits = json!({"photos":[{"w":50,"h":100}, {"w":90,"h":100}, {"w":100,"h":100}]});
-        assert_eq!(gallery_cover(&portraits), Some(&portraits["photos"][0]));
-        assert_eq!(gallery_cover(&json!({"photos":[]})), None);
+        assert_eq!(
+            gallery_cover(&portraits, None),
+            Some(&portraits["photos"][0])
+        );
+        assert_eq!(gallery_cover(&json!({"photos":[]}), None), None);
+    }
+
+    #[test]
+    fn automatic_theme_uses_the_named_cover_tint() {
+        let mut env = crate::jsenv::Env::empty();
+        env.set("THEME", "auto");
+        let appearance = Appearance::from_env(&env);
+        let mut gallery = json!({"photos":[
+            {"w":150,"h":100,"photoId":"one","tint":[0,0,255]},
+            {"w":100,"h":150,"photoId":"two","namedCover":true,"tint":[255,0,0]}
+        ]});
+        let public_url = PublicUrl::default();
+        let site = Site::new(&Value::Null, 2026, &public_url, &appearance);
+        for (placeholder, tint) in [(false, [255, 0, 0]), (true, [0, 0, 255])] {
+            gallery["photos"][1]["placeholder"] = json!(placeholder);
+            assert_eq!(
+                site.palette(Some(&gallery)).background,
+                appearance.palette(Some(tint)).background
+            );
+        }
+    }
+
+    #[test]
+    fn organiser_skips_ambiguous_and_unpublished_photo_names() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::write(
+            dir.path().join("appearance.json"),
+            r#"{"galleries":[{"id":"film","photoOrder":["x.jpg","y.jpg","z.jpg","a.jpg","b.jpg"],
+                "focalPoints":{"x.jpg":[0,1],"y.jpg":[2,3],"z.jpg":[4,5],"a.jpg":[6,7],"b.jpg":[0,100]}}]}"#,
+        )?;
+        let mut appearance = Appearance::default();
+        appearance.load(dir.path())?;
+        let mut gallery = json!({"id":"film","coverIndex":4,"photos":[
+            {"src":"images/a/first.jpg?v=1","photoId":"first"},
+            {"src":"images/a/x.jpg?v=1","photoId":"one"},
+            {"src":"images/b/x.jpg?v=2","photoId":"two"},
+            {"src":"images/a/y.jpg?v=3","photoId":"three","placeholder":true},
+            {"src":"images/a/z.jpg?v=4"},
+            {"src":"images/a/a.jpg?v=5","photoId":"repeat"},
+            {"src":"images/b/alias.jpg?v=5","photoId":"repeat"},
+            {"src":"images/a/b.jpg?v=6","photoId":"last"}
+        ]});
+        let mut expected = gallery["photos"].clone();
+        expected.as_array_mut().expect("photos").rotate_right(1);
+        expected[0]["cropStyle"] = json!("--focus:0% 100%");
+        organise_photos(&mut gallery, &appearance);
+        assert_eq!(gallery["photos"], expected);
+        assert_eq!(gallery_cover(&gallery, None), Some(&expected[1]));
+        Ok(())
+    }
+
+    #[test]
+    fn organiser_tint_uses_only_a_unique_published_choice() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::write(
+            dir.path().join("appearance.json"),
+            r#"{"theme":"auto","galleries":[{"id":"film","cover":"my #1.jpg"}]}"#,
+        )?;
+        let mut appearance = Appearance::default();
+        appearance.load(dir.path())?;
+        let public_url = PublicUrl::default();
+        let site = Site::new(&Value::Null, 2026, &public_url, &appearance);
+        let mut gallery = json!({"id":"film","photos":[
+            {"photoId":"named","namedCover":true,"tint":[255,0,0]},
+            {"src":"images/a/my%20%231.jpg?v=1","photoId":"one","tint":[0,0,255]}
+        ]});
+        assert_eq!(
+            site.palette(Some(&gallery)).background,
+            appearance.palette(Some([0, 0, 255])).background
+        );
+        gallery["photos"]
+            .as_array_mut()
+            .expect("photos")
+            .push(json!({"src":"images/b/my%20%231.jpg?v=2","photoId":"two"}));
+        assert_eq!(
+            site.palette(Some(&gallery)).background,
+            appearance.palette(Some([255, 0, 0])).background
+        );
+        Ok(())
     }
 
     #[test]

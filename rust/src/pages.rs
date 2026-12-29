@@ -28,6 +28,7 @@ use crate::{
 const DAY: &str = "public, max-age=86400";
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 const HTML: &str = "text/html; charset=utf-8";
+const XML: &str = "application/xml; charset=utf-8";
 const PLAIN: &str = "text/plain; charset=utf-8";
 
 pub(crate) fn asset_path(name: &str, ext: &str, data: &[u8]) -> String {
@@ -131,8 +132,13 @@ impl Pages {
             }
             published.extend(entries);
             if index == 0 {
-                routes.insert("/".into(), resource.clone());
-                routes.insert("/index.html".into(), resource.clone());
+                let home = if site.covers_home {
+                    page("/", site.home())?
+                } else {
+                    resource.clone()
+                };
+                routes.insert("/index.html".into(), home.clone());
+                routes.insert("/".into(), home);
             }
             routes.insert(path, resource);
         }
@@ -147,11 +153,7 @@ impl Pages {
         if public_url.configured() {
             let robots = format!("Sitemap: {}\n", public_url.path("sitemap.xml"));
             for (path, mime, body) in [
-                (
-                    "/sitemap.xml",
-                    "application/xml; charset=utf-8",
-                    site.sitemap_xml(),
-                ),
+                ("/sitemap.xml", XML, site.sitemap_xml()),
                 ("/robots.txt", PLAIN, robots),
             ] {
                 routes.insert(
@@ -222,6 +224,15 @@ pub struct AppState {
     hsts: bool,
 }
 
+// Notify errors can include configured paths in both their path list and message.
+fn watch_error_kind(error: &notify::Error) -> io::ErrorKind {
+    match &error.kind {
+        notify::ErrorKind::Io(source) => source.kind(),
+        notify::ErrorKind::PathNotFound => io::ErrorKind::NotFound,
+        _ => io::ErrorKind::Other,
+    }
+}
+
 impl AppState {
     /// Early Hints use the same startup preset as every page generation.
     pub fn hint_listener(&self, listener: tokio::net::TcpListener) -> crate::hints::HintListener {
@@ -244,7 +255,7 @@ impl AppState {
         let mut photos = Library::default();
         if let Some(cfg) = cfg {
             photos = Library::scan(cfg, None, None)?;
-            content = Self::render_content(cfg, &photos, Some(content))?;
+            content = Self::render_content(cfg, &cfg.appearance, &photos, Some(content))?;
             icon = icons.load(&cfg.config_dir.join("favicon.png"), &icon);
         }
         Ok(Self {
@@ -306,17 +317,37 @@ impl AppState {
 
     fn render_content(
         cfg: &Config,
+        appearance: &Appearance,
         photos: &Library,
         supplied: Option<Content>,
     ) -> io::Result<Content> {
         // The startup model sees filenames before the cache is verified.
-        // Resolve hidden galleries against the same marked copies as the tiles,
+        // Auto galleries must also exclude invalid or still-writing photos.
+        // Resolve hidden galleries against the same protected copies as the tiles,
         // including on a warm start and a manual refresh.
+        let needs_inventory = cfg.galleries == crate::config::Galleries::Auto
+            || (!cfg.show_placeholders && photos.protected());
         let mut content = match supplied {
-            Some(content) if cfg.show_placeholders || !photos.protected() => content,
+            Some(content) if !needs_inventory => content,
             _ => content::load(cfg, photos).map_err(io::Error::other)?,
         };
-        photos.populate(&mut content.model);
+        content.model["mobilePanorama"] = cfg.mobile_panorama.into();
+        content.model["smartLayouts"] = (cfg.smart_layouts && !content.authored_categories).into();
+        content.model["homeCovers"] = cfg.home_covers.into();
+        photos.populate(
+            &mut content.model,
+            &content.folders,
+            cfg.show_gallery_intros,
+            &appearance.photo_text,
+        );
+        // All consumers (including share and enquiry indices) see the same final sequence.
+        for category in content.model["categories"]
+            .as_array_mut()
+            .expect("validated categories")
+        {
+            crate::templates::organise_photos(category, appearance);
+            photos::label_positions(category);
+        }
         Ok(content)
     }
 
@@ -329,7 +360,7 @@ impl AppState {
     ) -> io::Result<()> {
         let current = self.pages.load_full();
         let photos = Library::scan(cfg, Some(&current.photos), writes)?;
-        let content = Self::render_content(cfg, &photos, content)?;
+        let content = Self::render_content(cfg, &current.appearance, &photos, content)?;
         let icon = self
             .icons
             .load(&cfg.config_dir.join("favicon.png"), &current.icon);
@@ -378,27 +409,29 @@ impl AppState {
             notify::Config::default().with_follow_symlinks(false),
         );
         let watcher = watcher
-            .inspect_err(|error| tracing::warn!("watcher unavailable, polling instead: {error}"))
+            .inspect_err(|error| {
+                tracing::warn!("watcher unavailable, polling instead: {}", watch_error_kind(error));
+            })
             .ok()
             .map(|mut watcher| {
-                for (root, mode) in [
-                    (&cfg.photos_dir, Recursive),
-                    (&cfg.config_dir, NonRecursive),
-                    (&cfg.cache_dir, NonRecursive),
+                for (setting, root, mode) in [
+                    ("PHOTOS_DIR", &cfg.photos_dir, Recursive),
+                    ("CONFIG_DIR", &cfg.config_dir, NonRecursive),
+                    ("CACHE_DIR", &cfg.cache_dir, NonRecursive),
                 ] {
                     match root.symlink_metadata() {
                         Ok(meta) if meta.is_dir() => {
                             if let Err(error) = watcher.watch(root, mode) {
                                 tracing::warn!(
-                                    "watch registration failed, polling {}: {error}",
-                                    root.display()
+                                    "cannot watch {setting} ({}). Polling instead. Check folder permissions and system watch limits.",
+                                    watch_error_kind(&error)
                                 );
                             }
                         }
                         Err(error) if error.kind() != io::ErrorKind::NotFound => {
                             tracing::warn!(
-                                "cannot inspect watch root, polling {}: {error}",
-                                root.display()
+                                "cannot inspect {setting} ({}). Polling instead. Check the folder mapping and parent folder permissions.",
+                                error.kind()
                             );
                         }
                         _ => (), // absent roots are reconciled by the periodic scan
@@ -478,7 +511,7 @@ const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 static GALLERY_CSP: LazyLock<HeaderValue> = LazyLock::new(|| {
     CSP.replace(
         "script-src",
-        "script-src 'sha256-VvEgYL2wQ7Jk1MtokZp6kjC5NVgc3w+pe5FJR8R/znc=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8='",
+        "script-src 'sha256-CfNYiS38IT5k23BZ/D1rt/6vTqFmbbrfhkp3xdR/jZ0=' 'sha256-d4xRrijn+v+pmuZNzBsdjZRCJ0GZG29vTML/wipvzX8='",
     )
     .parse()
     .expect("gallery policy")

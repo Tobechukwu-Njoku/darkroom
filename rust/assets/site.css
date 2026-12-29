@@ -210,6 +210,14 @@ ul { list-style: none; margin: 0; padding: 0; }
   font-style: italic;
 }
 
+.intro__description {
+  max-width: 56ch;
+  margin: 1em auto 0;
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .site-footer {
   display: flex;
   justify-content: space-between;
@@ -226,16 +234,24 @@ body { isolation: isolate; overflow-wrap: anywhere; }
 .skip { position: absolute; left: 1rem; top: -10rem; z-index: 60; }
 .skip:focus { top: 1rem; background: var(--bg); padding: 1rem; }
 .page { padding: clamp(30px, 4.8vh, 62px) var(--gutter) 32px; }
-.site-map { max-width: 1200px; margin: auto; text-align: center; }
+.site-map, .home { max-width: 1200px; margin: auto; text-align: center; }
 .covers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px 24px; margin: 36px 0; }
 @media (min-width: 600px) { .covers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (min-width: 960px) { .covers { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 960px) { .covers:not(.covers--pair) { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.home .cover > span:last-child {
+  font-family: var(--heading);
+  font-weight: var(--heading-weight);
+  font-size: clamp(20px, 2vw, 28px);
+  line-height: 1.25;
+  letter-spacing: .01em;
+}
 .cover { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; letter-spacing: .06em; }
 .cover img, .cover__empty {
   width: 100%;
   height: auto;
   aspect-ratio: 3 / 2;
   object-fit: cover;
+  object-position: var(--focus, center);
   border-radius: var(--radius-md);
   background: var(--glass-bg);
 }
@@ -380,6 +396,27 @@ body:has(:popover-open) { overflow: hidden; }
   :root { --header-h: 8px; }
 }
 
+/* Resume comes first for Skip to content. Place it after the tiles
+   visually so it sticks to the viewport until the footer comes up. */
+.gallery:has(> .resume) { display: flex; flex-direction: column; gap: 16px; }
+.gallery:has(> .resume) > .roll { width: 100%; }
+.resume {
+  order: 1;
+  align-self: flex-end;
+  position: sticky;
+  z-index: 2;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  margin-right: max(0px, env(safe-area-inset-right) - var(--gutter));
+  padding: 10px 16px;
+  line-height: 22px;
+  font-size: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-2);
+}
+.resume:hover, .resume:focus-visible { text-decoration: underline; }
+body:has(:popover-open) .resume { visibility: hidden; }
+
 .ph { position: relative; min-width: 0; margin: 0; }
 .frame { display: block; position: relative; }
 .frame:focus-visible { border-radius: 0; outline-offset: -4px; box-shadow: 0 0 0 3px #060608; z-index: 1; }
@@ -454,6 +491,24 @@ figcaption { font-size: 13px; text-align: center; margin: 14px auto 0; color: va
 }
 @media (width < 350px) { .strip { --n: 1; } }
 
+/* Keep the crop inside the existing link. The viewer uses the original ratio. */
+@media (width < 700px) and (orientation: portrait) {
+  .strip .panorama { flex-basis: 100%; }
+  .panorama .frame img { aspect-ratio: 3 / 2; object-fit: cover; object-position: var(--focus, center); }
+  .panorama .frame::after {
+    content: "View full panorama";
+    position: absolute;
+    inset: auto 0 8%;
+    width: fit-content;
+    margin-inline: auto;
+    padding: 5px 10px;
+    border-radius: 1em;
+    background: #060608d9;
+    color: white;
+    font-size: 13px;
+  }
+}
+
 /* A fragment focuses its shot. Keep the close link first in the tab order. */
 .viewer { display: none; }
 /* On a share URL, autofocus also opens the right slide if a messaging
@@ -492,7 +547,7 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
 .shot .backdrop { position: absolute; inset: 0; z-index: -1; }
 /* Keep responsive sources in the same row as the photo. Fit the image
    box to its pixels so the empty margins reach the link behind it. */
-.shot picture, .shot .detail {
+.shot picture, .shot .preview, .shot .detail {
   grid-area: 2 / 1;
   overflow: clip;
   container-type: size;
@@ -501,15 +556,23 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   justify-content: center;
   pointer-events: none;
 }
-.shot img {
+.shot > :is(picture, .preview, .detail) :is(img, canvas) {
   width: min(100%, 100cqh * var(--r));
   max-height: 100%;
   object-fit: contain;
-  pointer-events: auto;
+}
+.shot img { pointer-events: auto; }
+/* Use the same fit before and after decode. Rounding the dimensions of
+   a responsive copy can change its intrinsic ratio slightly. */
+.shot source ~ img, .preview canvas { aspect-ratio: var(--r); }
+/* Follow the rendered layout, including gallery overrides. */
+.gallery:has(> .book) + .viewer:not(:fullscreen, .exhibition) .shot:not(.magnified) :is(img, canvas) {
+  border-radius: min(8px, var(--corner-radius, 8px));
+  corner-shape: squircle;
 }
 /* Both images share the same viewport. The fitted picture keeps handling
    gestures while a decoded original is painted over it. */
-.shot.magnified img {
+.shot.magnified > :is(picture, .preview, .detail) :is(img, canvas) {
   transform: var(--zoom);
   cursor: grab;
   touch-action: pinch-zoom;
@@ -540,12 +603,69 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   justify-content: center;
   min-width: 0;
 }
-.legend:has(.play) p { flex-basis: 100%; order: 1; min-width: 0; }
+.legend:has(.play) p { flex-basis: 100%; order: 2; min-width: 0; }
+.legend .exhibit, .exhibition-controls button {
+  width: auto;
+  min-height: 44px;
+  padding-inline: 14px;
+  border-radius: 22px;
+  background: #16161c;
+  color: var(--text);
+  font-size: 14px;
+}
 .play[aria-label="Play slideshow"] path:last-child,
 .play[aria-label="Pause slideshow"] path:first-child { display: none; }
 /* The next slide's scroll timeline may still be hiding its controls
    when fragment navigation hands keyboard focus to Pause. */
 .play[aria-label="Pause slideshow"] { visibility: visible; }
+/* The strip occupies its own grid row, outside the photo's zoom frame. */
+.thumbnails[aria-expanded="true"] { background: #30303a; color: var(--text); }
+.filmstrip {
+  position: relative;
+  display: flex;
+  justify-self: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  gap: 10px;
+  padding: 8px;
+  scroll-padding: 8px;
+  scrollbar-width: thin;
+}
+.filmstrip a {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: clamp(48px, 10vw, 76px);
+  height: clamp(44px, 7dvh, 60px);
+  background: #16161c;
+  border-radius: 5px;
+  border: 2px solid transparent;
+  opacity: .7;
+}
+.filmstrip a:is(:hover, :focus-visible, [aria-current]) { opacity: 1; }
+.filmstrip [aria-current] { border-color: white; }
+.filmstrip a :is(canvas, img) {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  /* Keep the whole composition, including corner watermarks. */
+  object-fit: contain;
+  border-radius: 3px;
+  pointer-events: none;
+}
+@media (width <= 500px) {
+  .legend:has(.thumbnails) button { margin-left: 0; }
+  .legend:has(.thumbnails) > span, .legend .exhibit { order: 1; }
+  .legend:has(.thumbnails) > span { padding-inline: 10px; }
+}
+@media (height <= 380px) {
+  .shot:has(.filmstrip) { grid-template-rows: 54px minmax(0,1fr) auto auto; padding-bottom: 0; }
+  .shot:has(.filmstrip) .legend p { max-height: 12dvh; }
+  .shot:has(.filmstrip) .controls { padding-top: 4px; }
+}
 /* Opacity on Close would raise its full-slide backdrop above the photo
    and intercept zoom gestures. Fade only the rim, fill and X strokes. */
 .viewer.idle .close {
@@ -555,11 +675,11 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   transition: color .2s, background-color .2s, border-color .2s;
 }
 /* Leave the slide geometry and keyboard Pause in place. */
-.viewer.idle :is(.controls > a, .photo-actions, .legend > :not(.play), .play:not(:focus-visible)) {
+.viewer.idle :is(.controls > a, .photo-actions, .legend > :not(.play), .play:not(:focus-visible), .filmstrip) {
   opacity: 0;
   transition: opacity .2s;
 }
-.viewer.idle :is(.controls > a, .photo-actions > *, .legend > :not(.play)) { pointer-events: none; }
+.viewer.idle :is(.controls > a, .photo-actions > *, .legend > :not(:focus-visible), .filmstrip a) { pointer-events: none; }
 /* Fragment links work everywhere. Only allow manual scrolling when the
    visible shot can also select the controls in the keyboard focus order.
    Keep the shot itself focusable so repeated arrow presses still scroll. */
@@ -604,10 +724,31 @@ body:not(:has(:target)) .shot[autofocus] :is(.close,.controls) { visibility: vis
   border-radius: 22px;
   font-size: 14px;
 }
+.controls .permalink { display: flex; align-items: center; gap: 5px; }
+.permalink svg { pointer-events: none; }
 .legend { flex: 1; max-width: 48rem; text-align: center; font-size: 14px; }
 .legend span { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .legend p { margin: 4px 0 0; max-height: 20dvh; overflow: auto; }
 .legend .exif { display: block; font-size: 13px; line-height: 1.45; }
+
+/* Exhibition uses the same fitted picture, with no space reserved for
+   controls. Only the slideshow advances the snap position in this mode. */
+body .viewer.exhibition:has(.shot) { overflow: hidden; background: black; }
+.exhibition .shot { grid-template-rows: 0 minmax(0, 1fr); padding: 0; outline: none; }
+.exhibition :is(.controls, .close) { display: none; }
+.exhibition-controls {
+  position: absolute;
+  justify-self: center;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 30px;
+  background: #060608cc;
+}
+.exhibition-controls button:hover { background: #30303a; }
+.exhibition.idle { cursor: none; }
+.exhibition.idle .exhibition-controls { opacity: 0; pointer-events: none; }
 
 /* Keep the heart in each slide's own control group, including after a swipe. */
 .favourite {
@@ -626,7 +767,8 @@ body:not(:has(:target)) .shot[autofocus] :is(.close,.controls) { visibility: vis
   fill: currentColor;
   color: #ffb8bf;
 }
-.saved:not(:empty) {
+.share-status:empty { position: absolute; }
+.share-status:not(:empty), .saved:not(:empty) {
   position: absolute;
   top: 50px;
   left: 0;
@@ -635,6 +777,7 @@ body:not(:has(:target)) .shot[autofocus] :is(.close,.controls) { visibility: vis
   font-size: 13px;
   background: #16161c;
 }
+.photo-actions:has(.saved:not(:empty)) .share-status { top: 88px; }
 #show-favourites {
   position: absolute;
   top: 12px;

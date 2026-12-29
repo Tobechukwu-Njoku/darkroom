@@ -55,6 +55,7 @@ async function checkMouse(browser) {
   assert.match(requests[0].search, /^\?original&v=[a-f0-9]{32}&photo=[a-f0-9]{32}$/);
   assert.equal(requests[0].href, await img.evaluate(e => e.src));
   assert.equal(await page.locator('.detail img').evaluate(e => e.naturalWidth), 3000);
+  assert.equal(await page.locator('.detail img').evaluate(e => getComputedStyle(e).borderRadius), '0px');
   assert.equal(await img.evaluate(e => getComputedStyle(e).opacity), '0');
   await page.getByRole('button', { name: 'Reset photo zoom' }).click();
   await page.locator('.detail').waitFor({ state: 'detached' });
@@ -77,6 +78,40 @@ async function checkMouse(browser) {
   await page.locator('#tile-2:focus').waitFor();
   await page.locator('.magnified, .detail').first().waitFor({ state: 'detached' });
   await page.close();
+}
+
+async function checkFilmstrip(browser) {
+  const { page, requests } = await open(browser, { width: 1100, height: 420 }, { deviceScaleFactor: 1 });
+  const img = page.locator(image);
+  const strip = page.locator(first + ' .thumbnails');
+  const detail = page.locator(first + ' .detail img');
+  try {
+    assert.match(await img.evaluate(e => e.currentSrc), /w=800/);
+    await page.clock.install();
+    await strip.click();
+    await page.locator(zoom).click();
+    // Let the first zoom check finish before changing only the fitted size.
+    await page.clock.fastForward(250);
+    const small = (await img.boundingBox()).width;
+    assert(small < 800);
+    assert.equal(requests.length, 0);
+    await strip.click();
+    const large = (await img.boundingBox()).width;
+    assert(large > 800);
+    await page.clock.fastForward(250);
+    await detail.waitFor();
+    assert.equal(await detail.evaluate(e => e.src), await img.evaluate(e => e.src));
+    await strip.click();
+    await detail.waitFor({ state: 'detached' });
+    assert.equal((await img.boundingBox()).width, small);
+    assert.equal(await img.evaluate(e => getComputedStyle(e).opacity), '1');
+    await strip.click();
+    await detail.waitFor();
+    assert.equal((await img.boundingBox()).width, large);
+    assert.equal(requests.length, 1, 'reuse the decoded detail across filmstrip toggles');
+  } finally {
+    await page.close();
+  }
 }
 
 async function checkKeyboard(browser) {
@@ -162,10 +197,11 @@ async function checkSlowFit(browser) {
       const img = page.locator(image);
       await page.locator(zoom).waitFor();
       assert(await page.locator(zoom).isDisabled(), 'no magnifier activation before dimensions');
-      // Give the pending response its fitted dimensions, as when the image
-      // header has arrived but the rest of the pixels are still in flight.
-      await img.evaluate(el => { el.style.height = '504px'; });
+      // The gallery snapshot reserves the fit even before the header arrives.
+      const preview = page.locator(first + ' canvas');
+      await preview.waitFor();
       const fit = await img.boundingBox();
+      assert.deepEqual(await preview.boundingBox(), fit);
       assert.equal(fit.width, 756);
       assert.equal(fit.height, 504);
       await page.keyboard.press('+');
@@ -173,6 +209,7 @@ async function checkSlowFit(browser) {
       await page.waitForTimeout(250);
       assert.equal(await img.evaluate(el => el.complete), false);
       assert.equal(Math.round((await img.boundingBox()).width), 1512, '2x before ' + action);
+      assert.deepEqual(await preview.boundingBox(), await img.boundingBox());
       assert.equal(requests.length, 0);
       if (action === 'reset') await page.keyboard.press('0');
       if (action === 'next' || action === 'close') {
@@ -183,6 +220,7 @@ async function checkSlowFit(browser) {
       if (action === 'next') await page.locator('.shot:target .prev').click();
       if (action === 'close') await page.locator('#tile-1').click();
       await page.locator(zoom + ':enabled').waitFor();
+      await preview.waitFor({ state: 'detached' });
       await page.waitForTimeout(300);
       assert.equal(requests.length, action === 'stay' ? 1 : 0, 'original requests after ' + action);
       if (action === 'stay') await page.locator('.detail img').waitFor();
@@ -255,6 +293,19 @@ async function checkTouch(browser) {
   assert.equal(requests.length, 2);
   assert.equal(requests[1].pathname, '/images/film/2.png');
   assert.equal(await page.locator('.shot:target').getAttribute('id'), await page.locator(first).getAttribute('id'));
+  // No PUBLIC_URL or sharing APIs. Even with the original loaded, offer the gallery link.
+  await page.evaluate(() => {
+    navigator.share = undefined;
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+  });
+  const prompt = page.waitForEvent('dialog');
+  const tap = second.locator('.permalink').tap();
+  const dialog = await prompt;
+  const value = dialog.defaultValue();
+  await dialog.dismiss();
+  await tap;
+  assert.equal(value, new URL('/film#' + await second.getAttribute('id'), url).href);
+  assert.equal(await second.locator('.share-status').textContent(), '');
   await second.locator('.close').tap();
   await page.locator('#tile-2:focus').waitFor();
   await page.close();
@@ -265,7 +316,7 @@ async function checkTouch(browser) {
   for (const engine of [chromium, firefox, webkit]) {
     const browser = await engine.launch();
     try {
-      for (const check of [checkMouse, checkKeyboard, checkLoading, checkSlowFit, ...(engine === chromium ? [checkTouch] : [])]) {
+      for (const check of [checkFilmstrip, checkMouse, checkKeyboard, checkLoading, checkSlowFit, ...(engine === chromium ? [checkTouch] : [])]) {
         try {
           await check(browser);
         } catch (error) {

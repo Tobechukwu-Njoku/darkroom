@@ -13,11 +13,11 @@
 //! placeholders by scanning folders in the browser, and the rewrite replaces them while rendering.
 //! `autoScanFolders` is kept in the JSON so the two serialisations match.
 
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 
 use serde_json::{Map, Value, json};
 
-use crate::config::{Config, SOCIAL_TYPES, social_url};
+use crate::config::{Config, Galleries, SOCIAL_TYPES, social_url};
 use crate::photos::Photos;
 
 /// `defaults.json`, embedded. The one copy both the galleries and their placeholder photos come
@@ -52,9 +52,8 @@ pub enum Diagnostic {
     /// `categories: []` here and the page goes blank; this is the fix for checklist item 13.
     NoKnownGalleries(String),
     /// Nothing has photos and `SHOW_PLACEHOLDERS` is off, so placeholders are shown anyway.
-    /// Node's own fallback, with Node's own wording.
     AllGalleriesEmpty,
-    /// A `content.js` is still mounted. Design §5.1: warn once, naming the path, and ignore it.
+    /// A `content.js` is still mounted. Warn once, naming only the file, and ignore it.
     LegacyContentJs(String),
     /// `$CONFIG_DIR/content.json` replaced part of the model.
     ContentJsonApplied(String),
@@ -72,18 +71,16 @@ impl Diagnostic {
 impl std::fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NoKnownGalleries(raw) => write!(
-                f,
-                "GALLERIES={raw:?} names no gallery that exists: showing every gallery so the site still renders"
+            Self::NoKnownGalleries(_) => f.write_str(
+                "GALLERIES names no gallery that exists. Showing all galleries. Use gallery IDs such as featured or clear GALLERIES."
             ),
             Self::AllGalleriesEmpty => f.write_str(
-                "No photos found and SHOW_PLACEHOLDERS is off: showing placeholders so the site still renders.",
+                "No photos found and SHOW_PLACEHOLDERS is off. Showing placeholders. In the Photos folder (Unraid Path 01 → /photos), put photos in gallery subfolders named after the enabled IDs in GALLERIES.",
             ),
-            Self::LegacyContentJs(path) => write!(
-                f,
-                "{path} is no longer read; port it to config/content.json (see README)"
+            Self::LegacyContentJs(_) => f.write_str(
+                "content.js is no longer read. Convert it to content.json in the Config folder (see README)."
             ),
-            Self::ContentJsonApplied(path) => write!(f, "{path} overrides the generated content"),
+            Self::ContentJsonApplied(_) => f.write_str("content.json overrides the generated content"),
         }
     }
 }
@@ -124,20 +121,23 @@ pub enum ContentError {
 impl std::fmt::Display for ContentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unreadable { path, source } => write!(f, "cannot read {path}: {source}"),
-            Self::Malformed { path, source } => write!(f, "{path} is not valid JSON: {source}"),
+            Self::Unreadable { source, .. } => write!(
+                f,
+                "cannot read content.json: {source}. Map a folder to CONFIG_DIR (Unraid Path 03: Config → /config). Check that the app user can open the folder and read the file."
+            ),
+            Self::Malformed { source, .. } => write!(
+                f,
+                "content.json is not valid JSON. Check the syntax near line {}, column {} in the Config folder.",
+                source.line(),
+                source.column()
+            ),
             Self::InvalidField {
-                path,
-                field,
-                expected,
+                field, expected, ..
             } => {
-                write!(f, "{path}: {field} must be {expected}")
+                write!(f, "content.json: {field} must be {expected}")
             }
-            Self::NotAnObject { path } => {
-                write!(
-                    f,
-                    "{path} must hold a JSON object, like the model it replaces"
-                )
+            Self::NotAnObject { .. } => {
+                f.write_str("content.json must hold a JSON object. Start with { and end with }.")
             }
         }
     }
@@ -160,6 +160,10 @@ pub struct Content {
     pub model: Value,
     /// Warnings to log once, at startup.
     pub diagnostics: Vec<Diagnostic>,
+    /// Only discovery can associate a generated URL with a different on-disk name.
+    pub(crate) folders: HashMap<String, String>,
+    /// A supplied categories list replaces every generated layout, even for built-in IDs.
+    pub(crate) authored_categories: bool,
 }
 
 impl Content {
@@ -186,12 +190,10 @@ impl Content {
 ///
 /// [`ContentError`] when `content.json` exists and cannot be used.
 pub fn load(cfg: &Config, photos: &dyn Photos) -> Result<Content, ContentError> {
-    let mut content = build(cfg, photos);
-
     let override_path = cfg.content_json();
     let bytes = match crate::read_optional(&override_path) {
         Ok(Some(bytes)) => bytes,
-        Ok(None) => return Ok(content),
+        Ok(None) => return Ok(build(cfg, photos)),
         Err(source) => {
             return Err(ContentError::Unreadable {
                 path: override_path.display().to_string(),
@@ -208,6 +210,13 @@ pub fn load(cfg: &Config, photos: &dyn Photos) -> Result<Content, ContentError> 
     let Value::Object(fields) = parsed else {
         return Err(ContentError::NotAnObject { path });
     };
+    let authored_categories = fields.contains_key("categories");
+    let allow_discovery = !authored_categories
+        && fields
+            .get("autoScanFolders")
+            .is_none_or(|flag| flag == true);
+    let mut content = generate(cfg, photos, allow_discovery);
+    content.authored_categories = authored_categories;
     let Value::Object(model) = &mut content.model else {
         unreachable!("the generated model is always an object")
     };
@@ -235,6 +244,13 @@ fn require(
     } else {
         Err((field.into(), expected))
     }
+}
+
+pub(crate) fn reserved_gallery_id(id: &str) -> bool {
+    matches!(
+        id,
+        "about" | "contact" | "thanks" | "healthz" | "sitemap" | "images" | "api" | "assets"
+    )
 }
 
 fn validate_model(model: &Value) -> Result<(), InvalidField> {
@@ -284,17 +300,7 @@ fn validate_model(model: &Value) -> Result<(), InvalidField> {
                 && id
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-                && !matches!(
-                    id,
-                    "about"
-                        | "contact"
-                        | "thanks"
-                        | "healthz"
-                        | "sitemap"
-                        | "images"
-                        | "api"
-                        | "assets"
-                )
+                && !reserved_gallery_id(id)
                 && ids
                     .insert(id, category)
                     .is_none_or(|prior| prior == category),
@@ -350,15 +356,19 @@ fn validate_photo(photo: &Value, path: &str) -> Result<(), InvalidField> {
 /// The model `buildContent()` builds, with no override applied.
 #[must_use]
 pub fn build(cfg: &Config, photos: &dyn Photos) -> Content {
+    generate(cfg, photos, true)
+}
+
+fn generate(cfg: &Config, photos: &dyn Photos, allow_discovery: bool) -> Content {
     let mut diagnostics = Vec::new();
     let known = default_gallery_ids();
 
-    let ids: Vec<String> = if cfg.galleries.none_known() {
-        // Checklist item 13: Node leaves `categories` empty here and the page never renders.
+    if cfg.galleries.none_known() {
         diagnostics.push(Diagnostic::NoKnownGalleries(cfg.galleries_raw_display()));
-        known.iter().map(|id| (*id).to_owned()).collect()
-    } else {
-        cfg.galleries.ids().to_vec()
+    }
+    let ids = match &cfg.galleries {
+        Galleries::Selected(ids) => ids.clone(),
+        Galleries::Auto | Galleries::NoneKnown => known.into_iter().map(str::to_owned).collect(),
     };
 
     let by_id: Vec<(&str, &Value)> =
@@ -370,7 +380,7 @@ pub fn build(cfg: &Config, photos: &dyn Photos) -> Content {
                     .collect()
             });
 
-    let galleries: Vec<(Value, bool)> = ids
+    let mut categories: Vec<Value> = ids
         .iter()
         .filter_map(|id| {
             let def = by_id.iter().find(|(known, _)| known == id)?.1;
@@ -384,19 +394,28 @@ pub fn build(cfg: &Config, photos: &dyn Photos) -> Content {
                     fields.insert("tagline".to_owned(), Value::String(tagline));
                 }
             }
-            let has_photos = !photos.images_in(id).is_empty();
-            Some((category, has_photos))
+            Some(category)
         })
         .collect();
 
-    let mut categories: Vec<Value> = galleries
-        .iter()
-        .filter(|(_, has_photos)| cfg.show_placeholders || *has_photos)
-        .map(|(c, _)| c.clone())
-        .collect();
-    if categories.is_empty() {
-        diagnostics.push(Diagnostic::AllGalleriesEmpty);
-        categories = galleries.into_iter().map(|(c, _)| c).collect();
+    let mut folders = HashMap::new();
+    if allow_discovery && cfg.galleries == Galleries::Auto {
+        folders = crate::photos::discover_galleries(photos, &mut categories);
+    } else if !cfg.show_placeholders {
+        let visible: Vec<_> = categories
+            .iter()
+            .filter(|c| {
+                !photos
+                    .images_in(c["id"].as_str().expect("built-in id"))
+                    .is_empty()
+            })
+            .cloned()
+            .collect();
+        if visible.is_empty() {
+            diagnostics.push(Diagnostic::AllGalleriesEmpty);
+        } else {
+            categories = visible;
+        }
     }
 
     let mut about = Map::new();
@@ -426,6 +445,8 @@ pub fn build(cfg: &Config, photos: &dyn Photos) -> Content {
     Content {
         model: Value::Object(model),
         diagnostics,
+        folders,
+        authored_categories: false,
     }
 }
 
@@ -548,10 +569,9 @@ mod tests {
         let none = build_with(&[("SHOW_PLACEHOLDERS", "off")], &NoPhotos);
         assert_eq!(ids(&none).len(), 6, "the fallback shows every gallery");
         assert_eq!(none.diagnostics, [Diagnostic::AllGalleriesEmpty]);
-        assert_eq!(
-            none.diagnostics[0].to_string(),
-            "No photos found and SHOW_PLACEHOLDERS is off: showing placeholders so the site still renders."
-        );
+        let warning = none.diagnostics[0].to_string();
+        assert!(warning.contains("Showing placeholders"));
+        assert!(warning.contains("gallery subfolders"));
 
         let on = build_with(&[], &NoPhotos);
         assert_eq!(ids(&on).len(), 6);
