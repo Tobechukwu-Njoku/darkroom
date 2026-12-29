@@ -1000,6 +1000,25 @@ If your browser offers **Enter fullscreen**, you can choose it before
 pressing Play. Choose **Exit fullscreen** to return to the window. Playback
 also works in the usual viewer. Both features need JavaScript.
 
+### Run an exhibition on a TV or gallery display
+
+Open the first photo you want to show and choose **Exhibition**. In a
+gallery with at least two photos, this starts the seven-second loop and
+asks the browser for fullscreen. If fullscreen is unavailable or refused,
+the show continues in the window. It needs JavaScript and never starts
+automatically.
+
+Each photo fits the display against black, with the same protection and
+watermark as the viewer. Captions and thumbnails stay hidden. The cursor
+and controls disappear when idle. Move the pointer to show the controls.
+Slide changes are instant and the viewer respects reduced motion.
+
+Choose **Pause**, tap the photo or press Space to pause. Choose **Resume**
+or press Space again to continue. Switching tabs pauses the show too.
+Choose **Exit exhibition** or press Escape to return to the current photo
+with playback stopped. An open thumbnail strip returns. If you entered
+fullscreen before starting, use **Exit exhibition** to keep it.
+
 ### Zoom and photo enquiries
 
 With JavaScript enabled, use the magnifier by the photo number or double-click

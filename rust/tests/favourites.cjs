@@ -26,7 +26,7 @@ module.exports = async function favourites(browser, base, exif, checkIcon) {
     await page.locator('.shot:target:focus .close').waitFor();
     await page.locator('.shot:target .zoom:enabled').waitFor();
     const playback = await page.locator('.shot:target .fullscreen').count() ? ['play', 'fullscreen'] : ['play'];
-    for (const control of ['close', 'prev', 'zoom', ...playback, 'thumbnails', 'next', 'permalink', 'enquire', 'favourite']) {
+    for (const control of ['close', 'prev', 'zoom', ...playback, 'thumbnails', 'exhibit', 'next', 'permalink', 'enquire', 'favourite']) {
       await key('Tab');
       await page.locator('.shot:target .' + control + ':focus').waitFor();
     }
