@@ -52,7 +52,7 @@ pub(crate) fn metadata_report(
     mut captions: Option<&mut CaptionIndex>,
 ) -> io::Result<MetadataReport> {
     let mut report = MetadataReport::default();
-    walk(root, |relative, entry| {
+    walk(&files::staging_root(root)?, |relative, entry| {
         report.record(relative, entry, &mut out, captions.as_deref_mut())
     })?;
     Ok(report)
@@ -126,7 +126,7 @@ pub(super) enum Entry<'a> {
 /// Only a regular file gets an openable parent/name pair. Keep the same
 /// traversal limits for both reports while letting each choose what to flag.
 pub(super) fn walk(
-    root: &Path,
+    root: &File,
     mut visit: impl FnMut(&Path, Entry<'_>) -> io::Result<()>,
 ) -> io::Result<()> {
     fn descend(
@@ -174,13 +174,7 @@ pub(super) fn walk(
         Ok(())
     }
 
-    descend(
-        &files::staging_root(root)?,
-        Path::new(""),
-        0,
-        &mut 0,
-        &mut visit,
-    )
+    descend(root, Path::new(""), 0, &mut 0, &mut visit)
 }
 
 fn inspect(

@@ -365,6 +365,33 @@ names, addresses or setting values. It starts no server, makes no network
 requests, sends no mail and changes neither the photos nor the cache.
 It does not control what gets published.
 
+**Exact duplicates** are groups of photos with identical file bytes anywhere
+in Photos, including outside selected galleries. Three paths with the same
+photo count as one group, three photos in groups and two extra copies.
+Different edits, metadata or compression can make similar pictures distinct.
+Using the same path in two galleries counts only once.
+
+To see which files match, run this command **in a private terminal**.
+
+```bash
+docker exec Darkroom /darkroom check-publication --duplicates
+```
+
+This adds a sorted list of matching paths relative to Photos, grouped by
+content. Keep this output private. Names are quoted and special characters
+such as line breaks are escaped. The default report and `--html` omit paths.
+Use one option at a time. Repeated photos may be intentional. Check gallery
+settings and existing links before moving anything. Darkroom never moves
+or deletes duplicates.
+
+The comparison uses photos that pass the quality check, including small
+photos. It uses a digest to find candidates and compares their bytes before
+counting a match. In addition to the quality limits below, it checks up to
+64 GiB of photo data and stores up to 16 MiB of relative path text in memory.
+If a file fails inspection, a comparison fails or a limit is reached, the
+counts may be partial. Fix access or export problems and check again. If
+you split the folder into smaller batches, matches across batches won't show.
+
 **To save a private HTML report**, add `--html` after `check-publication`.
 The command prints a complete web page to standard output. Your shell can
 save it as a file. Use a private folder **outside Photos, Config, web roots
@@ -402,7 +429,7 @@ in a new export’s name or add alternative text without changing an existing li
 | Exit | What to do |
 |---|---|
 | `0` | No findings in these checks. Preview the site and confirm you want to share everything in Photos. |
-| `1` | Review the advice or findings. Small images can be intentional. Replace broken exports and remove any private metadata. |
+| `1` | Review the advice or findings. Small images and duplicate photos can be intentional. Replace broken exports and remove any private metadata. |
 | `2` | The check could not finish, the settings prevent startup or no photos were found. Fix these gaps and run it again, even if other findings are listed. |
 
 Contact is optional. Leave the three contact fields blank to keep it off.
