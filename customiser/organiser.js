@@ -1,6 +1,6 @@
 'use strict';
 
-const galleryInput = byId('galleryId');
+let galleryInput = byId('galleryId');
 const galleryList = byId('galleryList');
 const order = byId('useGalleryOrder');
 const layout = byId('layout');
@@ -21,6 +21,7 @@ function clearGalleryPreviews() {
 
 function openOrganiser() {
   clearGalleryPreviews();
+  galleryInput = freshTextField(galleryInput);
   byId('captionTitle').textContent = captionError.textContent = '';
   byId('focusTitle').textContent = byId('focusHelp').textContent = '';
   target.style.removeProperty('--ratio');

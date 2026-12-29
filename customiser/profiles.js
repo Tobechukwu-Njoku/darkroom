@@ -6,9 +6,10 @@ const profiles = new Map();
 const backupFormat = 'darkroom-profiles';
 const backupLimit = 1024 * 1024;
 const maxProfiles = 50;
-const profileName = byId('profileName');
+let profileName = byId('profileName');
 const profileList = byId('profileList');
 const profileStatus = byId('profileStatus');
+const confirmBackup = byId('confirmBackup');
 let activeProfile = '';
 let needsBackup = false;
 
@@ -40,7 +41,7 @@ function showProfiles(selected) {
 
 function labelDraft(name = '') {
   activeProfile = name;
-  profileName.value = name;
+  profileName = freshTextField(profileName, name);
   const label = byId('currentProfile');
   label.hidden = !name;
   label.textContent = name ? 'Editing ' + name + ' · Save changes in Site' : '';
@@ -77,6 +78,8 @@ function storeProfiles(entries) {
     });
     if (!confirm('Overwrite these saved profiles in this tab?\n\n' + warnings.join('\n'))) return false;
   }
+  // A previous download can't confirm a newer set of saved profiles.
+  confirmBackup.hidden = true;
   for (const { name, bundle } of entries) profiles.set(name, bundle);
   showProfiles(entries[0].name);
   return true;
@@ -124,7 +127,17 @@ byId('backupProfiles').onclick = () => {
   const data = { format: backupFormat, version: 1,
     profiles: Array.from(profiles, ([name, bundle]) => ({ name, bundle })) };
   downloadFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), 'darkroom-profiles.json');
-  needsBackup = false;
+  // A browser may still ask where to save, or cancel the download.
+  confirmBackup.hidden = !needsBackup;
   profileStatus.textContent = 'Check your downloads for darkroom-profiles.json. Keep it private.' +
+    (needsBackup ? ' Confirm once the file is saved to dismiss the backup reminder.' : '') +
     (unsavedDraft() ? ' Unsaved changes in the editor were left out.' : '');
+};
+
+confirmBackup.onclick = () => {
+  needsBackup = false;
+  confirmBackup.hidden = true;
+  profileStatus.textContent = 'Backup confirmed.' +
+    (unsavedDraft() ? ' Unsaved changes in the editor were left out.' : '');
+  byId('backupProfiles').focus();
 };

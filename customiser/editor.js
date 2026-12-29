@@ -364,6 +364,17 @@ function cancelSettingsImport() {
   disableDownloads(false);
 }
 
+// Clearing a value can leave native Undo pointing at the previous site,
+// especially when the next value is also empty. Replace the control itself.
+function freshTextField(field, value = '') {
+  const next = field.cloneNode(false);
+  next.value = value;
+  next.oninput = field.oninput;
+  next.onkeydown = field.onkeydown;
+  field.replaceWith(next);
+  return next;
+}
+
 function openSettings({ site, appearance }, name) {
   if (site) {
     // A pending import may finish while another tool is open.

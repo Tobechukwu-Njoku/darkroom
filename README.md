@@ -826,6 +826,9 @@ text in Studio. Anyone with the bundle can read it.
    `darkroom-profiles.json` private and outside Config. It contains every
    saved name and [Studio bundle](#save-and-reopen-a-studio-bundle),
    including filenames and captions. It excludes unsaved edits and images.
+   Check that the download finished before choosing **I saved the backup**
+   to dismiss the close reminder. Saving a profile again restores the reminder.
+   Browsers can skip close warnings, so always check your files.
 5. On any computer, open Studio and **Import** the backup. Studio validates
    the whole file and asks before overwriting matching names. Other profiles
    and the open draft stay unchanged. Switch to the profile you want to edit.

@@ -1164,6 +1164,87 @@ async function checkBundle(page, load) {
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
 }
 
+async function checkProfileUndo(page, load) {
+  const preview = await load();
+  const field = id => page.locator('#' + id);
+  const press = id => field(id).press('Enter');
+  const save = async name => {
+    await field('profileName').fill(name);
+    await press('saveProfile');
+  };
+  const erase = async id => {
+    await field(id).press('Control+a');
+    await field(id).press('Backspace');
+    assert.equal(await field(id).inputValue(), '');
+  };
+  const undo = async (id, expected = '') => {
+    await field(id).press('Control+z');
+    assert.equal(await field(id).inputValue(), expected, id);
+  };
+  const changeSite = async action => {
+    page.once('dialog', dialog => dialog.accept());
+    await press(action);
+  };
+  await page.locator('#profiles summary').click();
+  await save('Blue');
+  await field('siteSlogan').fill('Red private');
+  await save('Red');
+  await erase('siteSlogan');
+  await field('profileList').selectOption('Blue');
+  await changeSite('switchProfile');
+  await undo('siteSlogan');
+  const blue = JSON.parse(await download(page, /make originals public/, 'downloadBundle'));
+  assert.equal(blue.site.slogan, '');
+
+  await step(page, 'galleries');
+  await page.locator('#organiser summary').click();
+  await field('galleryId').fill('BlueGallery');
+  await erase('galleryId');
+  await step(page, 'style');
+  await field('name').fill('Blue trial');
+  await erase('name');
+  await step(page, 'identity');
+  await erase('profileName');
+  await field('siteName').fill('Blue private');
+  await erase('siteName');
+  await press('openQr');
+  await field('qrUrl').fill('https://photos.example/blue');
+  await erase('qrUrl');
+  await press('closeQr');
+  await changeSite('newProfile');
+  await undo('siteName');
+  await undo('profileName');
+  await press('openQr');
+  await undo('qrUrl');
+  await field('qrUrl').fill('https://photos.example/green');
+  await press('makeQr');
+  assert.equal(await field('qrDestination').textContent(), 'https://photos.example/green');
+  await field('qrUrl').press('End');
+  await field('qrUrl').press('Backspace');
+  assert.ok(await field('qrResult').isHidden());
+  await press('closeQr');
+  await step(page, 'style');
+  await undo('name');
+  await field('name').fill('Green trial');
+  assert.equal(await preview.locator('.brand__name').textContent(), 'Green trial');
+  await step(page, 'galleries');
+  await page.locator('#organiser summary').click();
+  await undo('galleryId');
+  await field('galleryId').fill('GreenGallery');
+  await press('galleryId');
+  assert.equal(await field('editing').textContent(), 'Editing GreenGallery');
+  await step(page, 'identity');
+  await field('siteName').fill('Green');
+  await field('siteSlogan').fill('New slogan');
+  await erase('siteSlogan');
+  await undo('siteSlogan', 'New slogan');
+  assert.equal(await preview.locator('.brand__name').textContent(), 'Green');
+  assert.equal(await preview.locator('.brand__slogan').textContent(), 'New slogan');
+  await save('Green');
+  await Promise.all([page.waitForEvent('download'), press('backupProfiles')]);
+  await press('confirmBackup');
+}
+
 async function checkProfiles(page, load) {
   const preview = await load();
   const press = id => page.locator('#' + id).press('Enter');
@@ -1213,6 +1294,15 @@ async function checkProfiles(page, load) {
   await name.fill(' North ');
   await press('saveProfile');
   assert.ok(await wouldWarn());
+  // Simulate a download that starts but never writes a file.
+  await page.evaluate(() => {
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = () => {};
+    try { document.getElementById('backupProfiles').click(); }
+    finally { HTMLAnchorElement.prototype.click = click; }
+  });
+  assert.ok(await wouldWarn());
+  assert.ok(await page.locator('#confirmBackup').isVisible());
   await step(page, 'galleries');
   const photo = { ...await makePhoto(page)('blue', 80, 40), name: 'ice.png' };
   await page.locator('#pictures').setInputFiles(photo);
@@ -1266,7 +1356,17 @@ async function checkProfiles(page, load) {
   await page.locator('#siteName').fill('Summer');
   await name.fill('South');
   await press('saveProfile');
+  assert.ok(await page.locator('#confirmBackup').isHidden());
   assert.deepEqual(await backup(), saved);
+  assert.ok(await wouldWarn());
+  await press('confirmBackup');
+  assert.equal(await wouldWarn(), false);
+  await page.locator('#siteName').fill('Summer II');
+  assert.ok(await wouldWarn());
+  await page.locator('#siteName').fill('Summer');
+  await confirm(() => press('saveProfile'), true);
+  assert.ok(await wouldWarn());
+  assert.ok(await page.locator('#confirmBackup').isHidden());
   await list.selectOption('North');
   assert.equal(await page.locator('#siteName').inputValue(), 'Summer');
   await confirm(() => press('switchProfile'), true);
@@ -1281,6 +1381,8 @@ async function checkProfiles(page, load) {
   await confirm(() => press('switchProfile'), true, true);
   assert.deepEqual(JSON.parse(await download(page, /make originals public/, 'downloadBundle')), south);
   assert.deepEqual(await backup(), saved);
+  assert.ok(await wouldWarn());
+  await press('confirmBackup');
   assert.equal(await wouldWarn(), false);
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
 
@@ -1326,6 +1428,8 @@ async function checkProfiles(page, load) {
   assert.deepEqual((await backup()).profiles, [changed.profiles[1], saved.profiles[1], changed.profiles[0]]);
   await list.selectOption('South');
   await confirm(() => press('switchProfile'), true, true);
+  await backup();
+  await press('confirmBackup');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 
@@ -1562,6 +1666,7 @@ async function check(browser, screenshots) {
 
   const setup = await checkStudio(page, load);
   await checkBundle(page, load);
+  await checkProfileUndo(page, load);
   await checkProfiles(page, load);
   if (process.argv[2] === '--settings-only') {
     assert.deepEqual(errors, []);

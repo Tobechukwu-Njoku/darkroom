@@ -71,9 +71,9 @@ function showUnraid() {
 }
 
 function restoreSetup({ name = '', slogan = '', galleries = '' }) {
-  byId('siteName').value = name;
-  byId('siteSlogan').value = slogan;
-  byId('name').value = '';
+  freshTextField(byId('siteName'), name);
+  freshTextField(byId('siteSlogan'), slogan);
+  freshTextField(byId('name'));
   publishing.value = galleries && galleries !== 'auto' ? 'builtins' : galleries;
   const selected = galleries.split(',');
   for (const folder of folders) folder.checked = selected.includes(folder.value);
