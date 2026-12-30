@@ -106,9 +106,9 @@ async fn protected_viewer_preview_browsers() -> io::Result<()> {
     for (path, color) in photos {
         fs::write(cfg.photos_dir.join(path), solid(1000, 800, color))?;
     }
-    // Exercise the filmstrip window and the single-photo exception.
+    // Exercise several screens of thumbnails and the single-photo exception.
     let blue = solid(440, 330, [0, 0, 255, 255]);
-    for (gallery, count) in [("film", 12), ("fauna", 1)] {
+    for (gallery, count) in [("film", 48), ("fauna", 1)] {
         let folder = cfg.photos_dir.join(gallery);
         fs::create_dir_all(&folder)?;
         for n in 1..=count {
@@ -148,6 +148,7 @@ async fn avif_publication_requires_a_verified_responsive_webp() -> io::Result<()
     env.set("GALLERIES", "featured")
         .set("HOME_PAGE", "covers")
         .set("ABOUT_PHOTO", path)
+        .set("MULTILINGUAL", "true")
         .set("PUBLIC_URL", "https://photos.example");
     fs::create_dir_all(dir.path().join("photos/featured"))?;
     fs::create_dir(dir.path().join("config"))?;
@@ -214,6 +215,7 @@ async fn avif_publication_requires_a_verified_responsive_webp() -> io::Result<()
         }
         assert!(page.contains(&escaped), "{route}");
     }
+    check_translated_avif(&app, &key, &escaped).await;
     let copy = get(&app, &display, StatusCode::OK).await;
     assert_eq!(
         image::guess_format(&copy).expect("format"),
@@ -226,6 +228,23 @@ async fn avif_publication_requires_a_verified_responsive_webp() -> io::Result<()
     get(&app, &share, StatusCode::NOT_FOUND).await;
     assert_eq!(get(&app, &original, StatusCode::OK).await, bytes.as_slice());
     Ok(())
+}
+
+async fn check_translated_avif(app: &Router, key: &str, escaped: &str) {
+    let share = format!("/photo/{key}?lang=fr");
+    let contact = format!("/contact?photo={key}&lang=fr");
+    for (route, expected) in [
+        ("/?lang=fr", "href=\"/featured?lang=fr\""),
+        ("/about?lang=fr", "alt=\"Portrait de l’artiste\""),
+        ("/featured?lang=fr", share.as_str()),
+        (&share, "href=\"/contact?photo="),
+        (&contact, "href=\"/featured?lang=fr#photo-"),
+    ] {
+        let body = get(app, route, StatusCode::OK).await;
+        let page = String::from_utf8_lossy(&body);
+        assert!(page.contains(expected), "{route}");
+        assert!(page.contains(&format!("src=\"{escaped}\"")), "{route}");
+    }
 }
 
 #[tokio::test]

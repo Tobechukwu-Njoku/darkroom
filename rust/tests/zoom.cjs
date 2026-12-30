@@ -240,8 +240,8 @@ async function checkSlowFit(browser) {
       const fit = await img.boundingBox();
       assert.deepEqual(await preview.boundingBox(), fit);
       assert.equal(fit.width, 756);
-      // Firefox can report a tiny fractional error in the fitted bounds.
-      assert(Math.abs(fit.height - 504) < 0.001, 'fitted height ' + fit.height);
+      // Fractional strip heights can leave Firefox just below 504px.
+      assert(Math.abs(fit.height - 504) < 0.001, 'fit height ' + fit.height);
       await page.keyboard.press('+');
       await page.keyboard.press('+');
       await page.waitForTimeout(250);
@@ -255,8 +255,8 @@ async function checkSlowFit(browser) {
         await page.locator('.magnified').waitFor({ state: 'detached' });
       }
       release();
-      if (action === 'next') await page.locator('.shot:target .prev').click();
-      if (action === 'close') await page.locator('#tile-1').click();
+      if (action === 'next') await page.locator('.shot:target:has(#shot-2) .prev').click();
+      if (action === 'close') await page.locator('#tile-1:focus').click();
       await page.locator(zoom + ':enabled').waitFor();
       await preview.waitFor({ state: 'detached' });
       await page.waitForTimeout(300);
