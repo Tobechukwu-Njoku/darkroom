@@ -453,6 +453,9 @@ function thumbnail(image, size) {
   return canvas;
 }
 
+const heicName = name => /\.hei[cf]$/i.test(name);
+const heicHelp = 'This browser could not preview the HEIC or HEIF selection. Darkroom can still convert supported stills on the server.';
+
 function localPhoto(file, image, size) {
   return {
     file, name: file.name, image: size ? thumbnail(image, size) : image,
@@ -478,7 +481,8 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
         if (!names.every(photoName) || new Set(names).size !== names.length) throw new Error();
       } else if (files.length > (pngOnly ? 1 : 3)) throw new Error();
       for (const file of files) {
-        if (!byId(id).accept.split(',').includes(file.type)) throw new Error();
+        if (!byId(id).accept.split(',').includes(file.type) &&
+            (pngOnly || !heicName(file.name))) throw new Error();
         if (pngOnly) await checkPng(file, isWatermark);
         const image = new Image();
         image.src = URL.createObjectURL(file);
@@ -517,6 +521,8 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
         ? 'Choose a visible, still PNG watermark up to 4 MiB and 4096 pixels per side. The previous preview is unchanged.'
         : pngOnly
         ? 'Choose a smaller PNG logo, up to 4 MiB and 4096 pixels per side. A transparent square works well.'
+        : files.some(file => heicName(file.name))
+        ? heicHelp + ' The previous selection is unchanged.'
         : organising
         ? 'Choose photos with distinct, visible filenames this browser can open as JPEG, PNG, WebP, AVIF or GIF. The previous selection is unchanged.'
         : 'Choose one to three photos this browser can open as JPEG, PNG, WebP, AVIF or GIF.', true);

@@ -53,7 +53,7 @@ pub(super) fn extract(file: &File, source: Source) -> Result<Metadata> {
         }
         result.chunks(&bytes[12..], false)?;
     } else if bytes.get(4..8) == Some(b"ftyp") {
-        result.avif(&bytes, source)?;
+        result.heif(&bytes, source)?;
     } else {
         return Err("unsupported or malformed image");
     }
@@ -92,8 +92,8 @@ fn confirm_large_vp8(bytes: &[u8]) -> Result<()> {
 impl Metadata {
     // Check all metadata items, including those attached to thumbnails or
     // lacking a reference. Only the primary's EXIF belongs in a gallery.
-    fn avif(&mut self, bytes: &[u8], source: Source) -> Result<()> {
-        let (file, _) = super::avif::parse(bytes).map_err(|_| INVALID)?;
+    fn heif(&mut self, bytes: &[u8], source: Source) -> Result<()> {
+        let (file, _, _) = super::heif::parse(bytes).map_err(|_| INVALID)?;
         // XML, UUID and other private boxes can live outside the item
         // table. Report their presence without interpreting the contents.
         for outer in heifer_isobmff::BoxIter::new(bytes) {
@@ -126,7 +126,7 @@ impl Metadata {
         }
         for item in &file.items {
             let kind = match &item.item_type.0 {
-                b"av01" => continue,
+                b"av01" | b"hvc1" | b"grid" => continue,
                 b"Exif" => {
                     if matches!(source, Source::Gallery { .. })
                         && !file

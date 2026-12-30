@@ -602,6 +602,10 @@ async function checkFolders(page, load) {
 
 async function checkPortfolio(page, load) {
   const quick = await load();
+  const pictures = page.locator('#pictures');
+  assert.match(await pictures.getAttribute('accept'), /image\/heic,image\/heif,.heic,.heif/);
+  await pictures.setInputFiles({ name: 'phone.HEIF', mimeType: 'image/heif', buffer: Buffer.from('damaged') });
+  await page.locator('#notice').filter({ hasText: /HEIC or HEIF.*server.*unchanged/ }).waitFor();
   const press = id => page.locator('#' + id).press('Enter');
   const full = page.frameLocator('#browseStage iframe');
   const open = async () => {
@@ -645,7 +649,7 @@ async function checkPortfolio(page, load) {
       delete folderPicker.files;
     }, replace);
     await page.locator('#cancelFolder').waitFor({ state: 'hidden' });
-    assert.match(await page.locator('#folderStatus').textContent(), /damaged or unsupported.*HEIC/);
+    assert.match(await page.locator('#folderStatus').textContent(), /damaged or unsupported.*HEIC or HEIF.*server/);
   };
   await page.evaluate(() => {
     window.localURLs = new Set();

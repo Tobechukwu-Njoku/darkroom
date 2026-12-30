@@ -128,7 +128,7 @@
             For custom IDs or if folders aren’t supported, enter a gallery link and choose photos below.</p>
           <p id="folderStatus" role="status"></p>
           <button id="cancelFolder" hidden>Cancel folder import</button>
-          <p>Use <strong>Browse portfolio</strong> above to explore all readable local galleries. Studio previews JPEG, PNG, WebP, AVIF and GIF where supported. Other formats and unreadable files are skipped.</p>
+          <p>Use <strong>Browse portfolio</strong> above to explore all readable local galleries. Studio previews JPEG, PNG, WebP, AVIF, HEIC, HEIF and GIF where supported. The site can still convert supported HEIC and HEIF photos when this browser cannot preview them.</p>
         </div>
         <details id="organiser">
           <summary>Organise galleries</summary>
@@ -230,10 +230,10 @@
         <div class="actions">
           <button id="photos">Choose photos</button>
           <button id="logo">Choose logo</button>
-          <input type="file" id="pictures" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple hidden>
+          <input type="file" id="pictures" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,.heic,.heif,image/gif" multiple hidden>
           <input type="file" id="mark" accept="image/png" hidden>
         </div>
-        <p>JPEG, PNG, WebP, AVIF or GIF photos and a PNG logo. Preview shows up to three photos.</p>
+        <p>JPEG, PNG, WebP, AVIF, HEIC, HEIF or GIF photos and a PNG logo. Preview shows up to three photos.</p>
         <button id="samples" hidden>Restore sample images</button>
       </section>
       <section class="group" id="protect" hidden>

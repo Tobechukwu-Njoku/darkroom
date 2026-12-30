@@ -48,12 +48,9 @@ impl Job {
             return Ok(());
         }
         let photo = &library.photos[&self.path];
-        let mut pixels = if self
-            .path
-            .rsplit_once('.')
-            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("avif"))
-        {
-            let source = super::avif::decode(
+        let mut pixels = if let Some(codec) = super::heif::Codec::for_path(&self.path) {
+            let source = super::heif::decode(
+                codec,
                 &bytes,
                 (photo.width, photo.height, photo.orientation),
                 MAX_PIXELS,
@@ -331,7 +328,7 @@ fn eligible(path: &str, photo: &Photo, w: u32) -> bool {
         && photo.first_width(w) == w
         && (photo.requires_copy(path) || photo.fit(w) != (photo.width, photo.height))
         && path.rsplit_once('.').is_some_and(|(_, ext)| {
-            ["jpg", "jpeg", "png", "webp", "avif"]
+            ["jpg", "jpeg", "png", "webp", "avif", "heic", "heif"]
                 .iter()
                 .any(|e| ext.eq_ignore_ascii_case(e))
         })
@@ -438,6 +435,9 @@ mod avif_tests;
 
 #[cfg(test)]
 mod colour_tests;
+
+#[cfg(test)]
+mod heic_tests;
 
 #[cfg(test)]
 mod progress_tests;

@@ -793,7 +793,7 @@ fn verify(
     let kind = imagesize::reader_type(&mut reader).map_err(invalid_header)?;
     if variant.format != "avif"
         || kind != imagesize::ImageType::Heif(imagesize::Compression::Av1)
-        || !super::avif::geometry(&mut reader, super::avif::Check::Derivative)?
+        || !super::heif::geometry(&mut reader, super::heif::Check::Derivative)?
             .is_some_and(|g| g.matches_derivative(size))
     {
         return Err(io::ErrorKind::InvalidData.into());

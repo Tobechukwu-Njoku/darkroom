@@ -461,7 +461,7 @@ fn advice_and_flags_survive_broken_and_incomplete_entries() -> io::Result<()> {
     assert!(out.contains("1 flagged") && !out.contains("small"));
 
     fs::write(folder.join("PRIVATE.jpg"), b"PRIVATE")?;
-    fs::write(folder.join("PRIVATE.heic"), b"PRIVATE")?;
+    fs::write(folder.join("PRIVATE.tiff"), b"PRIVATE")?;
     fs::write(folder.join("IMG_1234.png"), photo(799, false))?;
     symlink(&photo_path, folder.join("PRIVATE-link.png"))?;
     let out = run(root, &mut command(root), 2);

@@ -79,7 +79,7 @@ fn detects_bad_payloads_and_separates_unsupported_from_small() -> io::Result<()>
     fs::write(root.join("bad.png"), damaged)?;
     fs::write(root.join("filename.webp"), b"PRIVATE")?;
     fs::write(root.join("wrong.png"), JPEG)?;
-    for name in ["raw.NEF", "phone.HEIC", "scan.tiff"] {
+    for name in ["raw.NEF", "phone.dng", "scan.tiff"] {
         fs::write(root.join(name), b"PRIVATE")?;
     }
     let out = run(root, &["."], 1);

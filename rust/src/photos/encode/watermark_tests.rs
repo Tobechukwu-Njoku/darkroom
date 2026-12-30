@@ -249,29 +249,53 @@ async fn check_translated_avif(app: &Router, key: &str, escaped: &str) {
 
 #[tokio::test]
 async fn avif_copies_keep_previews_zoom_and_cache_separate_from_originals() -> io::Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = "featured/blue.AVIF";
-    let url = "/images/featured/blue.AVIF";
-    let mut env = Env::empty();
-    env.set("GALLERIES", "featured")
-        .set("PUBLIC_URL", "https://photos.example");
-    let (plain, content) = startup_at(&env, dir.path()).expect("config");
-    fs::create_dir_all(plain.photos_dir.join("featured"))?;
     let source = RgbaImage::from_pixel(2500, 100, Rgba([0, 0, 255, 255]));
     let bytes = heifer::remux_metadata(
         &encode(&source, "avif")?,
         &heifer::MetadataPatch::new().with_xmp(heifer::MetadataAction::Replace(b"PRIVATE")),
     )
     .map_err(io::Error::other)?;
+    compatibility_routes("AVIF", bytes).await
+}
+
+#[tokio::test]
+async fn heic_public_protected_and_replaced_grid() -> io::Result<()> {
+    compatibility_routes("HEIC", heic_tests::blue_grid()).await
+}
+
+async fn check_cold_gallery(app: &Router, path: &str) {
+    let home = get(app, "/", StatusCode::OK).await;
+    assert!(!String::from_utf8_lossy(&home).contains(path));
+    get(
+        app,
+        &format!("/images/{path}?w=400&format=webp"),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+}
+
+async fn compatibility_routes(extension: &str, bytes: Vec<u8>) -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = format!("featured/blue.{extension}");
+    let path = path.as_str();
+    let url = format!("/images/{path}");
+    let url = url.as_str();
+    let mut env = Env::empty();
+    env.set("GALLERIES", "featured")
+        .set("PUBLIC_URL", "https://photos.example");
+    let (plain, content) = startup_at(&env, dir.path()).expect("config");
+    fs::create_dir_all(plain.photos_dir.join("featured"))?;
     fs::write(plain.photos_dir.join(path), &bytes)?;
     let library = Library::scan(&plain, None, None)?;
+    let cold = router_with(AppState::new(&plain, content.clone(), 2026)?);
+    check_cold_gallery(&cold, path).await;
     job(&library, path, 400, "webp").run(&library)?;
     let state = AppState::new(&plain, content.clone(), 2026)?;
     let app = router_with(state.clone());
     let page = get(&app, "/", StatusCode::OK).await;
     let page = String::from_utf8_lossy(&page);
-    assert!(page.contains("blue.AVIF?w=400&amp;format=webp"));
-    assert!(!page.contains("blue.AVIF?original"));
+    assert!(page.contains(&format!("{path}?w=400&amp;format=webp")));
+    assert!(!page.contains(&format!("{path}?original")));
     assert!(!page.contains("data-zoom="));
     assert_eq!(
         get(&app, &format!("{url}?original"), StatusCode::OK).await,
@@ -283,7 +307,7 @@ async fn avif_copies_keep_previews_zoom_and_cache_separate_from_originals() -> i
     );
     job(&library, path, DETAIL, "webp").run(&library)?;
     state.refresh(&plain, content, 2026)?;
-    check_avif_zoom(&app, false).await;
+    check_compatibility_zoom(&app, path, false).await;
 
     fs::create_dir_all(dir.path().join("config"))?;
     fs::write(
@@ -313,7 +337,7 @@ async fn avif_copies_keep_previews_zoom_and_cache_separate_from_originals() -> i
                 .run(&queue.library)?;
         }
         state.refresh(&cfg, content, 2026)?;
-        check_avif_zoom(&app, mode == "true").await;
+        check_compatibility_zoom(&app, path, mode == "true").await;
         let page = get(&app, &share, StatusCode::OK).await;
         let page = String::from_utf8_lossy(&page);
         assert!(
@@ -349,13 +373,13 @@ async fn avif_copies_keep_previews_zoom_and_cache_separate_from_originals() -> i
     Ok(())
 }
 
-async fn check_avif_zoom(app: &Router, marked: bool) {
+async fn check_compatibility_zoom(app: &Router, path: &str, marked: bool) {
     let page = get(app, "/", StatusCode::OK).await;
     let page = String::from_utf8_lossy(&page);
     let viewer = page.split_once("class=\"viewer\"").expect("viewer").1;
     let url = viewer.split_once(" src=\"").expect("fallback").1;
     let url = url.split('"').next().expect("URL").replace("&amp;", "&");
-    assert!(url.contains("blue.AVIF?w=3840&format=webp&hash="));
+    assert!(url.contains(&format!("{path}?w=3840&format=webp&hash=")));
     assert!(viewer.contains("data-zoom=\"2500 100 "));
     let copy = get(app, &url, StatusCode::OK).await;
     assert!(!copy.windows(7).any(|s| s == b"PRIVATE"));
