@@ -1,0 +1,41 @@
+{
+  "name": "Robin",
+  "slogan": "By the sea",
+  "translations": {
+    "fr": {
+      "name": "Robin & Cie",
+      "slogan": "Au bord de la mer",
+      "about": { "bio": "Je photographie la côte.", "location": "Londres" },
+      "galleries": {
+        "film": {
+          "title": "Argentique",
+          "tagline": "En chemin",
+          "introduction": "Sur la jetée <à marée haute>",
+          "photos": {
+            "b.jpg": { "caption": "Aube", "description": "Le port & la ville", "alt": "Deux voiliers" },
+            "missing.jpg": { "alt": "PRIVATE" }
+          }
+        },
+        "hidden": { "title": "PRIVATE" }
+      }
+    },
+    "es": {
+      "galleries": { "film": {
+        "title": "Película",
+        "photos": { "b.jpg": { "caption": "Alba", "alt": "Dos veleros" } }
+      } }
+    },
+    "de": {
+      "galleries": { "film": {
+        "title": "Analogfotografie",
+        "photos": { "b.jpg": { "caption": "Morgenrot", "alt": "Zwei Segelboote" } }
+      } }
+    },
+    "it": {
+      "galleries": { "film": {
+        "title": "Pellicola",
+        "photos": { "b.jpg": { "caption": "Alba", "alt": "Due barche a vela" } }
+      } }
+    }
+  }
+}

@@ -41,7 +41,12 @@ module.exports = async function favourites(browser, origin) {
   const viewPhoto = async () => {
     await press(page.locator('#tile-2'));
     await page.locator('.shot:target:focus .close').waitFor();
-    await page.locator('.shot:target picture img').evaluate(img => img.decode());
+    // A pending decode can reject when Firefox switches picture sources.
+    // Wait for usable pixels on the active image before saving the preview.
+    await page.waitForFunction(() => {
+      const image = document.querySelector('.shot:target picture img');
+      return image?.complete && image.naturalWidth > 0;
+    });
   };
   try {
     await other.goto(new URL('/urban?lang=fr', origin).href);

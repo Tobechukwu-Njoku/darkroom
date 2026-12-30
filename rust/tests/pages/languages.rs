@@ -1,8 +1,209 @@
 use super::{get, request};
 use darkroom::{AppState, jsenv::Env, router_with, startup_at};
+use serde_json::json;
 use std::fs;
 
 const JPEG: &[u8] = include_bytes!("../fixtures/wide.jpeg");
+
+fn shot_ids(html: &str) -> Vec<&str> {
+    html.split(r#"class="shot" id=""#)
+        .skip(1)
+        .map(|s| s.split_once('"').expect("id").0)
+        .collect()
+}
+
+#[test]
+fn multilingual_validation_keeps_private_settings_out_of_output() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let config = root.path().join("config");
+    fs::create_dir(&config)?;
+    let mut env = Env::empty();
+    for translations in [
+        json!({"fr":{"galleries":{"film":{"photos":{"PRIVATE.jpg":{"alt":false}}}}}}),
+        json!({"it":{"galleries":{"film":{"photos":{"../PRIVATE.jpg":{"alt":"Sea"}}}}}}),
+        json!({"de":{"about":{"bio":[]}}}),
+        json!({"en":{"slogan":"PRIVATE"}}),
+    ] {
+        fs::write(
+            config.join("content.json"),
+            json!({"translations":translations}).to_string(),
+        )?;
+        env.set("MULTILINGUAL", "false");
+        let (_, content) = startup_at(&env, root.path()).expect("disabled");
+        assert!(!content.to_content_js().contains("translations"));
+        env.set("MULTILINGUAL", "true");
+        let error = startup_at(&env, root.path())
+            .expect_err("invalid text")
+            .to_string();
+        assert!(error.contains("translations") && !error.contains("PRIVATE"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn multilingual_authored_text_follows_the_public_photo() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let config = root.path().join("config");
+    let film = root.path().join("photos/film");
+    fs::create_dir_all(&film)?;
+    fs::create_dir(&config)?;
+    fs::write(film.join("description.txt"), "On the pier")?;
+    fs::write(film.join("a.jpg"), JPEG)?;
+    fs::write(film.join("b.jpg"), JPEG)?;
+    fs::write(
+        config.join("content.json"),
+        include_bytes!("../fixtures/translations.json"),
+    )?;
+    fs::write(
+        config.join("appearance.json"),
+        r#"{"galleries":[{"id":"film","photoOrder":["b.jpg"]}]}"#,
+    )?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "film,urban")
+        .set("HOME_PAGE", "covers")
+        .set("SHOW_GALLERY_INTROS", "true")
+        .set("MULTILINGUAL", "true")
+        .set("PUBLIC_URL", "https://photos.example");
+    let (cfg, model) = startup_at(&env, root.path()).expect("site");
+    let state = AppState::new(&cfg, model, 2026)?;
+    let app = router_with(state.clone());
+    let base = get(&app, "/film").await;
+    let ids = shot_ids(base.text());
+    assert_eq!(ids.len(), 2);
+    assert!(base.text().contains("On the pier"));
+    assert!(!base.text().contains("Argentique"));
+    for (code, title, alt) in [
+        ("en", "Film", "B"),
+        ("fr", "Argentique", "Deux voiliers"),
+        ("es", "Película", "Dos veleros"),
+        ("de", "Analogfotografie", "Zwei Segelboote"),
+        ("it", "Pellicola", "Due barche a vela"),
+    ] {
+        let page = get(&app, &format!("/film?lang={code}")).await;
+        assert_eq!(shot_ids(page.text()), ids);
+        assert!(page.text().contains(&format!(">{title}</h1>")));
+        assert!(page.text().contains(&format!(r#"alt="{alt}""#)));
+        assert!(!page.text().contains("PRIVATE"));
+    }
+    let key = format!("film.{}", ids[0]);
+    let link = format!("/photo/{key}?lang=fr");
+    let shared = get(&app, &link).await;
+    shared.check_scripts(&link, true);
+    for expected in [
+        "<title>Argentique · Robin &amp; Cie</title>",
+        "Au bord de la mer",
+        "En chemin",
+        "Sur la jetée &lt;à marée haute&gt;</p>",
+        r#"name="description" content="Sur la jetée &lt;à marée haute&gt;""#,
+        r#"property="og:description" content="Le port &amp; la ville""#,
+        r#"name="twitter:image:alt" content="Deux voiliers""#,
+        r#"itemprop="caption" content="Aube""#,
+        r#"itemprop="description" content="Le port &amp; la ville""#,
+        r#"aria-label="Voir la photo 1, Deux voiliers""#,
+        "<figcaption>Aube</figcaption>",
+        "Aube<br>Le port &amp; la ville",
+    ] {
+        assert!(shared.text().contains(expected), "{expected}");
+    }
+    let contact = get(&app, &format!("/contact?photo={key}&lang=fr")).await;
+    assert!(contact.text().contains("Argentique · Photo 1"));
+    assert!(contact.text().contains(r#"alt="Deux voiliers""#));
+    let about = get(&app, "/about?lang=fr").await;
+    assert!(about.text().contains("<p>Londres</p>"));
+    assert!(
+        about
+            .text()
+            .contains(r#"name="description" content="Je photographie la côte.""#)
+    );
+    for path in ["/?lang=fr", "/sitemap?lang=fr"] {
+        assert!(
+            get(&app, path)
+                .await
+                .text()
+                .contains("<span>Argentique</span>")
+        );
+    }
+    fs::remove_file(film.join("b.jpg"))?;
+    let (cfg, model) = startup_at(&env, root.path()).expect("refresh");
+    state.refresh(&cfg, model, 2026)?;
+    assert_eq!(get(&app, &link).await.code, 404);
+    assert!(
+        !get(&app, "/film?lang=fr")
+            .await
+            .text()
+            .contains("Deux voiliers")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn multilingual_overrides_respect_existing_text_and_publication() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let config = root.path().join("config");
+    fs::create_dir(&config)?;
+    for folder in ["film", "other"] {
+        let dir = root.path().join("photos").join(folder);
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("both.jpg"), JPEG)?;
+    }
+    let folder = root.path().join("photos/film");
+    fs::write(folder.join("雪 #1.jpg"), JPEG)?;
+    fs::write(folder.join("IMG_1234.jpg"), JPEG)?;
+    fs::write(folder.join("description.txt"), "PRIVATE")?;
+    fs::write(
+        config.join("appearance.json"),
+        json!({"photoText":[
+            {"gallery":"film","file":"雪 #1.jpg","alt":"Studio alt","caption":"Studio title"}
+        ]})
+        .to_string(),
+    )?;
+    let mut data = json!({"categories":[{"id":"film","layout":"film","title":"Film","description":"",
+        "photos":[{"src":"images/other/both.jpg","w":1,"h":1},
+                  {"src":"images/film/%E9%9B%AA%20%231.jpg","w":1,"h":1,"alt":"Old","description":"SEO only"}]
+    }]});
+    let path = config.join("content.json");
+    fs::write(&path, data.to_string())?;
+    let mut env = Env::empty();
+    env.set("SHOW_GALLERY_INTROS", "true");
+    let render = |env: &Env| -> std::io::Result<_> {
+        let (cfg, model) = startup_at(env, root.path()).expect("site");
+        Ok(router_with(AppState::new(&cfg, model, 2026)?))
+    };
+    let original = get(&render(&env)?, "/film").await;
+    data["translations"] = json!({
+        "fr":{"galleries":{"film":{"title":"Neige","introduction":"PRIVATE","photos":{
+            "both.jpg":{"caption":"PRIVATE"},
+            "雪 #1.jpg":{"caption":"Été <&>","alt":" "},
+            "IMG_1234.jpg":{"description":"Sur la plage"}
+        }}}},
+        "it":{"galleries":{"film":{"title":"Neve","photos":{"雪 #1.jpg":{"alt":"La neve"}}}}}
+    });
+    fs::write(&path, data.to_string())?;
+    assert_eq!(
+        get(&render(&env)?, "/film?lang=fr").await.body,
+        original.body
+    );
+    env.set("MULTILINGUAL", "true");
+    let app = render(&env)?;
+    let fr = get(&app, "/film?lang=fr").await;
+    assert!(fr.text().contains(r#"alt="Studio alt""#));
+    assert!(
+        fr.text()
+            .contains("<figcaption>Été &lt;&amp;&gt;</figcaption>")
+    );
+    assert!(fr.text().contains(r#"alt="Sur la plage""#));
+    assert!(!fr.text().contains("PRIVATE") && !fr.text().contains("<br>SEO only"));
+    let it = get(&app, "/film?lang=it").await;
+    assert!(it.text().contains(r#"alt="La neve""#));
+    assert!(it.text().contains("<figcaption>Studio title</figcaption>"));
+    assert!(it.text().contains("Foto 4 di 4 in Neve"));
+    assert_eq!(get(&app, "/config/content.json").await.code, 404);
+    // Until a protected copy exists the matching title and alt stay private.
+    env.set("PROTECT_ORIGINALS", "unmarked");
+    let protected = get(&render(&env)?, "/film?lang=fr").await;
+    assert!(!protected.text().contains("Été") && !protected.text().contains("Sur la plage"));
+    Ok(())
+}
 
 #[tokio::test]
 async fn viewer_labels_follow_language_without_changing_photo_identity() -> std::io::Result<()> {
@@ -192,12 +393,18 @@ async fn check_variants(app: &axum::Router) {
 #[ignore = "requires Node, Playwright and its browsers"]
 async fn multilingual_browsers() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
+    let config = root.path().join("config");
+    fs::create_dir(&config)?;
+    fs::write(
+        config.join("content.json"),
+        include_bytes!("../fixtures/translations.json"),
+    )?;
     for gallery in ["film", "urban"] {
         let folder = root.path().join("photos").join(gallery);
         fs::create_dir_all(&folder)?;
-        fs::write(folder.join("one.jpg"), JPEG)?;
+        fs::write(folder.join("a.jpg"), JPEG)?;
     }
-    fs::write(root.path().join("photos/film/two.jpg"), JPEG)?;
+    fs::write(root.path().join("photos/film/b.jpg"), JPEG)?;
     let mut env = Env::empty();
     env.set("GALLERIES", "film,urban")
         .set("HOME_PAGE", "covers")
@@ -210,7 +417,7 @@ async fn multilingual_browsers() -> std::io::Result<()> {
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
     let status = tokio::task::spawn_blocking(move || {
         std::process::Command::new("node")
-            .args(["tests/languages.cjs", &url])
+            .args(["tests/languages.cjs", &url, "--authored"])
             .status()
     })
     .await?;

@@ -110,7 +110,7 @@ pub(crate) type PhotoIndex = HashMap<String, PublishedPhoto>;
 
 struct Photo<'a> {
     data: &'a Value,
-    position_alt: Option<String>,
+    content: &'a Value,
     n: usize,
     id: String,
     ratio: f64,
@@ -127,7 +127,6 @@ impl<'a> Photo<'a> {
     fn new(
         data: &'a Value,
         index: usize,
-        category: &Value,
         site: &Site<'_>,
         seen: &mut HashMap<String, usize>,
     ) -> Self {
@@ -145,13 +144,7 @@ impl<'a> Photo<'a> {
         let metadata = site.image_metadata(data);
         Self {
             data,
-            position_alt: (data["contextualAlt"] == true).then(|| {
-                site.lang.photo_position(
-                    index + 1,
-                    items(category, "photos").len(),
-                    text(category, "title").trim(),
-                )
-            }),
+            content: site.lang.photo_text(data),
             n: index + 1,
             id,
             ratio,
@@ -182,12 +175,9 @@ impl<'a> Photo<'a> {
         };
         let attr = sizes_attr(&sizes);
         self.sizes.set(sizes).expect("one tile per photo");
-        let alt = self
-            .position_alt
-            .as_deref()
-            .unwrap_or_else(|| text(self.data, "alt"));
-        let contextual = self.position_alt.is_some();
-        let caption = text(self.data, "caption");
+        let alt = text(self.content, "alt");
+        let contextual = self.content["contextualAlt"] == true;
+        let caption = text(self.content, "caption");
         let image = self.metadata.is_some();
         html! {
             figure.ph.panorama[self.panorama] style={"--r:" (self.ratio) ";" (style)}
@@ -278,17 +268,17 @@ impl<'a> Photo<'a> {
         let position = self.lang.photo_position(n, count, "");
         // Focus lands on the group. Keep its position on the image for
         // favourites, but announce the contextual label only on the group.
-        let contextual = self.position_alt.is_some();
-        let (group, alt) = if let Some(label) = self.position_alt.as_deref() {
-            (label, position.as_str())
+        let contextual = self.content["contextualAlt"] == true;
+        let (group, alt) = if contextual {
+            (text(self.content, "alt"), position.as_str())
         } else {
-            (position.as_str(), text(self.data, "alt"))
+            (position.as_str(), text(self.content, "alt"))
         };
         let prev = &photos[if n == 1 { count - 1 } else { n - 2 }];
         let next = &photos[n % count];
-        let caption = text(self.data, "caption");
+        let caption = text(self.content, "caption");
         let settings = text(self.data, "viewerExif");
-        let description = text(self.data, "viewerDescription");
+        let description = text(self.content, "viewerDescription");
         let copyright = text(self.data, "copyright").trim();
         let has_text = !caption.is_empty() || !description.is_empty() || !copyright.is_empty();
         // Several gallery slots can share one SVG. Only its painted area
@@ -344,7 +334,7 @@ impl<'a> Photo<'a> {
                                     @if !caption.is_empty() || !description.is_empty() { br; }
                                     span.copyright { (self.lang.viewer.copyright) " · " (copyright) }
                                 }
-                                @if !settings.is_empty() { span.exif { (settings) } }
+                                @if !settings.is_empty() { span.exif lang=[self.lang.fallback()] { (settings) } }
                             }
                         }
                     }
@@ -377,7 +367,7 @@ pub(super) fn render(
     let photos: Vec<_> = items(category, "photos")
         .iter()
         .enumerate()
-        .map(|(i, p)| Photo::new(p, i, category, site, &mut seen))
+        .map(|(i, p)| Photo::new(p, i, site, &mut seen))
         .collect();
     let id = text(category, "id");
     let layout = site
@@ -402,7 +392,7 @@ pub(super) fn render(
     (
         preload,
         html! {
-            section.gallery data-gallery=(id) aria-label={(text(category,"title")) " " (site.lang.gallery)} { (tiles) }
+            section.gallery data-gallery=(id) aria-label={(site.lang.text(category,"title")) " " (site.lang.gallery)} { (tiles) }
             @if !photos.is_empty() {
                 @let labels = &site.lang.viewer;
                 div.viewer role="region" aria-label=(labels.name)

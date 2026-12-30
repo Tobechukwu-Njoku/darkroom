@@ -401,6 +401,21 @@ async fn discovered_names_are_data_in_the_gallery_and_directory_inventory() -> s
     std::fs::write(dir.join(filename), include_bytes!("fixtures/wide.jpeg"))?;
     std::fs::create_dir(root.path().join("config"))?;
     std::fs::write(
+        root.path().join("config/content.json"),
+        serde_json::to_vec(&serde_json::json!({"translations":{"it":{
+            "name":"</title><script>alert(1)</script>",
+            "about":{"bio":"<iframe>"},
+            "galleries":{"featured":{
+                "title":"</h1><script>alert(2)</script>",
+                "photos":{(filename):{
+                    "caption":"<script>alert(3)</script>",
+                    "description":"javascript:alert(4)",
+                    "alt":"\" onerror=\"alert(5)"
+                }}
+            }}
+        }}}))?,
+    )?;
+    std::fs::write(
         root.path().join("config/appearance.json"),
         serde_json::to_vec(&serde_json::json!({"galleries":[
             {"id":"featured","cover":filename,"focalPoints":{(filename):[14,86]}}

@@ -259,13 +259,68 @@ Choose a language before typing a message. Switching loads a new page and
 keeps a single photo enquiry, but discards form drafts and does not carry a
 list of favourites in the address.
 
-Gallery titles, biographies, captions and other supplied text stay as written.
+Your own text stays as written unless you [add translations](#translate-your-portfolio-text).
 The viewer, thumbnail announcements, favourites list and photo links use
 the current page language. Previous, next, close, share and enquiry links
 work without JavaScript. With JavaScript, Resume, zoom, slideshows, the
 thumbnail grid and exhibition controls use the same language. Share keeps
 the photograph and language and leaves out unrelated query parameters.
 Notification emails and their links still use English.
+
+### Translate your portfolio text
+
+With `MULTILINGUAL=true`, you can translate as little as one field. Keep
+English in the usual settings. Add a top-level `translations` object to
+`/config/content.json` in the private Config folder. If you have no file,
+save this example there and adapt it. You can keep using photo folders
+without listing galleries or photos in `categories`.
+
+```json
+{
+  "translations": {
+    "fr": {
+      "name": "Atelier du port",
+      "slogan": "Au bord de la mer",
+      "about": { "bio": "Je photographie la côte.", "location": "Londres" },
+      "galleries": {
+        "film": {
+          "title": "Argentique",
+          "tagline": "En chemin",
+          "introduction": "Une promenade sur la jetée.",
+          "photos": {
+            "boats.jpg": {
+              "caption": "Aube",
+              "description": "Le port au lever du soleil.",
+              "alt": "Deux voiliers rouges devant la jetée"
+            }
+          }
+        }
+      }
+    },
+    "it": { "galleries": { "film": { "title": "Pellicola" } } }
+  }
+}
+```
+
+Use `fr`, `es`, `de` or `it`. Save as UTF-8 JSON, restart Darkroom and open
+`/film?lang=fr` to check the result. Use the exact gallery ID from its link
+and the filename as it appears on disk, including spaces and the extension.
+Only a unique published photo with that name in that gallery gets the text.
+Update the entry if you rename or reuse a file. The ID, photo links and
+display order stay the same in every language.
+
+- `introduction` translates a [published folder introduction](#add-a-gallery-introduction).
+  A gallery's `description` sets search and link preview text separately.
+- A photo's `caption` is its short title under the picture. Its `description`
+  is the longer viewer caption. Write `alt` for someone who cannot see the photo.
+- Omitted or blank translations keep the usual value for that field, including
+  Studio edits and [enabled JPEG text](#use-titles-and-captions-from-lightroom).
+  An explicit alt still wins over a translated caption. Without one, Darkroom
+  uses the usual fallback with the translated text.
+
+Review every translation before publishing. Text can appear in pages,
+search results and shared previews even when originals are protected.
+Studio edits the base text only. Keep translations in `content.json`.
 
 ### Add a gallery introduction
 

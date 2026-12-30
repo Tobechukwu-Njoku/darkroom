@@ -36,6 +36,11 @@ module.exports = async function viewer(browser, origin, javaScriptEnabled) {
   const control = selector => shot.locator(selector);
   const press = key => page.keyboard.press(key);
   const enter = selector => control(selector).press('Enter');
+  const checkLanguage = async (selector, code) => {
+    const matches = await control(selector).evaluateAll((nodes, lang) =>
+      nodes.length && nodes.every(node => node.matches(':lang(' + lang + ')')), code);
+    assert(matches, selector + ' in ' + code);
+  };
   const labelled = async (selector, name) => {
     assert(name);
     assert.equal(await control(selector).getAttribute('aria-label'), name, selector);
@@ -44,11 +49,10 @@ module.exports = async function viewer(browser, origin, javaScriptEnabled) {
   const fits = async selector => {
     const boxes = await control(selector).evaluateAll(nodes => nodes.filter(c => !c.hidden).map(c => {
       const { left, top, right, bottom } = c.getBoundingClientRect();
-      return { left, top, right, bottom, lang: c.closest('[lang]').lang };
+      return { left, top, right, bottom };
     }));
     assert(boxes.length);
     for (const [i, box] of boxes.entries()) {
-      assert.equal(box.lang, language, selector);
       assert(box.left >= 0 && box.right <= 320 && box.top >= 0 && box.bottom <= 568, JSON.stringify(box));
       for (const other of boxes.slice(i + 1)) {
         assert(box.right <= other.left || other.right <= box.left || box.bottom <= other.top || other.bottom <= box.top,
@@ -56,10 +60,9 @@ module.exports = async function viewer(browser, origin, javaScriptEnabled) {
       }
     }
   };
-  let language, english, first, second;
+  let english, first, second;
   try {
     for (const [code, name, previous, share, enquire, play, copied, resume] of cases) {
-      language = code;
       const query = code === 'en' ? '' : '?lang=' + code;
       await page.goto(new URL('/film?source=discard&lang=' + code, origin).href);
       first ??= await page.locator('#tile-1').getAttribute('href');
@@ -73,6 +76,7 @@ module.exports = async function viewer(browser, origin, javaScriptEnabled) {
       assert.equal(await control('.permalink').innerText(), share);
       assert.equal(await control('.enquire').innerText(), enquire);
       await fits('.close, .permalink, .enquire, .favourite, .photo-language summary');
+      await checkLanguage('.close, .favourite, .saved, .share-status', code);
       const target = '/photo/film.' + second.slice(1) + query + second;
       assert.equal(await control('.permalink').getAttribute('href'), target);
       await enter('.prev');
@@ -125,12 +129,14 @@ module.exports = async function viewer(browser, origin, javaScriptEnabled) {
       await press('Space');
       assert.equal(await playback.innerText(), labels.resume);
       await fits('.exhibition-controls button');
+      await checkLanguage('.exhibition-controls, .exhibition-controls button', code);
       await press('Escape');
       await control('.exhibit:focus').waitFor();
 
       await enter('.favourite');
       const saved = await page.locator('#tile-2').getAttribute('aria-label') + ', ' + labels.saved;
       assert.equal(await control('.filmstrip').getAttribute('aria-label'), labels.nearby);
+      await checkLanguage('.filmstrip, .show-grid, .filmstrip a', code);
       assert.equal(await control('.filmstrip [aria-current]').getAttribute('aria-label'), saved);
       await labelled('.thumbnails', labels.hide);
       await enter('.thumbnails');
@@ -144,6 +150,7 @@ module.exports = async function viewer(browser, origin, javaScriptEnabled) {
       assert.equal(await control('.overview h2').innerText(), labels.all);
       assert.equal(await control('.back-to-photo').innerText(), labels.back);
       await fits('.overview h2, .back-to-photo');
+      await checkLanguage('.overview, .overview h2, .back-to-photo, .photo-grid a', code);
       assert.equal(await control('.photo-grid a:focus').getAttribute('aria-label'), saved);
       await press('Home');
       assert.equal(await control('.photo-grid a:focus').getAttribute('href'), first);

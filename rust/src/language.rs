@@ -401,6 +401,22 @@ pub(crate) static LANGUAGES: [Language; 5] = [
 pub(crate) const ENGLISH: &Language = &LANGUAGES[0];
 
 impl Language {
+    /// Only editorial fields pass through this lookup. Identity, layout and
+    /// image URLs always come from the original published model.
+    pub fn text<'a>(&self, data: &'a Value, key: &str) -> &'a str {
+        data["localized"][self.code][key]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| data[key].as_str())
+            .unwrap_or_default()
+    }
+
+    /// Each matched photo has already run the same alt and caption fallbacks
+    /// as the base photo. Other fields such as EXIF stay on the base photo.
+    pub fn photo_text<'a>(&self, data: &'a Value) -> &'a Value {
+        data["localized"].get(self.code).unwrap_or(data)
+    }
+
     pub fn photo_position(&self, number: usize, count: usize, title: &str) -> String {
         let (of, in_gallery) = match self.code {
             "fr" => ("sur", "dans"),
@@ -447,5 +463,9 @@ impl Language {
             url.insert_str(end, &format!("{separator}lang={}", self.code));
         }
         url
+    }
+
+    pub fn fallback(&self) -> Option<&'static str> {
+        (self.code != ENGLISH.code).then_some(ENGLISH.code)
     }
 }
