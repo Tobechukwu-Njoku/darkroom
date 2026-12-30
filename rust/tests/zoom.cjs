@@ -23,6 +23,42 @@ async function open(browser, viewport, options = {}) {
   return { page, requests };
 }
 
+async function checkCompatibility(browser) {
+  for (const javaScriptEnabled of [false, true]) {
+    const page = await browser.newPage({ javaScriptEnabled });
+    page.setDefaultTimeout(5000);
+    const photos = [];
+    page.on('request', req => {
+      const u = new URL(req.url());
+      if (u.pathname.endsWith('blue.avif')) photos.push(u);
+    });
+    // Give every AVIF type hint an unsupported MIME type, including preloads
+    // and CSS image-set. Leave the actual URLs and response types intact.
+    await page.route('**/featured', async route => {
+      const response = await route.fetch({ headers: { 'accept-encoding': 'identity' } });
+      const html = await response.text();
+      assert.match(html, /<source type="image\/avif"/);
+      await route.fulfill({ response, body: html.replaceAll('image/avif', 'image/unsupported') });
+    });
+    await page.goto(new URL('/featured', url).href);
+    await page.locator('#tile-1').click();
+    const shot = page.locator('.shot:target');
+    const img = shot.locator('img');
+    // Check the loaded pixels without awaiting script callbacks in the page.
+    await img.waitFor();
+    assert(await img.evaluate(el => el.complete && el.naturalWidth > 0));
+    assert.match(await img.evaluate(el => el.currentSrc), /w=400&format=webp/);
+    if (javaScriptEnabled) {
+      await shot.locator('.zoom').click();
+      const detail = shot.locator('.detail img');
+      await detail.waitFor();
+      assert.equal(await detail.evaluate(el => el.naturalWidth), 2500);
+    }
+    assert(photos.length && photos.every(u => u.searchParams.get('format') === 'webp'));
+    await page.close();
+  }
+}
+
 async function checkMouse(browser) {
   // With the strip visible, 800 pixels still cover 2x but not the wheel zoom.
   const { page, requests } = await open(browser, { width: 1100, height: 360 });
@@ -204,7 +240,8 @@ async function checkSlowFit(browser) {
       const fit = await img.boundingBox();
       assert.deepEqual(await preview.boundingBox(), fit);
       assert.equal(fit.width, 756);
-      assert.equal(fit.height, 504);
+      // Firefox can report a tiny fractional error in the fitted bounds.
+      assert(Math.abs(fit.height - 504) < 0.001, 'fitted height ' + fit.height);
       await page.keyboard.press('+');
       await page.keyboard.press('+');
       await page.waitForTimeout(250);
@@ -317,7 +354,7 @@ async function checkTouch(browser) {
   for (const engine of [chromium, firefox, webkit]) {
     const browser = await engine.launch();
     try {
-      for (const check of [checkFilmstrip, checkMouse, checkKeyboard, checkLoading, checkSlowFit, ...(engine === chromium ? [checkTouch] : [])]) {
+      for (const check of [checkCompatibility, checkFilmstrip, checkMouse, checkKeyboard, checkLoading, checkSlowFit, ...(engine === chromium ? [checkTouch] : [])]) {
         try {
           await check(browser);
         } catch (error) {

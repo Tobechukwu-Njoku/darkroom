@@ -326,6 +326,7 @@ impl AppState {
         // Resolve hidden galleries against the same protected copies as the tiles,
         // including on a warm start and a manual refresh.
         let needs_inventory = cfg.galleries == crate::config::Galleries::Auto
+            || photos.has_compatibility_inputs()
             || (!cfg.show_placeholders && photos.protected());
         let mut content = match supplied {
             Some(content) if !needs_inventory => content,
@@ -511,7 +512,7 @@ const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 static GALLERY_CSP: LazyLock<HeaderValue> = LazyLock::new(|| {
     CSP.replace(
         "script-src",
-        "script-src 'sha256-4GQJJDiLM1KOrxCi5NlodH2A0wkjd4H0KNuCgaJlaMs=' 'sha256-PSOWtCVCtScUrzaSwJywxxwzaB0b5Ul9ehGNIWVoVdM='",
+        "script-src 'sha256-JJSATuT31Lj7mTRwWeRyTlKm67KLsdS+rzXzyr3pAUI=' 'sha256-PSOWtCVCtScUrzaSwJywxxwzaB0b5Ul9ehGNIWVoVdM='",
     )
     .parse()
     .expect("gallery policy")

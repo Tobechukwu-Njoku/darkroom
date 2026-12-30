@@ -111,8 +111,12 @@ async fn renumbering_keeps_links_but_replacing_the_original_retires_them() -> st
     let coast = dir.join("02-coast.avif");
     fs::write(&heron, oriented(1))?;
     fs::write(&coast, CROP)?;
-    let (_, state) = site(root.path());
+    let (cfg, state) = site(root.path());
     let app = router_with(state.clone());
+    let watch = tokio::spawn(state.clone().watch(cfg.clone())?);
+    wait_for(&app, "/featured", "02-coast.avif?w=400").await;
+    watch.abort();
+    let _ = watch.await;
     let first = get(&app, "/featured").await;
     let renamed = dir.join("03-heron.jpg");
     fs::rename(heron, &renamed)?;
@@ -121,7 +125,7 @@ async fn renumbering_keeps_links_but_replacing_the_original_retires_them() -> st
     assert_eq!(photo_link(first.text(), 1), photo_link(next.text(), 2));
     assert_eq!(photo_link(first.text(), 2), photo_link(next.text(), 1));
     let src = viewer_src(next.text());
-    assert_eq!(get(&app, &src).await.body, CROP);
+    assert_eq!(get(&app, &src).await.headers["content-type"], "image/webp");
 
     let replacement = root.path().join("new.avif");
     fs::write(&replacement, TURN)?;
@@ -133,9 +137,18 @@ async fn renumbering_keeps_links_but_replacing_the_original_retires_them() -> st
         assert_eq!(get(&app, &src).await.code, 404);
         assert_eq!(get(&app, "/images/featured/02-coast.avif").await.body, TURN);
     }
+    let waiting = get(&app, "/featured").await;
+    assert!(!waiting.text().contains("02-coast.avif"));
+    let watch = tokio::spawn(state.clone().watch(cfg)?);
+    wait_for(&app, "/featured", "02-coast.avif?w=400").await;
+    watch.abort();
+    let _ = watch.await;
     let replaced = get(&app, "/featured").await;
     assert!(!replaced.text().contains(first_photo_id(next.text())));
-    assert_eq!(get(&app, &viewer_src(replaced.text())).await.body, TURN);
+    assert_eq!(get(&app, &src).await.code, 404);
+    let copy = get(&app, &viewer_src(replaced.text())).await;
+    assert_eq!(copy.headers["content-type"], "image/webp");
+    assert_eq!(imagesize::blob_size(&copy.body).expect("image").height, 32);
 
     // A same-size edit can keep both the inode and the original mtime.
     let modified = fs::metadata(&renamed)?.modified()?;
@@ -258,7 +271,8 @@ async fn listing_dimensions_and_orientations() -> std::io::Result<()> {
     );
     assert_eq!(get(&app, "/images/featured/notes.txt").await.code, 404);
     let page = get(&app, "/").await;
-    assert_eq!(page.text().matches("<figure").count(), 12);
+    assert_eq!(page.text().matches("<figure").count(), 11);
+    assert!(!page.text().contains("c.avif"));
     assert_eq!(page.text().matches("width=\"16\" height=\"32\"").count(), 6);
     Ok(())
 }
@@ -451,7 +465,7 @@ async fn primary_avif_geometry_drives_listing_and_markup() -> std::io::Result<()
     turned[8..28].copy_from_slice(b"mif1\0\0\0\0mif1miafavif");
     fs::write(dir.join("turn.avif"), turned)?;
     let (cfg, state) = site(root.path());
-    let app = router_with(state);
+    let app = router_with(state.clone());
     let listing: Value = serde_json::from_slice(&get(&app, "/images/featured/").await.body)?;
     assert_eq!(
         listing,
@@ -460,6 +474,11 @@ async fn primary_avif_geometry_drives_listing_and_markup() -> std::io::Result<()
             {"name":"turn.avif","type":"file","isLandscape":false}
         ])
     );
+    assert!(!get(&app, "/").await.text().contains(".avif?"));
+    let watch = tokio::spawn(state.watch(cfg.clone())?);
+    for name in ["crop", "turn"] {
+        wait_for(&app, "/", &format!("{name}.avif?w=400&amp;format=webp")).await;
+    }
     let manifest = index(&cfg);
     let page = get(&app, "/").await;
     for (name, alt, height, orientation) in [("crop", "Crop", 16, 1), ("turn", "Turn", 32, 8)] {
@@ -472,6 +491,8 @@ async fn primary_avif_geometry_drives_listing_and_markup() -> std::io::Result<()
                 .contains(&format!(r#"alt="{alt}" width="16" height="{height}""#))
         );
     }
+    watch.abort();
+    let _ = watch.await;
     Ok(())
 }
 
@@ -1872,6 +1893,7 @@ async fn moved_gallery_checks_each_original_before_publication() -> std::io::Res
     fs::rename(incoming, dir)?;
     wait_for(&app, "/", "wide.jpeg?v=").await;
     wait_for(&app, "/", "400.webp?v=").await;
+    wait_for(&app, "/", "multiple.avif?w=400&amp;format=webp").await;
     assert_eq!(get(&app, "/images/featured/multiple.avif").await.body, avif);
     let page = get(&app, "/").await;
     let disk = index(&cfg);
@@ -1885,10 +1907,7 @@ async fn moved_gallery_checks_each_original_before_publication() -> std::io::Res
     assert_eq!(get(&app, "/images/featured/400.webp").await.body, SMALL);
     assert!(!page.text().contains("partial.avif"));
     assert!(disk.get("featured/partial.avif").is_none());
-    assert!(
-        page.text().contains("/images/featured/multiple.avif?v="),
-        "a complete multi-box original must publish with its JPEG sibling"
-    );
+    assert!(!page.text().contains("multiple.avif?original"));
     assert_eq!(disk["featured/multiple.avif"]["width"], 32);
     assert_eq!(disk["featured/multiple.avif"]["height"], 16);
     task.abort();

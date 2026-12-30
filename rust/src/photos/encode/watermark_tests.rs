@@ -140,6 +140,95 @@ async fn protected_viewer_preview_browsers() -> io::Result<()> {
 }
 
 #[tokio::test]
+async fn avif_publication_requires_a_verified_responsive_webp() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = "featured/sea #1.AVIF";
+    let url = "/images/featured/sea%20%231.AVIF";
+    let mut env = Env::empty();
+    env.set("GALLERIES", "featured")
+        .set("HOME_PAGE", "covers")
+        .set("ABOUT_PHOTO", path)
+        .set("PUBLIC_URL", "https://photos.example");
+    fs::create_dir_all(dir.path().join("photos/featured"))?;
+    fs::create_dir(dir.path().join("config"))?;
+    fs::write(
+        dir.path().join("config/content.json"),
+        r#"{"categories":[{"id":"featured","layout":"film","title":"Sea","photos":[
+            {"src":"images/featured/sea%20%231.AVIF?original#top","w":1,"h":1}
+        ]},{"id":"film","layout":"film","title":"Film","photos":[]}]}"#,
+    )?;
+    let bytes = include_bytes!("../../../tests/fixtures/wide.avif");
+    fs::write(dir.path().join("photos").join(path), bytes)?;
+    let (cfg, content) = startup_at(&env, dir.path()).expect("config");
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let mut queue = Pipeline::new(1);
+    queue.reconcile(Arc::new(Library::scan(&cfg, None, None)?), false);
+    assert_eq!(queue.pending.len(), 2, "one full-size copy per format");
+    let id = &queue.library.photos[path].id;
+    let key = format!("featured.photo-{id}");
+    let share = format!("/photo/{key}");
+    let contact = format!("/contact?photo={key}");
+    let routes = [
+        "/",
+        "/featured",
+        "/about",
+        "/sitemap",
+        "/sitemap.xml",
+        &contact,
+    ];
+    // Even a valid AVIF candidate alone cannot make a usable picture.
+    queue
+        .pending
+        .pop_back()
+        .expect("AVIF")
+        .run(&queue.library)?;
+    state.refresh(&cfg, content.clone(), 2026)?;
+    for route in routes {
+        let body = get(&app, route, StatusCode::OK).await;
+        assert!(!String::from_utf8_lossy(&body).contains(url), "{route}");
+    }
+    get(&app, &share, StatusCode::NOT_FOUND).await;
+    let original = format!("{url}?original&photo={id}");
+    assert_eq!(get(&app, &original, StatusCode::OK).await, bytes.as_slice());
+    let task = queue.pending.pop_front().expect("WebP");
+    task.run(&queue.library)?;
+    state.refresh(&cfg, content.clone(), 2026)?;
+    let warm = Library::scan(&cfg, None, None)?;
+    let webp = &warm.photos[path].variants[0];
+    assert_eq!(webp.format, "webp");
+    let display = format!("{url}?w=400&format=webp&hash={}&photo={id}", webp.hash);
+    let escaped = display.replace('&', "&amp;");
+    for route in routes.into_iter().chain([share.as_str()]) {
+        let body = get(&app, route, StatusCode::OK).await;
+        let page = String::from_utf8_lossy(&body);
+        assert!(!page.contains(&format!("{url}?original")), "{route}");
+        if route != "/sitemap.xml" {
+            assert!(page.contains(&format!("src=\"{escaped}\"")), "{route}");
+        }
+        if matches!(route, "/" | "/featured") || route == share {
+            for tag in ["og:image", "twitter:image"] {
+                let expected = format!("{tag}\" content=\"https://photos.example{escaped}");
+                assert!(page.contains(&expected), "{route}");
+            }
+        }
+        assert!(page.contains(&escaped), "{route}");
+    }
+    let copy = get(&app, &display, StatusCode::OK).await;
+    assert_eq!(
+        image::guess_format(&copy).expect("format"),
+        image::ImageFormat::WebP
+    );
+    assert_eq!(get(&app, url, StatusCode::OK).await, bytes.as_slice());
+    fs::remove_file(cfg.cache_dir.join(&webp.file))?;
+    get(&app, &display, StatusCode::NOT_FOUND).await;
+    state.refresh(&cfg, content, 2026)?;
+    get(&app, &share, StatusCode::NOT_FOUND).await;
+    assert_eq!(get(&app, &original, StatusCode::OK).await, bytes.as_slice());
+    Ok(())
+}
+
+#[tokio::test]
 async fn avif_copies_keep_previews_zoom_and_cache_separate_from_originals() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = "featured/blue.AVIF";
@@ -158,7 +247,13 @@ async fn avif_copies_keep_previews_zoom_and_cache_separate_from_originals() -> i
     fs::write(plain.photos_dir.join(path), &bytes)?;
     let library = Library::scan(&plain, None, None)?;
     job(&library, path, 400, "webp").run(&library)?;
-    let app = router_with(AppState::new(&plain, content, 2026)?);
+    let state = AppState::new(&plain, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let page = get(&app, "/", StatusCode::OK).await;
+    let page = String::from_utf8_lossy(&page);
+    assert!(page.contains("blue.AVIF?w=400&amp;format=webp"));
+    assert!(!page.contains("blue.AVIF?original"));
+    assert!(!page.contains("data-zoom="));
     assert_eq!(
         get(&app, &format!("{url}?original"), StatusCode::OK).await,
         bytes
@@ -167,6 +262,9 @@ async fn avif_copies_keep_previews_zoom_and_cache_separate_from_originals() -> i
         &get(&app, &format!("{url}?w=400"), StatusCode::OK).await,
         (400, 16),
     );
+    job(&library, path, DETAIL, "webp").run(&library)?;
+    state.refresh(&plain, content, 2026)?;
+    check_avif_zoom(&app, false).await;
 
     fs::create_dir_all(dir.path().join("config"))?;
     fs::write(
@@ -196,6 +294,7 @@ async fn avif_copies_keep_previews_zoom_and_cache_separate_from_originals() -> i
                 .run(&queue.library)?;
         }
         state.refresh(&cfg, content, 2026)?;
+        check_avif_zoom(&app, mode == "true").await;
         let page = get(&app, &share, StatusCode::OK).await;
         let page = String::from_utf8_lossy(&page);
         assert!(
@@ -229,6 +328,23 @@ async fn avif_copies_keep_previews_zoom_and_cache_separate_from_originals() -> i
         }
     }
     Ok(())
+}
+
+async fn check_avif_zoom(app: &Router, marked: bool) {
+    let page = get(app, "/", StatusCode::OK).await;
+    let page = String::from_utf8_lossy(&page);
+    let viewer = page.split_once("class=\"viewer\"").expect("viewer").1;
+    let url = viewer.split_once(" src=\"").expect("fallback").1;
+    let url = url.split('"').next().expect("URL").replace("&amp;", "&");
+    assert!(url.contains("blue.AVIF?w=3840&format=webp&hash="));
+    assert!(viewer.contains("data-zoom=\"2500 100 "));
+    let copy = get(app, &url, StatusCode::OK).await;
+    assert!(!copy.windows(7).any(|s| s == b"PRIVATE"));
+    if marked {
+        check_mark(&copy, 2500);
+    } else {
+        check_unmarked(&copy, (2500, 100));
+    }
 }
 
 #[tokio::test]

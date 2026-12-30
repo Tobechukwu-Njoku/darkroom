@@ -205,9 +205,12 @@ impl Pipeline {
         // worker return can mean the source changed and nothing was published.
         let mut copies = vec![Copies::default(); library.photos.len()];
         for format in ["webp", "avif"] {
-            let zoom = (format == "webp" && library.protected()).then_some(DETAIL);
+            let zoom = (format == "webp").then_some(DETAIL);
             for w in LADDER.into_iter().chain(zoom) {
                 for ((path, photo), count) in library.photos.iter().zip(&mut copies) {
+                    if w == DETAIL && !library.needs_display_copy(path) {
+                        continue;
+                    }
                     if !eligible(path, photo, w) {
                         continue;
                     }
@@ -320,13 +323,13 @@ impl Pipeline {
 const MAX_PIXELS: u64 = 100_000_000;
 
 // Bound the snapshot, decoded pixels and working buffers per worker.
-// Marked and protected images need a copy even for small originals.
+// Marked, protected and compatibility images need copies even at full size.
 fn eligible(path: &str, photo: &Photo, w: u32) -> bool {
     photo.width > 0
         && photo.source.size <= 128 * 1024 * 1024
         && u64::from(photo.width) * u64::from(photo.height) <= MAX_PIXELS
         && photo.first_width(w) == w
-        && (photo.copy_id.is_some() || photo.fit(w) != (photo.width, photo.height))
+        && (photo.requires_copy(path) || photo.fit(w) != (photo.width, photo.height))
         && path.rsplit_once('.').is_some_and(|(_, ext)| {
             ["jpg", "jpeg", "png", "webp", "avif"]
                 .iter()
@@ -562,7 +565,22 @@ mod tests {
         fs::write(film.join("2.png"), &original)?;
         fs::write(film.join("3.png"), png(&solid(4500, 3000)))?;
         fs::write(film.join("4.png"), &original)?;
+        let still = "featured/blue.avif";
+        fs::create_dir_all(cfg.photos_dir.join("featured"))?;
+        fs::write(
+            cfg.photos_dir.join(still),
+            encode(&solid(2500, 100), "avif")?,
+        )?;
         let library = Library::scan(&cfg, None, None)?;
+        for (w, format) in [(400, "webp"), (400, "avif"), (DETAIL, "webp")] {
+            Job {
+                path: still.into(),
+                source: library.photos[still].source,
+                w,
+                format,
+            }
+            .run(&library)?;
+        }
         for w in [400, 800] {
             let bytes = encode(&solid(w, (w * 2 + 1) / 3), "webp")?;
             for file in ["film/1 blue.png", "film/2.png", "film/3.png"] {
