@@ -334,6 +334,11 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
+        name: "JXL_OUTPUT",
+        default: "false",
+        exempt: &[],
+    },
+    Var {
         name: "ENCODE_CONCURRENCY",
         default: "profile",
         exempt: &[],

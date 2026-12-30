@@ -41,6 +41,12 @@ pub(super) struct Variant {
     pub tint: Option<[u8; 3]>,
 }
 
+impl Variant {
+    fn order(&self) -> (u32, bool, bool) {
+        (self.w, self.format != "webp", self.format == "jxl")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Photo {
@@ -140,6 +146,13 @@ type Index = BTreeMap<String, Photo>;
 // Keep the existing top-level photo keys. Dotfiles can never be gallery paths.
 #[derive(Default, Serialize, Deserialize)]
 struct DiskIndex {
+    // A worker started before a restart must not put a disabled format back.
+    #[serde(
+        default,
+        rename = ".jxl-output",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    jxl_output: bool,
     // Keep writing true so a rollback won't sweep ambiguous Node filenames.
     #[serde(default, rename = ".v2-swept")]
     swept: bool,
@@ -182,6 +195,7 @@ struct Mounts {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Library {
+    pub(super) jxl_output: bool,
     pub(super) copies: crate::appearance::Copies,
     pub(super) root: PathBuf,
     pub(super) locale: Option<String>,
@@ -270,6 +284,7 @@ impl Library {
         mut probe: impl FnMut(&File) -> io::Result<Option<metadata::Dimensions>>,
     ) -> io::Result<Self> {
         let mut library = Self {
+            jxl_output: cfg.jxl_output,
             copies: cfg.appearance.copies()?,
             decoded: previous.map_or_else(
                 || WebpHistory {
@@ -450,7 +465,7 @@ impl Library {
                 .get(path)
                 .filter(|old| old.same_generation(photo) && photo.width > 0)
             {
-                photo.load_variants(path, &cache, old, &self.photos[path], &mut self.decoded);
+                self.restore_variants(&cache, path, photo, old, &mut obsolete);
                 if photo.copy_id.is_none() {
                     photo.retire_duplicates(&mut obsolete, || self.confirmed(path));
                 }
@@ -469,10 +484,14 @@ impl Library {
             }
         }
         let index = DiskIndex {
+            jxl_output: self.jxl_output,
             swept: true,
             photos: next,
         };
-        if !disk.swept || serde_json::to_vec(&stored)? != serde_json::to_vec(&index.photos)? {
+        if !disk.swept
+            || disk.jxl_output != self.jxl_output
+            || serde_json::to_vec(&stored)? != serde_json::to_vec(&index.photos)?
+        {
             persist(&cache, &serde_json::to_vec(&index)?, stamp)?;
         }
         let mut next = index.photos;
@@ -496,6 +515,53 @@ impl Library {
             tracing::warn!(failures, "could not remove some obsolete photo variants");
         }
         Ok(())
+    }
+
+    fn restore_variants(
+        &mut self,
+        cache: &File,
+        path: &str,
+        photo: &mut Photo,
+        old: &Photo,
+        obsolete: &mut Vec<Variant>,
+    ) {
+        let prior = &self.photos[path];
+        let mut confirmed = None;
+        for variant in old.slots(path) {
+            if !self.jxl_output && variant.format == "jxl" {
+                if *confirmed.get_or_insert_with(|| self.confirmed(path)) {
+                    obsolete.push(variant.clone());
+                } else {
+                    // Keep the record for cleanup, without a serving stamp.
+                    photo.variants.push(variant.clone());
+                }
+                continue;
+            }
+            match verify(
+                cache,
+                variant,
+                prior,
+                photo.fit(variant.w),
+                &mut self.decoded,
+            ) {
+                Ok((stamp, tint)) => photo.variants.push(Variant {
+                    stamp: Some(stamp),
+                    tint,
+                    ..variant.clone()
+                }),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::NotFound
+                            | io::ErrorKind::InvalidData
+                            | io::ErrorKind::UnexpectedEof
+                            | io::ErrorKind::InvalidInput
+                    ) || e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) => {}
+                // Keep the producer's record without a verified stamp. It
+                // cannot enter the public ladder or stop other verification.
+                Err(_) => photo.variants.push(variant.clone()),
+            }
+        }
     }
 
     fn confirmed(&self, path: &str) -> bool {
@@ -552,7 +618,13 @@ fn discover(
     if let Some(old) = old.filter(|p| {
         p.viewer_exif.is_some() == cfg.show_exif && p.captions.is_some() == cfg.show_photo_captions
     }) {
-        return Ok(old.clone());
+        // A contended cache can delay reconciliation. Even then only
+        // retain verified copies that the current configuration permits.
+        let mut photo = old.clone();
+        if !cfg.jxl_output {
+            photo.variants.retain(|v| v.format != "jxl");
+        }
+        return Ok(photo);
     }
     super::jxl::check_extension(&file, source.size, name)?;
     let (width, height, orientation) = probe(&file)?.unwrap_or((0, 0, 1));
@@ -626,12 +698,12 @@ impl Photo {
                 self.requires_copy(path) && variant.w == DETAIL && variant.format == "webp";
             if !detail
                 && (!LADDER.contains(&variant.w)
-                    || !matches!(variant.format.as_str(), "webp" | "avif"))
+                    || !matches!(variant.format.as_str(), "webp" | "avif" | "jxl"))
             {
                 continue;
             }
             slots
-                .entry((variant.w, variant.format != "webp"))
+                .entry(variant.order())
                 .and_modify(|slot| {
                     if *slot != Some(variant) {
                         *slot = None;
@@ -671,36 +743,6 @@ impl Photo {
         if !duplicates.is_empty() && confirmed() {
             for i in duplicates.into_iter().rev() {
                 obsolete.push(self.variants.remove(i));
-            }
-        }
-    }
-
-    fn load_variants(
-        &mut self,
-        path: &str,
-        cache: &File,
-        stored: &Self,
-        prior: &Self,
-        decoded: &mut WebpHistory,
-    ) {
-        for variant in stored.slots(path) {
-            match verify(cache, variant, prior, self.fit(variant.w), decoded) {
-                Ok((stamp, tint)) => self.variants.push(Variant {
-                    stamp: Some(stamp),
-                    tint,
-                    ..variant.clone()
-                }),
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::NotFound
-                            | io::ErrorKind::InvalidData
-                            | io::ErrorKind::UnexpectedEof
-                            | io::ErrorKind::InvalidInput
-                    ) || e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) => {}
-                // Keep the producer's record without a verified stamp. It
-                // cannot enter the public ladder or stop other verification.
-                Err(_) => self.variants.push(variant.clone()),
             }
         }
     }
@@ -789,6 +831,26 @@ fn verify(
             None
         };
         return Ok((stamp, tint));
+    }
+    if variant.format == "jxl" {
+        // Only raw, single-frame output. Never admit a container carrying
+        // original metadata or decode a mutable file after checking its hash.
+        if stamp.size > 32 * 1024 * 1024 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut bytes = vec![0; usize::try_from(stamp.size).expect("bounded copy")];
+        file.read_exact(&mut bytes)?;
+        if !bytes.starts_with(b"\xff\x0a")
+            || digest(&bytes) != variant.hash
+            || !std::panic::catch_unwind(|| {
+                super::jxl::decode(&bytes, Some((size.0, size.1, 1)), 256 * 1024 * 1024).is_ok()
+            })
+            .unwrap_or(false)
+            || Stamp::read(&file)? != stamp
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        return Ok((stamp, None));
     }
     let mut reader = BufReader::new(&file);
     let kind = imagesize::reader_type(&mut reader).map_err(invalid_header)?;
@@ -913,6 +975,9 @@ pub(super) fn publish(
     }
     cache.lock()?;
     let (stamp, mut disk) = read_disk(&cache)?;
+    if format == "jxl" && !(library.jxl_output && disk.jxl_output) {
+        return Ok(());
+    }
     let Some(record) = disk
         .photos
         .get_mut(path)
@@ -947,7 +1012,7 @@ pub(super) fn publish(
         stamp: None,
         tint: None,
     });
-    record.variants.sort_by_key(|v| (v.w, v.format != "webp"));
+    record.variants.sort_by_key(Variant::order);
     persist(&cache, &serde_json::to_vec(&disk)?, stamp)
 }
 

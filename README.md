@@ -388,6 +388,22 @@ widths are 400, 800, 1200, 1600, 2000 and 2400 px with a 2400 px height limit
 and no enlargement. GIFs, inputs above 128 MiB or 100 megapixels and failed
 decodes receive no copies. Only display copies have metadata stripped.
 
+**Optional JPEG XL output** is off by default. Set `JXL_OUTPUT=true` in
+the container environment or choose **JPEG XL Output** in Unraid's Advanced
+View and recreate the container. Keep using the same photo folders. Darkroom
+adds lossless JPEG XL copies of the resized, colour-converted display pixels
+after WebP and AVIF. Watermarks and original protection apply as usual.
+Supporting browsers can choose JPEG XL. Other browsers keep the existing
+choices. Zoom upgrades and shared previews stay unchanged.
+
+This adds background work and cache space, and lossless copies can use more
+bandwidth. Photos that need no responsive copies and sizes with a one-pixel
+side get no JPEG XL copy. For a photo with a responsive set, Darkroom also
+encodes the final step when it fits the original dimensions. Set the option
+back to `false` and recreate the container to remove the managed JPEG XL
+copies and reuse verified WebP and AVIF files. This switch has no effect on
+reading `.jxl` originals.
+
 Drop **still AVIF, HEIC, HEIF or JPEG XL** files into the same folders as other photos. Darkroom
 waits for a verified WebP before showing each one, even for a tiny About
 portrait. Refresh the page after processing. Browsers that support WebP
@@ -465,7 +481,8 @@ Darkroom regenerates copies of PNGs with embedded ICC profiles (including
 Protected photos can be temporarily unavailable while copies regenerate.
 
 **To roll back**, stop the upgraded site. Older versions cannot read a
-manifest containing the new colour field. Point the older version's
+manifest containing the new colour field or the enabled JPEG XL output flag.
+Point the older version's
 `CACHE_DIR` at a separate directory restored from that site's pre-upgrade
 backup, or use a fresh empty cache dedicated to that site. With a fresh
 cache, protected photos stay unavailable until their copies are ready.
@@ -487,7 +504,7 @@ the unlisted file at its exact generated destination.
 
 Look for `verified photo cache usage` in the container logs at startup and
 when the encoding queue empties with changed totals. `files` and `bytes`
-cover the current verified WebP and AVIF copies, including zoom copies.
+cover the current verified WebP, AVIF and optional JPEG XL copies, including zoom copies.
 These are file lengths. The total excludes originals, the manifest, unverified
 files and filesystem overhead.
 
@@ -1246,7 +1263,7 @@ Darkroom still validates it but omits it from every photo, including zoom.
    Put it in the config folder as `watermark.png` (in Docker, `/config/watermark.png`).
    The same PNG limits as for the logo apply.
 2. Restart Darkroom. It adds the mark near the bottom right of generated
-   WebP and AVIF copies, including copies of small photos. Your files stay
+   WebP, AVIF and optional JPEG XL copies, including copies of small photos. Your files stay
    untouched. **A watermark alone leaves originals public.** Visitors can
    still download unmarked originals. JPEG, PNG, WebP and GIF photos may also show
    the original during processing, on failure and when zooming.
@@ -1351,6 +1368,7 @@ fallback fonts for missing characters.
 | `TRUSTED_PROXIES` | loopback, RFC 1918, `fc00::/7` | Comma-separated CIDRs for the immediate proxy. An empty or invalid list trusts no peers |
 | `RESOURCE_PROFILE` | `balanced` | Background encoding workers. `balanced` (2), `low-power` (1), `performance` (4). Unknown profiles use 2 |
 | `ENCODE_CONCURRENCY` | `profile` | Blank or `profile` uses `RESOURCE_PROFILE`. Integers override it and clamp to 1–8. Invalid input uses 2 |
+| `JXL_OUTPUT` | `false` | Only `true` adds lossless JPEG XL display copies for compatible browsers. Keeps WebP and AVIF |
 | `PUID`, `PGID` | *(unset)* | User and group for privilege dropping on a root start only (defaults to 99:100) |
 
 Use exactly `true` to enable `HSTS_ENABLED`, `EARLY_HINTS` or `TRUST_PROXY`.

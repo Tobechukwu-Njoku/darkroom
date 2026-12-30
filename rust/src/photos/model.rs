@@ -513,7 +513,7 @@ impl Photo {
         let widest = self
             .variants
             .iter()
-            .filter(|v| v.w != DETAIL)
+            .filter(|v| v.w != DETAIL && v.format != "jxl")
             .map(|v| self.fit(v.w).0)
             .max()
             .unwrap_or(0);
@@ -524,7 +524,7 @@ impl Photo {
                 v.w, v.format, v.hash, self.id
             )
         };
-        for format in ["avif", "webp"] {
+        for format in ["jxl", "avif", "webp"] {
             let mut candidates = Vec::new();
             let mut last = 0;
             let mut detail = String::new();
@@ -543,8 +543,16 @@ impl Photo {
                 }
             }
             // Picture selects a format before considering any widths. A
-            // partial AVIF set must not mask the larger WebP candidates.
-            if last == 0 || (format == "avif" && last < widest) {
+            // partial set must not mask larger candidates. Only advertise
+            // JPEG XL alongside a responsive WebP fallback.
+            if last == 0
+                || (format != "webp" && last < widest)
+                || (format == "jxl"
+                    && !self
+                        .variants
+                        .iter()
+                        .any(|v| v.w != DETAIL && v.format == "webp"))
+            {
                 continue;
             }
             // For a source inside the largest box, the last step is the
@@ -553,6 +561,9 @@ impl Photo {
                 && last < self.width
                 && self.fit(2400) == (self.width, self.height)
             {
+                if format == "jxl" {
+                    continue;
+                }
                 detail = format!("{url}?original&{}", self.version_query(path));
                 candidates.push(format!("{detail} {}w", self.width));
             }
@@ -910,6 +921,29 @@ mod responsive_tests {
             }
         }
         Ok(photo)
+    }
+
+    #[test]
+    fn jxl_needs_a_webp_fallback_and_must_reach_the_largest_candidate() -> io::Result<()> {
+        let mut photo = ladder(900, 800, 800)?;
+        let mut copy = photo.variants[0].clone();
+        copy.format = "jxl".into();
+        for width in [400, 800] {
+            copy.w = width;
+            photo.variants.push(copy.clone());
+            let sources = photo.sources("photo.png");
+            assert_eq!(sources[0]["type"], "image/avif");
+            assert_eq!(sources[1]["type"], "image/webp");
+        }
+        copy.w = 1200;
+        photo.variants.push(copy);
+        let sources = photo.sources("photo.png");
+        assert_eq!(sources[0]["type"], "image/jxl");
+        assert_eq!(sources[1]["type"], "image/avif");
+        assert_eq!(sources[2]["type"], "image/webp");
+        photo.variants.retain(|v| v.format == "jxl");
+        assert_eq!(photo.sources("photo.png"), serde_json::json!([]));
+        Ok(())
     }
 
     #[test]
