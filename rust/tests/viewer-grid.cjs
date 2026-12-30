@@ -111,6 +111,7 @@ module.exports = async function viewerGrid(browser, base) {
     await page.goBack();
     await shot.locator('#shot-1').waitFor();
     await dialog.waitFor({ state: 'detached' });
+    await shot.locator('.filmstrip [aria-current]').waitFor();
     assert(await page.evaluate(allowed => window.added.every(url => allowed.includes(url)), allowed));
     assert(requests.length);
     assert.deepEqual(requests.filter(url => url.searchParams.get('w') !== '400' || url.searchParams.has('original')), []);

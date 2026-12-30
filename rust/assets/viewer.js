@@ -842,6 +842,16 @@
     e.preventDefault();
     closeGrid();
   });
+  // Back can change :target without scrolling to a slide that was inert
+  // behind the modal. Restore that destination before following the strip.
+  window.addEventListener('hashchange', () => {
+    if (!overview.open) return;
+    closeGrid(false);
+    const target = document.querySelector(':target') || viewer.querySelector('[autofocus]');
+    const shot = target?.closest('.shot');
+    if (shot) shot.scrollIntoView({ inline: 'start' });
+    target?.focus({ preventScroll: true });
+  }, true);
   grid.addEventListener('click', e => {
     const link = e.target.closest('a');
     if (!link || e.defaultPrevented || e.button || modified(e) || e.shiftKey) return;
