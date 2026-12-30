@@ -22,7 +22,7 @@ use super::{
 use crate::{Config, config::PhotoOrder};
 
 pub(super) const LADDER: [u32; 6] = [400, 800, 1200, 1600, 2000, 2400];
-// A separate WebP for protected zoom, outside the responsive source list.
+// A separate WebP for protected or compatibility zoom, outside the responsive list.
 pub(super) const DETAIL: u32 = 3840;
 const INDEX: &str = "manifest.json";
 
@@ -100,13 +100,14 @@ impl Photo {
         f64::from(self.width) > f64::from(self.height) * 1.1
     }
 
+    pub(super) fn requires_copy(&self, path: &str) -> bool {
+        self.copy_id.is_some() || super::needs_webp(path)
+    }
+
     // Once a portrait hits the height cap several requested widths can
     // describe exactly the same pixels. Encode the first such width only.
     pub(super) fn first_width(&self, w: u32) -> u32 {
         let size = self.fit(w);
-        if self.copy_id.is_none() && size == (self.width, self.height) {
-            return w; // The plain encoder never generates full-size copies.
-        }
         LADDER
             .into_iter()
             .take_while(|&n| n < w)
@@ -620,7 +621,8 @@ impl Photo {
         // Sort by width and put WebP first at a tie.
         let mut slots = BTreeMap::new();
         for variant in &self.variants {
-            let detail = self.copy_id.is_some() && variant.w == DETAIL && variant.format == "webp";
+            let detail =
+                self.requires_copy(path) && variant.w == DETAIL && variant.format == "webp";
             if !detail
                 && (!LADDER.contains(&variant.w)
                     || !matches!(variant.format.as_str(), "webp" | "avif"))
@@ -648,7 +650,9 @@ impl Photo {
         // larger label than the encoder would choose today.
         let mut duplicates = Vec::new();
         for (i, v) in self.variants.iter().enumerate() {
-            if v.stamp.is_none() {
+            // Plain full-size slots can also come from an older manifest.
+            // Only retire duplicate resizes, as before.
+            if v.stamp.is_none() || self.fit(v.w) == (self.width, self.height) {
                 continue;
             }
             let first = self.first_width(v.w);

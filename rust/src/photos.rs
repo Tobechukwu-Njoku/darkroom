@@ -77,6 +77,13 @@ fn parse_process_locale(raw: &str) -> Option<Locale> {
 /// The extensions `server.js`'s `IMAGE_RE` accepts, lowercased.
 const IMAGE_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "avif", "gif"];
 
+// Inputs that must never be used as a browser fallback. Keep this policy
+// independent of whether the owner allows direct access to the source.
+fn needs_webp(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("avif"))
+}
+
 /// Where the photos for a gallery come from. A test supplies a fixed list; the server reads a
 /// folder. Keeping it behind a trait is what lets every configuration test be hermetic — and it
 /// is why [`crate::router`] can be built with no photos at all.

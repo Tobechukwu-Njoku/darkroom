@@ -176,6 +176,11 @@ impl Library {
             "public, max-age=86400"
         };
         let original = param("original").is_some();
+        // The unadorned URL and ?original keep their existing semantics.
+        // A generated compatibility URL must never degrade to source bytes,
+        // even if the requested file disappears after rendering.
+        let display = super::needs_webp(path) && !original && (format.is_some() || hash.is_some());
+        let detail = display && w == DETAIL && format.as_deref() == Some("webp");
         // In protected mode even an explicit original (including zoom),
         // unknown format or out-of-range width can only select a current
         // derivative. Prefer WebP for detail and for undecorated URLs.
@@ -183,20 +188,21 @@ impl Library {
         // width and hash URLs usable after redundant copies are retired.
         let equivalent = published
             .filter(|p| p.copy_id.is_none() && p.width > 0 && LADDER.contains(&w))
+            .filter(|p| p.fit(w) != (p.width, p.height))
             .map(|p| p.first_width(w))
             .filter(|&first| first < w);
         let preferred = variants.iter().filter(|v| {
             !original
-                && v.w != DETAIL
+                && (v.w != DETAIL || detail)
                 && (v.w >= w
                     || (Some(v.w) == equivalent && hash.as_ref().is_none_or(|h| h == &v.hash)))
                 && format.as_ref().is_none_or(|f| f == &v.format)
         });
-        let prefer_copy = self.protected() || (!original && self.copies.id().is_some());
+        let prefer_copy = display || self.protected() || (!original && self.copies.id().is_some());
         let backup = variants
             .iter()
             .rev()
-            .filter(|v| prefer_copy && v.format == "webp" && (original || v.w != DETAIL));
+            .filter(|v| prefer_copy && v.format == "webp" && (original || detail || v.w != DETAIL));
         for variant in preferred.chain(backup) {
             if let Ok(file) = files::source(&self.cache, &variant.file)
                 && let Ok(stamp) = Stamp::read(&file)
@@ -215,7 +221,7 @@ impl Library {
                 });
             }
         }
-        if self.protected() {
+        if display || self.protected() {
             return None;
         }
         Some(Selected {

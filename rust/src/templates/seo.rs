@@ -155,6 +155,9 @@ impl Site<'_> {
             return None;
         }
         let id = photo["photoId"].as_str()?;
+        if let Some(webp) = super::compatibility_source(photo) {
+            return Some(self.public_url.path(text(webp, "detail")));
+        }
         let (file, _) = text(photo, "src").split_once('?')?;
         // A stable photo ID survives a watermark change. Give crawlers a
         // fresh URL when the appearance or protection policy changes.
