@@ -24,6 +24,13 @@ heifer = { version = "1.12.1", default-features = false, features = ["avif", "he
 heifer-av1-dec = "1.11"
 heifer-hevc-dec = "1.12"
 heifer-isobmff = "1.11"
+jxl-oxide = { version = "0.12.6", default-features = false, features = ["moxcms"] }
+# Check dimensions and frame extent before allocating decoder buffers.
+jxl-bitstream = "1.1"
+jxl-color = "0.11"
+jxl-frame = "0.13"
+jxl-grid = "0.6"
+jxl-oxide-common = "1"
 rgb = "0.8"
 rayon = "1"
 image-webp = "0.2.5"
@@ -59,6 +66,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 [dev-dependencies]
 # Generate synthetic HEVC stills for the decoder tests.
 heifer-hevc-enc = "1.12"
+zune-core = "0.5.6"
+zune-jpegxl = { version = "0.5.5", default-features = false, features = ["std"] }
 mailparse = "0.16"
 tokio = { version = "1.54", features = ["io-util"] }
 # WHATWG tree-building parser for the no-script check (tests/no_script.rs); never linked into the server.

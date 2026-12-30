@@ -87,7 +87,7 @@ cancelImport.onclick = () => {
 async function readPhoto(read, name, signal) {
   const file = await read();
   if (signal.aborted || file.name !== name ||
-      (file.type && !heicName(name) && !byId('pictures').accept.split(',').includes(file.type))) return;
+      (file.type && !serverFormat(name) && !byId('pictures').accept.split(',').includes(file.type))) return;
   const image = new Image();
   image.src = URL.createObjectURL(file);
   try {
@@ -111,7 +111,7 @@ async function scanFolder(collect) {
   try {
     await collect((folder, name, read) => {
       // Recognise common source formats without reading them or retaining paths.
-      const type = name.match(/^[^.].*\.(tiff?|bmp|jxl|jp2|jpe|jfif|ps[db]|raw|dng|arw|cr[23w]|nef|nrw|raf|orf|rw2|pef|srw|x3f)$/i);
+      const type = name.match(/^[^.].*\.(tiff?|bmp|jp2|jpe|jfif|ps[db]|raw|dng|arw|cr[23w]|nef|nrw|raf|orf|rw2|pef|srw|x3f)$/i);
       if (type) unsupported.add(type[1].toUpperCase());
       if (!photoName(name) || name.includes('\uFFFD')) return;
       if (++total > 2500) {
@@ -129,7 +129,7 @@ async function scanFolder(collect) {
     let checked = 0;
     let count = 0;
     let uncertain = false;
-    let skippedHeic = false;
+    const skippedFormats = new Set();
     for (const folder of [...groups.keys()].sort(folderOrder)) {
       if (signal.aborted) return;
       let id;
@@ -156,14 +156,14 @@ async function scanFolder(collect) {
           if (photo) album.push(photo);
         } catch (error) {
           // A corrupt or unreadable file need not exclude its neighbours.
-          if (error === heicDecodeError) skippedHeic = true;
+          if (error instanceof PreviewError) skippedFormats.add(error.format);
         }
       }
       if (album.length) found.set(id, { folder, photos: album });
     }
     if (signal.aborted) return;
     const help = (unsupported.size ? ' Unsupported formats skipped: ' + [...unsupported].sort().join(', ') + '.' : '') +
-      (skippedHeic ? ' ' + heicHelp : '') +
+      (skippedFormats.size ? ' ' + previewHelp([...skippedFormats].join(', ')) : '') +
       (uncertain ? ' Some IDs could not be verified. Add their site map links below.' : '');
     if (!found.size) {
       folderStatus.textContent = 'No readable photos directly inside gallery folders. Previews unchanged. Check the file format and browser support.' + help;

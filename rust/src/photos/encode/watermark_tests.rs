@@ -263,6 +263,85 @@ async fn heic_public_protected_and_replaced_grid() -> io::Result<()> {
     compatibility_routes("HEIC", heic_tests::blue_grid()).await
 }
 
+#[tokio::test]
+async fn jxl_public_protected_and_replaced_still() -> io::Result<()> {
+    compatibility_routes("JXL", jxl_tests::private_blue()).await
+}
+
+#[tokio::test]
+async fn jxl_gallery_rejects_misnamed_stills_across_refresh() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "featured");
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    let folder = cfg.photos_dir.join("featured");
+    fs::create_dir_all(&folder)?;
+    let raw = jxl_tests::blue(32, 16);
+    let container = jxl_tests::private_blue();
+    let png = solid(32, 16, [0, 0, 255, 255]);
+    fs::write(folder.join("raw.JXL"), &raw)?;
+    fs::write(folder.join("boxed.jxl"), &container)?;
+    fs::write(folder.join("wrong.png"), &raw)?;
+    fs::write(folder.join("swap.png"), &png)?;
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let page = get(&app, "/featured", StatusCode::OK).await;
+    let page = String::from_utf8_lossy(&page);
+    assert!(page.contains("swap.png"));
+    for hidden in ["wrong.png", "raw.JXL", "boxed.jxl"] {
+        assert!(!page.contains(hidden), "{hidden}");
+    }
+    get(&app, "/images/featured/wrong.png", StatusCode::NOT_FOUND).await;
+    let library = Library::scan(&cfg, None, None)?;
+    for path in ["featured/raw.JXL", "featured/boxed.jxl"] {
+        job(&library, path, 400, "webp").run(&library)?;
+    }
+    fs::write(folder.join("swap.png"), &container)?;
+    fs::write(folder.join("wrong.png"), &png)?;
+    let original_url = "/images/featured/swap.png?original";
+    get(&app, original_url, StatusCode::NOT_FOUND).await;
+    state.refresh(&cfg, content, 2026)?;
+    let page = get(&app, "/featured", StatusCode::OK).await;
+    let page = String::from_utf8_lossy(&page);
+    assert!(!page.contains("swap.png"));
+    assert!(page.contains("wrong.png"));
+    get(&app, original_url, StatusCode::NOT_FOUND).await;
+    for name in ["raw.JXL", "boxed.jxl"] {
+        assert!(page.contains(&format!("{name}?w=400&amp;format=webp&amp;hash=")));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn jxl_about_waits_for_verified_webp() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = "about/portrait.jxl";
+    let mut env = Env::empty();
+    env.set("ABOUT_PHOTO", path);
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    fs::create_dir_all(cfg.photos_dir.join("about"))?;
+    fs::write(cfg.photos_dir.join(path), jxl_tests::private_blue())?;
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let cold = get(&app, "/about", StatusCode::OK).await;
+    assert!(!String::from_utf8_lossy(&cold).contains(path));
+    let library = Library::scan(&cfg, None, None)?;
+    job(&library, path, 400, "webp").run(&library)?;
+    state.refresh(&cfg, content, 2026)?;
+    let hot = get(&app, "/about", StatusCode::OK).await;
+    assert!(String::from_utf8_lossy(&hot).contains("portrait.jxl?w=400&amp;format=webp&amp;hash="));
+    let warm = Library::scan(&cfg, None, None)?;
+    let file = &warm.photos[path].variants[0].file;
+    fs::remove_file(cfg.cache_dir.join(file))?;
+    get(
+        &app,
+        "/images/about/portrait.jxl?w=400&format=webp",
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    Ok(())
+}
+
 async fn check_cold_gallery(app: &Router, path: &str) {
     let home = get(app, "/", StatusCode::OK).await;
     assert!(!String::from_utf8_lossy(&home).contains(path));

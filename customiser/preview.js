@@ -453,15 +453,28 @@ function thumbnail(image, size) {
   return canvas;
 }
 
-const heicName = name => /\.hei[cf]$/i.test(name);
-const heicHelp = 'This browser could not preview the HEIC or HEIF selection. Darkroom can still convert supported stills on the server.';
-const heicDecodeError = new Error(heicHelp);
+function serverFormat(name) {
+  if (/\.hei[cf]$/i.test(name)) return 'HEIC or HEIF';
+  if (/\.jxl$/i.test(name)) return 'JPEG XL';
+}
+
+function previewHelp(format) {
+  return 'This browser could not preview the ' + format + ' selection. Darkroom can still convert supported stills on the server.';
+}
+
+class PreviewError extends Error {
+  constructor(format) {
+    super(previewHelp(format));
+    this.format = format;
+  }
+}
 
 async function decodePhoto(image, file) {
   try {
     await image.decode();
   } catch (error) {
-    throw heicName(file.name) ? heicDecodeError : error;
+    const format = serverFormat(file.name);
+    throw format ? new PreviewError(format) : error;
   }
 }
 
@@ -491,7 +504,7 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
       } else if (files.length > (pngOnly ? 1 : 3)) throw new Error();
       for (const file of files) {
         if (!byId(id).accept.split(',').includes(file.type) &&
-            (pngOnly || !heicName(file.name))) throw new Error();
+            (pngOnly || !serverFormat(file.name))) throw new Error();
         if (pngOnly) await checkPng(file, isWatermark);
         const image = new Image();
         image.src = URL.createObjectURL(file);
@@ -530,8 +543,8 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
         ? 'Choose a visible, still PNG watermark up to 4 MiB and 4096 pixels per side. The previous preview is unchanged.'
         : pngOnly
         ? 'Choose a smaller PNG logo, up to 4 MiB and 4096 pixels per side. A transparent square works well.'
-        : error === heicDecodeError
-        ? heicHelp + ' The previous selection is unchanged.'
+        : error instanceof PreviewError
+        ? error.message + ' The previous selection is unchanged.'
         : organising
         ? 'Choose photos with distinct, visible filenames this browser can open as JPEG, PNG, WebP, AVIF or GIF. The previous selection is unchanged.'
         : 'Choose one to three photos this browser can open as JPEG, PNG, WebP, AVIF or GIF.', true);
