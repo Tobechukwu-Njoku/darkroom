@@ -1,5 +1,5 @@
 // node tests/contact-languages.cjs ORIGIN
-// Loopback only, MULTILINGUAL=true, one synthetic film gallery, no mail settings.
+// Loopback only, MULTILINGUAL=true, at least 19 synthetic photos in film, no mail settings.
 const assert = require('node:assert/strict');
 const { chromium, firefox, webkit } = require('playwright');
 const origin = new URL(process.argv[2]);
@@ -17,6 +17,51 @@ const cases = [
   ['it', 'Inserisci il tuo nome.', 'Inserisci un indirizzo email valido.', 'Inserisci un messaggio.',
     'Questa foto non è disponibile.', 'Il tuo messaggio è in viaggio.'],
 ];
+
+async function checkPartialSelection(page) {
+  const expected = [
+    ['en', 'Some favourites are unavailable.', 'Your message was not sent.'],
+    ['fr', 'Certains favoris sont indisponibles.', 'Votre message n’a pas été envoyé.'],
+    ['es', 'Algunos favoritos no están disponibles.', 'Tu mensaje no se ha enviado.'],
+    ['de', 'Einige Favoriten sind nicht verfügbar.', 'Deine Nachricht wurde nicht gesendet.'],
+    ['it', 'Alcuni preferiti non sono disponibili.', 'Il tuo messaggio non è stato inviato.'],
+  ];
+  for (const [code, warning, unsent] of expected) {
+    const suffix = code === 'en' ? '' : '?lang=' + code;
+    await page.goto(new URL('/film' + suffix, origin).href);
+    const kept = await page.locator('.shot .favourite').evaluateAll(buttons => {
+      const keys = buttons.slice(0, 19).map(button => button.dataset.key);
+      const saved = [...keys, 'missing.photo-' + '0'.repeat(32)];
+      localStorage.setItem('darkroom.favourites.v1', JSON.stringify(saved.map(key => ({ key, label: key }))));
+      return keys;
+    });
+    assert.equal(kept.length, 19);
+    await page.locator('#show-favourites').press('Enter');
+    const dialog = page.locator('#favourites');
+    await dialog.locator('summary').press('Enter');
+    assert.equal(await dialog.locator('[name=favourite]').count(), 20);
+    await dialog.locator('[name=name]').fill('Sam');
+    await dialog.locator('[name=email]').fill('sam@example.org');
+    await dialog.locator('textarea').fill('Print?');
+    await dialog.locator('button[type=submit]').press('Enter');
+    await page.waitForURL(new URL('/contact' + suffix, origin).href);
+
+    const form = page.locator('main form');
+    const alert = form.locator('[role=alert]:focus');
+    await alert.waitFor();
+    assert.equal(await form.getByRole('alert').count(), 1);
+    assert.equal(await form.getByRole('alert', { name: warning }).count(), 1);
+    const lines = alert.locator('li');
+    assert((await lines.first().textContent()).startsWith(warning));
+    assert.equal(await lines.last().textContent(), unsent);
+    const box = await alert.boundingBox();
+    assert(box.y >= 0 && box.y + box.height <= 568, JSON.stringify(box));
+    assert.deepEqual(await form.locator('[name=favourite]').evaluateAll(nodes => nodes.map(n => n.value)), kept);
+    assert.equal(await form.locator('textarea').inputValue(), 'Print?');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.locator(':focus').getAttribute('name'), 'name');
+  }
+}
 
 async function check(browser, javaScriptEnabled) {
   const page = await browser.newPage({
@@ -75,6 +120,7 @@ async function check(browser, javaScriptEnabled) {
     assert.equal(await page.locator('main a').getAttribute('href'), '/' + suffix);
     await inside();
   }
+  if (javaScriptEnabled) await checkPartialSelection(page);
   await page.close();
 }
 

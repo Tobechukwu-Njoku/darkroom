@@ -518,8 +518,12 @@ impl<'a> Site<'a> {
         photos: &[(&String, &PublishedPhoto)],
     ) -> Html {
         let multiple = matches!(fields.selection, Selection::Favourites(_));
+        let partial = !photos.is_empty() && photos.len() < fields.selection.keys().len();
+        // Autofocus can scroll past a long list of previews. Announce a changed
+        // selection in the focused summary, or above the previews when unfocused.
+        let focus_warning = partial && self.multilingual() && error.is_some();
         let preview = (!photos.is_empty()).then(|| html! {
-            @if photos.len() < fields.selection.keys().len() {
+            @if partial && !focus_warning {
                 p.errors role="alert" { (self.lang.partial_favourites) }
             }
             @for (key, photo) in photos {
@@ -534,6 +538,17 @@ impl<'a> Site<'a> {
                 }
             }
         });
+        let summary = error.map(|error| html! {
+            @let [name, email, message] = invalid;
+            ul.errors role="alert" tabindex=[self.multilingual().then_some("-1")] autofocus[self.multilingual()]
+                aria-labelledby=[focus_warning.then_some("selection-warning")] {
+                @if focus_warning { li #selection-warning { (self.lang.partial_favourites) } }
+                @if name { li #name-error { (self.lang.name_error) } }
+                @if email { li #email-error { (self.lang.email_error) } }
+                @if message { li #message-error { (self.lang.message_error) } }
+                @if !name && !email && !message { li { (error) } }
+            }
+        });
         self.page(
             "contact",
             if preview.is_some() { self.lang.enquiry } else { self.lang.contact },
@@ -545,7 +560,7 @@ impl<'a> Site<'a> {
             &html! {
                 div.panel.glass {
                     h1.intro__title { @if preview.is_some() { (self.lang.enquiry) } @else { (self.lang.hello) } }
-                    (self.form(fields, invalid, error, preview))
+                    (self.form(fields, invalid, summary, preview))
                 }
             },
         )
@@ -555,7 +570,7 @@ impl<'a> Site<'a> {
         &self,
         fields: &Fields,
         [name, email, message]: [bool; 3],
-        error: Option<&str>,
+        summary: Option<Html>,
         preview: Option<Html>,
     ) -> Html {
         let missing = !matches!(fields.selection, Selection::None) && preview.is_none();
@@ -576,14 +591,7 @@ impl<'a> Site<'a> {
                 } @else {
                     p { (self.lang.contact_intro) }
                 }
-                @if let Some(error) = error {
-                    ul.errors role="alert" tabindex=[self.multilingual().then_some("-1")] autofocus[self.multilingual()] {
-                        @if name { li #name-error { (self.lang.name_error) } }
-                        @if email { li #email-error { (self.lang.email_error) } }
-                        @if message { li #message-error { (self.lang.message_error) } }
-                        @if !name && !email && !message { li { (error) } }
-                    }
-                }
+                @if let Some(summary) = summary { (summary) }
                 fieldset {
                     label { (self.lang.visitor) input name="name" autocomplete="name" required maxlength="100"
                         value=(fields.name) aria-invalid=[name.then_some("true")] aria-describedby=[name.then_some("name-error")]; }

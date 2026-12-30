@@ -207,7 +207,17 @@ async fn multilingual_failures_share_one_limit_and_keep_json_in_english() {
         assert!(bad.2.contains(&format!("<li>{malformed}</li>")));
         let stale = format!("{ENCODED}&favourite={key}&favourite=absent");
         let partial = post(&site, &path, &stale).await;
-        assert!(partial.2.contains(missing));
+        assert_eq!(partial.2.matches(r#"role="alert""#).count(), 1);
+        let summary = partial
+            .2
+            .split_once(r#"<ul class="errors""#)
+            .expect("error summary")
+            .1
+            .split_once("</ul>")
+            .expect("end of summary")
+            .0;
+        assert!(summary.contains("autofocus") && summary.contains(missing));
+        assert_eq!(partial.2.matches(missing).count(), 1);
         assert!(
             partial
                 .2
@@ -830,7 +840,11 @@ async fn favourites_send_together_or_preserve_the_draft() -> std::io::Result<()>
         reply = post(&site, FORM, &body) => reply,
         _ = listener.accept() => panic!("partially stale selection reached SMTP"),
     };
-    assert!(result.2.contains("Some favourites are unavailable"));
+    assert!(
+        result
+            .2
+            .contains(r#"<p class="errors" role="alert">Some favourites are unavailable"#)
+    );
     assert!(result.2.contains("Print?</textarea>") && result.2.contains("Send with listed photos"));
     assert!(result.2.contains(&first) && !result.2.contains(&second));
     assert_eq!(result.2.matches("name=\"favourite\"").count(), 1);
