@@ -299,6 +299,8 @@ function showCovers() {
   // A pending file selection or import may finish while the dialog is open.
   focal.close();
   captionEditor.close();
+  bulkEditor.close();
+  byId('bulkText').hidden = true;
   covers.replaceChildren();
   if (!activeGallery) {
     byId('currentCover').textContent = orderStatus.textContent = '';
@@ -388,6 +390,7 @@ function showCovers() {
   // Never fold names from focal points into an explicit photo order.
   const listed = new Set(sequence.map(photo => photo.name));
   showMissingText(listed);
+  byId('bulkText').hidden = !listed.size && missingText.hidden;
   const others = Object.keys(activeGallery.focalPoints ?? {}).filter(name => !listed.has(name));
   missing.hidden = !others.length;
   missing.querySelector('.actions').replaceChildren(

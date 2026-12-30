@@ -228,15 +228,21 @@ function previewTile(doc, photo, gallery, open) {
   container.className = 'frame';
   if (open) container.onclick = open;
   const img = doc.createElement('img');
-  img.alt = text?.alt || text?.description || text?.caption || (open && photo.name) || photo.alt;
+  img.alt = text?.alt?.trim() || text?.description?.trim() || text?.caption?.trim() ||
+    (open && photo.name) || photo.alt;
   const layer = doc.createElement('span');
   layer.className = 'watermark';
   layer.hidden = true;
   container.append(img, layer);
   tile.append(container);
-  if (text?.caption) {
+  const credit = !open && text?.copyright?.trim();
+  if (text?.caption || credit) {
     const caption = doc.createElement('figcaption');
-    caption.textContent = text.caption;
+    caption.textContent = text.caption || '';
+    if (credit) {
+      if (text.caption) caption.append(doc.createElement('br'));
+      caption.append('Copyright · ' + credit);
+    }
     tile.append(caption);
   }
   return tile;

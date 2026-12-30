@@ -351,10 +351,10 @@ async fn studio_text_preserves_discovery_links_and_field_precedence() -> std::io
     fs::write(
         config.join("appearance.json"),
         json!({"photoText":[
-            {"gallery":"film","file":"雪 #1.jpg","caption":"Dawn <&>","alt":"Shore \"A\""},
+            {"gallery":"film","file":"雪 #1.jpg","caption":"Dawn <&>","alt":"Shore \"A\"","copyright":"Coast <&>"},
             {"gallery":"Night-Walk","file":"雪 #1.jpg","description":"Blue <sky>"},
             {"gallery":"film","file":"missing.jpg","caption":"PRIVATE"},
-            {"gallery":"film","file":"other.jpg","caption":"","description":""}
+            {"gallery":"film","file":"other.jpg","caption":"","description":"","copyright":""}
         ]})
         .to_string(),
     )?;
@@ -367,8 +367,10 @@ async fn studio_text_preserves_discovery_links_and_field_precedence() -> std::io
     assert!(film.contains(link.split_once('"').expect("photo id").0));
     assert!(film.contains("<figcaption>Dawn &lt;&amp;&gt;</figcaption>"));
     assert!(film.contains(r#"alt="Shore &quot;A&quot;""#));
+    assert_eq!(film.matches("Copyright · Coast &lt;&amp;&gt;").count(), 1);
     assert!(!film.contains("PRIVATE") && !film.contains("Lightroom note"));
     let night = page(&site, "/Night-Walk").await;
+    assert!(!night.contains("Coast"));
     assert!(night.contains(r#"<p tabindex="0">Blue &lt;sky&gt;</p>"#));
     assert!(!night.contains("Dawn") && !night.contains("Embedded"));
 
@@ -411,7 +413,54 @@ async fn studio_text_preserves_discovery_links_and_field_precedence() -> std::io
     let (cfg, content) = startup_at(&env, root).expect("ambiguous");
     let ambiguous = page(&AppState::new(&cfg, content, 2026)?, "/film").await;
     assert!(!ambiguous.contains("Dawn") && !ambiguous.contains("Shore"));
+    assert!(!ambiguous.contains("Coast"));
     assert!(ambiguous.contains("Old<br>Lightroom note") && ambiguous.contains("My alt"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn copyright_requires_an_explicit_credit_and_never_labels_the_photo() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let config = root.join("config");
+    fs::create_dir(&config)?;
+    let dir = root.join("photos/film");
+    fs::create_dir_all(&dir)?;
+    let rights = xmp("<d:rights>PRIVATE rights</d:rights>");
+    let image = [&JPEG[..2], &rights, &JPEG[2..]].concat();
+    fs::write(dir.join("shore.jpg"), &image)?;
+    fs::write(
+        config.join("content.json"),
+        json!({"categories":[{"id":"film","title":"Film","layout":"film","photos":[
+            {"src":"images/film/shore.jpg","w":1,"h":1,"copyright":"PRIVATE key"}
+        ]}]})
+        .to_string(),
+    )?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "film")
+        .set("SHOW_PHOTO_CAPTIONS", "true")
+        .set("SHOW_EXIF", "true");
+    for credit in [None, Some(""), Some("A <Studio>")] {
+        if let Some(value) = credit {
+            fs::write(
+                config.join("appearance.json"),
+                json!({"photoText":[{"gallery":"film","file":"shore.jpg","copyright":value}]})
+                    .to_string(),
+            )?;
+        }
+        let (cfg, content) = startup_at(&env, root).expect("site");
+        let film = page(&AppState::new(&cfg, content, 2026)?, "/film").await;
+        assert!(!film.contains("PRIVATE"));
+        assert!(film.contains(r#"alt="Shore""#));
+        if credit == Some("A <Studio>") {
+            assert!(film.contains(
+                r#"<p tabindex="0"><span class="copyright">Copyright · A &lt;Studio&gt;</span></p>"#
+            ));
+        } else {
+            assert!(!film.contains("Copyright ·"));
+        }
+    }
+    assert_eq!(fs::read(dir.join("shore.jpg"))?, image);
     Ok(())
 }
 
