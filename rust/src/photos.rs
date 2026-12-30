@@ -1,5 +1,4 @@
 //! Photographs shared by the content model, rendered site and legacy routes.
-mod avif;
 mod captions;
 mod colour;
 mod duplicates;
@@ -9,6 +8,7 @@ pub(crate) use encode::Pipeline;
 mod files;
 mod galleries;
 pub(crate) use galleries::discover_galleries;
+mod heif;
 mod inspection;
 mod manifest;
 mod metadata;
@@ -74,14 +74,12 @@ fn parse_process_locale(raw: &str) -> Option<Locale> {
     Some(locale)
 }
 
-/// The extensions `server.js`'s `IMAGE_RE` accepts, lowercased.
-const IMAGE_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "avif", "gif"];
+const IMAGE_EXTENSIONS: [&str; 8] = ["jpg", "jpeg", "png", "webp", "avif", "heic", "heif", "gif"];
 
 // Inputs that must never be used as a browser fallback. Keep this policy
 // independent of whether the owner allows direct access to the source.
 fn needs_webp(path: &str) -> bool {
-    path.rsplit_once('.')
-        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("avif"))
+    heif::Codec::for_path(path).is_some()
 }
 
 /// Where the photos for a gallery come from. A test supplies a fixed list; the server reads a
@@ -247,7 +245,7 @@ mod tests {
     #[test]
     fn only_image_files_count() {
         for name in [
-            "a.jpg", "a.JPEG", "a.png", "a.webp", "a.avif", "a.gif", "a.b.Png",
+            "a.jpg", "a.JPEG", "a.png", "a.webp", "a.avif", "a.HEIC", "a.heif", "a.gif", "a.b.Png",
         ] {
             assert!(is_image(name), "{name}");
         }

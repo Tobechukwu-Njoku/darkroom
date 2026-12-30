@@ -54,7 +54,7 @@ function galleryId(value) {
 
 function photoName(value) {
   return typeof value === 'string' && !value.startsWith('.') &&
-    !/[/\\\p{Cc}\p{Cs}]/u.test(value) && /\.(jpe?g|png|webp|avif|gif)$/i.test(value);
+    !/[/\\\p{Cc}\p{Cs}]/u.test(value) && /\.(jpe?g|png|webp|avif|heic|heif|gif)$/i.test(value);
 }
 
 function notice(message, error = false) {
