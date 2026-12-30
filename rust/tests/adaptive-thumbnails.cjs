@@ -34,7 +34,7 @@ module.exports = async function adaptiveThumbnails(browser, base) {
 
     const phone = await measure(320, 568);
     assert(phone.height <= 48);
-    assert(await strip.evaluate(row => {
+    assert(await strip.locator('.nearby').evaluate(row => {
       row.scrollLeft = row.scrollWidth;
       return row.scrollLeft > 0 && getComputedStyle(row).overflowX === 'auto';
     }));

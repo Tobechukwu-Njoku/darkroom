@@ -72,7 +72,23 @@ module.exports = async function favourites(browser, base, exif, checkIcon) {
     await other.locator('#tile-1 img').evaluate(img => img.decode());
     await other.evaluate(() => { HTMLCanvasElement.prototype.getContext = () => null; });
     await other.locator('#tile-1').tap();
-    assert.equal(await other.locator('.filmstrip .saved-thumbnail').textContent(), '1');
+    async function checkNumber(selector) {
+      const link = other.locator(selector + ' .saved-thumbnail');
+      assert.equal(await link.textContent(), '1');
+      assert(await link.evaluate(a => {
+        const heart = getComputedStyle(a, '::after');
+        const box = a.getBoundingClientRect();
+        const bottom = box.top + a.clientTop + parseFloat(heart.top) + parseFloat(heart.height);
+        const range = document.createRange();
+        range.selectNodeContents(a.firstChild);
+        const text = range.getBoundingClientRect();
+        return box.width >= 44 && box.height >= 44 && text.top >= bottom && text.bottom <= box.bottom;
+      }), selector + ' number must clear the heart');
+    }
+    await checkNumber('.filmstrip');
+    await other.locator('.show-grid').tap();
+    await checkNumber('.photo-grid');
+    await other.keyboard.press('Escape');
     const saved = await other.evaluate(() => {
       const value = localStorage.getItem('darkroom.favourites.v1');
       localStorage.removeItem('darkroom.favourites.v1');

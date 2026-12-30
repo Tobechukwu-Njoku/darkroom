@@ -15,7 +15,12 @@ use lettre::Address;
 use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 
-use crate::{AppState, Config, config::is_email, jsenv::js_trim, language::Language};
+use crate::{
+    AppState, Config,
+    config::is_email,
+    jsenv::js_trim,
+    language::{ENGLISH, Language},
+};
 use limit::Limiter;
 pub(crate) use limit::Proxies;
 use mail::Mailer;
@@ -53,24 +58,16 @@ enum Failure {
 }
 
 impl Failure {
-    fn detail(self) -> (StatusCode, &'static str) {
+    fn detail(self, lang: &Language) -> (StatusCode, &'static str) {
         match self {
+            // Only the JSON API displays these two messages. Forms use per-field errors.
             Self::Method => (StatusCode::METHOD_NOT_ALLOWED, "Method not allowed"),
-            Self::BadRequest => (StatusCode::BAD_REQUEST, "Bad request"),
-            Self::MissingPhoto => (StatusCode::BAD_REQUEST, "Your message was not sent."),
             Self::Invalid(_) => (StatusCode::BAD_REQUEST, "Please fill in every field."),
-            Self::Limited => (
-                StatusCode::TOO_MANY_REQUESTS,
-                "Too many messages. Please try again later.",
-            ),
-            Self::Unavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Messages can't be sent right now. Please try again later.",
-            ),
-            Self::Delivery => (
-                StatusCode::BAD_GATEWAY,
-                "Your message could not be sent. Please try again later.",
-            ),
+            Self::BadRequest => (StatusCode::BAD_REQUEST, lang.bad_request),
+            Self::MissingPhoto => (StatusCode::BAD_REQUEST, lang.not_sent),
+            Self::Limited => (StatusCode::TOO_MANY_REQUESTS, lang.limited),
+            Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, lang.unavailable),
+            Self::Delivery => (StatusCode::BAD_GATEWAY, lang.delivery_error),
         }
     }
 }
@@ -363,7 +360,7 @@ pub(crate) async fn handle(
         let (status, body) = match result {
             Ok(()) => (StatusCode::OK, json!({"ok": true})),
             Err(error) => {
-                let (status, message) = error.detail();
+                let (status, message) = error.detail(ENGLISH);
                 (status, json!({"error": message}))
             }
         };
@@ -379,7 +376,7 @@ pub(crate) async fn handle(
         } else {
             [false; 3]
         };
-        let message = Some(error.detail().1);
+        let message = Some(error.detail(lang).1);
         Html(state.contact_form(lang, &fields, invalid, message).await).into_response()
     } else {
         Redirect::to(&lang.url("/thanks")).into_response()

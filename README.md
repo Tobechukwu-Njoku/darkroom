@@ -252,14 +252,17 @@ service is used. If you cache HTML at a proxy, keep the query string in the
 cache key. Enabling this builds five versions of each page and uses more
 memory. The XML sitemap keeps the default links.
 
-This translates navigation, page headings, form labels and common controls.
+The language choice covers navigation, page headings, common controls and
+the contact form. Field errors, unavailable photo notices, delivery failures
+and the thank-you page use the selected language even without JavaScript.
+Choose a language before typing a message. Switching loads a new page and
+keeps a single photo enquiry, but discards form drafts and does not carry a
+list of favourites in the address.
+
 Gallery titles, biographies, captions and other supplied text stay as written.
 The favourites list and its photo links use the current page language.
 Other viewer controls, thumbnail announcements, generated descriptions and
-contact messages still use English. Links in mail open in English.
-Choose a language before typing a message. Switching
-loads a new page and keeps a single photo enquiry, but discards form drafts
-and does not carry a list of favourites in the address.
+notification emails still use English. Links in mail open in English.
 
 ### Add a gallery introduction
 
@@ -1264,9 +1267,14 @@ messages per 15 minutes. Keep implicit TLS enabled. Use `SMTP_SECURE=false` only
 isolated test server because it sends credentials and messages over plain TCP.
 
 Darkroom accepts a native form at `/contact`. A successful submission redirects
-to `/thanks`. Errors appear with the submitted values on the contact page. JSON clients
-can still post `name`, `email` and `message` to `/api/contact`. Both paths share a sliding
-limit per IP address. Valid attempts count even if delivery fails or the limit is reached.
+to `/thanks`. With `MULTILINGUAL=true`, the server shows validation errors in
+the selected language instead of browser prompts. It keeps the draft and
+available photos on the form. Only the language travels to the thank-you
+page, for example `/thanks?lang=it`.
+
+JSON clients can still post `name`, `email` and `message` to `/api/contact`.
+API errors stay in English. Both paths share a sliding limit per IP address
+across all languages. Valid attempts count even if delivery fails or the limit is reached.
 At 4,096 active addresses, new addresses must wait until a slot expires.
 
 ## Upgrading from Node
@@ -1377,9 +1385,16 @@ Tab to the thumbnails, then use Left and Right to move between them and
 Enter to open one. Escape returns focus to the button and hides the strip.
 Press Enter or Space on **Show thumbnails** to focus the current thumbnail.
 
-The strip reuses photos already in the browser or loads small published
-copies with the same watermark settings. A number keeps the link usable
-when no preview is available.
+Choose **Show all photos** beside the strip to open a scrollable grid of
+the whole gallery. It opens on the current photo and pauses any slideshow.
+Scroll and tap a photo, or use the arrow keys and press Enter. Home and
+End jump to the first and last photos. **Back to photo** or Escape closes
+the grid and returns focus to **Show all photos**.
+
+The strip and grid reuse photos already in the browser or load small
+published copies with the same watermark settings. The grid loads previews
+as they come into view. A number keeps the link usable when no preview
+is available.
 
 ### Play a slideshow
 
