@@ -299,9 +299,22 @@ By default Darkroom serves originals immediately and prepares smaller JPEG, PNG 
 photos in the background as WebP and then AVIF. Requested widths are 400, 800, 1200,
 1600, 2000 and 2400 px with a 2400 px height limit and no enlargement. GIF, AVIF,
 inputs above 128 MiB or 100 megapixels and failed decodes keep their originals.
-Darkroom converts supported RGB profiles to sRGB before resizing. If a detected
-profile is unsupported, Darkroom keeps the original. Tiles and the viewer can also
-use the original for detail between sizes. Only derivatives have metadata stripped.
+Tiles and the viewer can also use the original for detail between sizes.
+Only derivatives have metadata stripped.
+
+Display copies use **8-bit SDR sRGB**. Darkroom converts supported RGB ICC profiles
+(including Display P3 and Adobe RGB) before resizing or watermarking. For 16-bit
+RGB and RGBA PNGs it converts at 16 bits per channel before rounding to 8 bits.
+Alpha stays separate from the colour transform. Colours outside sRGB can clip.
+For PNGs without an ICC profile, Darkroom also recognises full-range RGB cICP
+declarations for sRGB, linear sRGB and Display P3. Untagged photos are treated
+as sRGB. Gamma and chromaticity chunks alone do not select a colour space.
+
+Darkroom does not tone-map HDR. Unsupported PNG cICP signals such as PQ and
+HLG, or an unsupported or unreadable detected ICC profile, prevent display
+copies. The original remains available by default. With original protection
+enabled the photo stays unavailable until a usable copy exists.
+On upgrade, Darkroom regenerates affected copies without changing photo links.
 
 Give each site a separate, writable, persistent `CACHE_DIR` outside `PHOTOS_DIR`.
 Darkroom resumes from `manifest.json`. When several widths fit a tall photo to
