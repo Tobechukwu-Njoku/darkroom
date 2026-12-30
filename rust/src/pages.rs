@@ -19,6 +19,7 @@ use crate::{
     appearance::Appearance,
     config::PublicUrl,
     content, favicon,
+    language::{ENGLISH, Language},
     photos::{self, Library},
     placeholders,
     representation::Resource,
@@ -77,7 +78,7 @@ impl Pages {
             .map(|(at, tag)| at + tag.len())
             .collect();
         for (key, photo) in photos {
-            let path = format!("/photo/{key}");
+            let path = site.lang.url(&format!("/photo/{key}"));
             if let Some(tags) = site.photo_preview(photo, &path) {
                 let page =
                     gallery.with_preview(start..end, tags.into_string().into(), shots[photo.index]);
@@ -102,6 +103,53 @@ impl Pages {
             .then_some(entry)
     }
 
+    fn render_html(
+        site: &Site<'_>,
+        previous: Option<&Self>,
+        routes: &mut HashMap<String, Resource>,
+        published: &mut PhotoIndex,
+    ) -> io::Result<()> {
+        let page = |path: &str, html: maud::Html| {
+            let cached = previous.and_then(|old| old.routes.get(path));
+            Resource::refresh_text(cached, HTML, "no-cache", html.into_string().into())
+        };
+        let lang = site.lang;
+        for (index, category) in site.galleries.iter().enumerate() {
+            let id = category["id"].as_str().expect("validated gallery");
+            let path = lang.url(id);
+            let mut entries = PhotoIndex::new();
+            let mut resource = page(&path, site.gallery(index, category, &mut entries))?;
+            resource.csp = crate::templates::has_viewer(category).then_some(&GALLERY_CSP);
+            if site.public_url.configured() {
+                Self::share_routes(site, &resource, &entries, routes);
+            }
+            // Mail and enquiry validation share one language-independent index.
+            if lang.code == ENGLISH.code {
+                published.extend(entries);
+            }
+            if index == 0 {
+                let home = if site.covers_home {
+                    page(&lang.url("/"), site.home())?
+                } else {
+                    resource.clone()
+                };
+                routes.insert(lang.url("/index.html"), home.clone());
+                routes.insert(lang.url("/"), home);
+            }
+            routes.insert(path, resource);
+        }
+        for (path, html) in [
+            ("/about", site.about()),
+            ("/contact", site.contact()),
+            ("/thanks", site.thanks()),
+            ("/sitemap", site.sitemap()),
+        ] {
+            let path = lang.url(path);
+            routes.insert(path.clone(), page(&path, html)?);
+        }
+        Ok(())
+    }
+
     fn render(
         content: Content,
         appearance: Appearance,
@@ -115,45 +163,16 @@ impl Pages {
         let cached = |path: &str| previous.and_then(|old| old.routes.get(path));
         let old_listings = previous.map(|old| (old.photos.as_ref(), &old.routes));
         photos.listings(&mut routes, old_listings)?;
-        let site = Site::new(&content.model, year, &public_url, &appearance);
-        let page = |path: &str, html: maud::Html| {
-            Resource::refresh_text(cached(path), HTML, "no-cache", html.into_string().into())
-        };
         let mut published = PhotoIndex::new();
-        for (index, category) in site.galleries.iter().enumerate() {
-            let id = category["id"].as_str().expect("validated gallery");
-            let path = format!("/{id}");
-            let mut entries = PhotoIndex::new();
-            let mut resource = page(&path, site.gallery(index, category, &mut entries))?;
-            // Shared photos and gallery aliases clone this resource and its policy.
-            resource.csp = crate::templates::has_viewer(category).then_some(&GALLERY_CSP);
-            if public_url.configured() {
-                Self::share_routes(&site, &resource, &entries, &mut routes);
-            }
-            published.extend(entries);
-            if index == 0 {
-                let home = if site.covers_home {
-                    page("/", site.home())?
-                } else {
-                    resource.clone()
-                };
-                routes.insert("/index.html".into(), home.clone());
-                routes.insert("/".into(), home);
-            }
-            routes.insert(path, resource);
-        }
-        for (path, html) in [
-            ("/about", site.about()),
-            ("/contact", site.contact()),
-            ("/thanks", site.thanks()),
-            ("/sitemap", site.sitemap()),
-        ] {
-            routes.insert(path.into(), page(path, html)?);
+        let site = || Site::new(&content.model, year, &public_url, &appearance);
+        for language in Language::available(&content.model) {
+            let localized = site().in_language(language);
+            Self::render_html(&localized, previous, &mut routes, &mut published)?;
         }
         if public_url.configured() {
             let robots = format!("Sitemap: {}\n", public_url.path("sitemap.xml"));
             for (path, mime, body) in [
-                ("/sitemap.xml", XML, site.sitemap_xml()),
+                ("/sitemap.xml", XML, site().sitemap_xml()),
                 ("/robots.txt", PLAIN, robots),
             ] {
                 routes.insert(
@@ -286,6 +305,7 @@ impl AppState {
 
     pub(crate) async fn contact_form(
         &self,
+        lang: &'static Language,
         fields: &crate::contact::Fields,
         invalid: [bool; 3],
         message: Option<&str>,
@@ -303,6 +323,7 @@ impl AppState {
             &pages.public_url,
             &pages.appearance,
         )
+        .in_language(lang)
         .contact_form(fields, invalid, message, &photos)
         .into_string()
     }
@@ -334,6 +355,7 @@ impl AppState {
         content.model["mobilePanorama"] = cfg.mobile_panorama.into();
         content.model["smartLayouts"] = (cfg.smart_layouts && !content.authored_categories).into();
         content.model["homeCovers"] = cfg.home_covers.into();
+        content.model["multilingual"] = cfg.multilingual.into();
         photos.populate(
             &mut content.model,
             &content.folders,
@@ -520,12 +542,17 @@ static GALLERY_CSP: LazyLock<HeaderValue> = LazyLock::new(|| {
 pub(crate) async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
     let api = request.uri().path() == "/api/contact";
     let form = request.uri().path() == "/contact";
+    let lang = if form {
+        Language::select(&state.pages.load().model, request.uri().query())
+    } else {
+        ENGLISH
+    };
     let mut response = if api || (form && request.method() == Method::POST) {
-        crate::contact::handle(&state, request, api).await
+        crate::contact::handle(&state, request, api, lang).await
     } else if form
         && matches!(*request.method(), Method::GET | Method::HEAD)
         && let Some(response) =
-            crate::contact::enquiry(&state, request.uri(), request.method()).await
+            crate::contact::enquiry(&state, request.uri(), request.method(), lang).await
     {
         response
     } else {
@@ -557,7 +584,20 @@ async fn serve_static(state: &AppState, request: Request) -> Response {
     let listing = image
         .as_deref()
         .map(|path| format!("/images/{}", photos::encoded(path)));
-    let resource = pages.routes.get(listing.as_deref().unwrap_or(path));
+    let resource = pages
+        .routes
+        .get(listing.as_deref().unwrap_or(path))
+        .map(|resource| {
+            if listing.is_some() {
+                return resource;
+            }
+            let lang = Language::select(&pages.model, request.uri.query());
+            if lang.code == ENGLISH.code {
+                resource
+            } else {
+                pages.routes.get(&lang.url(path)).unwrap_or(resource)
+            }
+        });
     let respond = |resource: &Resource, status| resource.respond(&request.headers, status, head);
     let missing = || respond(&pages.missing, StatusCode::NOT_FOUND);
     if !read

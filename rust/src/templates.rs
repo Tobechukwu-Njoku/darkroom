@@ -11,6 +11,7 @@ use crate::{
     appearance::{Appearance, Palette},
     config::{PublicUrl, social_url},
     contact::{Fields, MAX_FAVOURITES, MAX_KEY, Selection},
+    language::{ENGLISH, LANGUAGES, Language},
     pages::tile_path,
     placeholders,
 };
@@ -166,7 +167,8 @@ fn original(data: &Value, key: &str) -> String {
 
 pub(crate) struct Site<'a> {
     model: &'a Value,
-    public_url: &'a PublicUrl,
+    pub public_url: &'a PublicUrl,
+    pub lang: &'static Language,
     pub galleries: Vec<&'a Value>,
     pub covers_home: bool,
     year: i32,
@@ -198,11 +200,34 @@ impl<'a> Site<'a> {
         Self {
             model,
             public_url,
+            lang: ENGLISH,
             covers_home: model["homeCovers"] == true && galleries.len() > 1,
             galleries,
             year,
             appearance,
             css: Html::from_already_escaped(appearance.stylesheet()),
+        }
+    }
+
+    pub fn in_language(mut self, language: &'static Language) -> Self {
+        self.lang = language;
+        self
+    }
+
+    fn multilingual(&self) -> bool {
+        self.model["multilingual"] == true
+    }
+
+    fn languages(&self, path: &str) -> Html {
+        html! {
+            nav.languages aria-label=(self.lang.switch_label) {
+                @for language in &LANGUAGES {
+                    a lang=(language.code) hreflang=(language.code) href=(language.url(path))
+                        aria-current=[(language.code == self.lang.code).then_some("page")] {
+                        (language.name)
+                    }
+                }
+            }
         }
     }
 
@@ -213,7 +238,7 @@ impl<'a> Site<'a> {
                     @if panels && matches!(id,"contact"|"about") && id != active {
                         button.nav__link type="button" popovertarget={"panel-" (id)} { (title) }
                     } @else {
-                        a.nav__link href={"/" (id)} aria-current=[(id == active).then_some("page")] { (title) }
+                        a.nav__link href=(self.lang.url(id)) aria-current=[(id == active).then_some("page")] { (title) }
                     }
                 }
             }
@@ -221,8 +246,8 @@ impl<'a> Site<'a> {
         html! {
             ul.nav__list {
                 @for category in &self.galleries { (link(text(category, "id"), text(category, "title"))) }
-                (link("about", "About"))
-                (link("contact", "Contact"))
+                (link("about", self.lang.about))
+                (link("contact", self.lang.contact))
             }
         }
     }
@@ -243,7 +268,14 @@ impl<'a> Site<'a> {
         self.appearance.palette(tint)
     }
 
-    fn page(&self, id: &str, title: &str, gallery: Option<(&Value, Html)>, body: &Html) -> Html {
+    fn page(
+        &self,
+        id: &str,
+        title: &str,
+        gallery: Option<(&Value, Html)>,
+        enquiry: Option<&str>,
+        body: &Html,
+    ) -> Html {
         let name = text(self.model, "name");
         let category = gallery.as_ref().map(|(data, _)| *data);
         let is_gallery = category.is_some();
@@ -254,7 +286,7 @@ impl<'a> Site<'a> {
         let describe = seo::meta_text(&description);
         html! {
             (DOCTYPE)
-            html lang="en" {
+            html lang=(self.lang.code) {
                 head {
                     meta charset="utf-8";
                     meta name="viewport" content="width=device-width, initial-scale=1";
@@ -276,40 +308,52 @@ impl<'a> Site<'a> {
                         link rel="preload" href=(font.path()) as="font" type="font/woff2" crossorigin;
                     }
                     @if let Some((_, hints)) = gallery { (hints) }
-                    style { (&self.css) (Html::from_already_escaped(palette.css)) }
+                    style {
+                        (&self.css) (Html::from_already_escaped(palette.css))
+                        @if self.multilingual() {
+                            (Html::from_already_escaped_const(include_str!("../assets/languages.css")))
+                        }
+                    }
                     script type="speculationrules" { (Html::from_already_escaped_const(RULES)) }
                 }
                 body {
-                    a.skip href="#page" { "Skip to content" }
+                    a.skip href="#page" { (self.lang.skip) }
                     div.ambient aria-hidden="true" {
                         span.blob.blob--1 {} span.blob.blob--2 {} span.blob.blob--3 {}
+                    }
+                    @if self.multilingual() {
+                        @if let Some(key) = enquiry {
+                            (self.languages(&format!("/contact?photo={key}")))
+                        } @else {
+                            (self.languages(id))
+                        }
                     }
                     (self.header(id, viewer))
                     @if id!="about" {
                         // Keep focus inside the popover on backdrop presses in WebKit.
-                        aside #panel-about popover tabindex="-1" aria-label="About" {
+                        aside #panel-about popover tabindex="-1" aria-label=(self.lang.about) {
                             label.backdrop for="close-about" aria-hidden="true" {}
                             div.panel.glass {
-                                (dismiss("panel-about","Close About"))
-                                h2.intro__title { "About" }
+                                (dismiss("panel-about",self.lang.close_about))
+                                h2.intro__title { (self.lang.about) }
                                 (self.profile())
                             }
                         }
                     }
                     @if id!="contact" {
-                        div #panel-contact popover tabindex="-1" role="dialog" aria-label="Contact" {
+                        div #panel-contact popover tabindex="-1" role="dialog" aria-label=(self.lang.contact) {
                             label.backdrop for="close-contact" aria-hidden="true" {}
                             div.panel.glass {
-                                (dismiss("panel-contact","Close contact form"))
-                                h2.intro__title { "Say hello" }
-                                (Self::form(&Fields::default(), [false; 3], None, None))
-                                a href="/contact" { "Contact page" }
+                                (dismiss("panel-contact",self.lang.close_contact))
+                                h2.intro__title { (self.lang.hello) }
+                                (self.form(&Fields::default(), [false; 3], None, None))
+                                a href=(self.lang.url("/contact")) { (self.lang.contact_page) }
                             }
                         }
                     }
                     // A closed details after the viewer intercepts Chromium's
                     // Tab wrap after ArrowLeft, even with scripting off.
-                    @if viewer { (Self::favourites()) }
+                    @if viewer { (self.favourites()) }
                     main.page #page tabindex="-1" itemscope[is_gallery]
                         itemtype=[is_gallery.then_some("https://schema.org/ImageGallery")] {
                         @if is_gallery {
@@ -321,8 +365,8 @@ impl<'a> Site<'a> {
                     }
                     footer.site-footer {
                         span { "© " (self.year) " " (name) }
-                        a href="/sitemap" { "Site map" }
-                        span { "All photographs, all rights reserved" }
+                        a href=(self.lang.url("/sitemap")) { (self.lang.sitemap) }
+                        span { (self.lang.rights) }
                     }
                     @if viewer {
                         script { (Html::from_already_escaped_const(include_str!("../assets/favourites.js"))) }
@@ -338,17 +382,17 @@ impl<'a> Site<'a> {
         html! {
             header.site-header {
                 div.site-header__glass.glass {
-                    a.brand href="/" aria-current=[(id == "/").then_some("page")] {
+                    a.brand href=(self.lang.url("/")) aria-current=[(id == "/").then_some("page")] {
                         @if let Some(logo) = &self.appearance.logo {
                             img.brand__logo src=(&logo.path) alt="";
                         }
                         span.brand__name { (name) }
                         @if !slogan.is_empty() { span.brand__slogan { (slogan) } }
                     }
-                    @if viewer { (Self::favourites_button()) }
-                    nav aria-label="Galleries" {
+                    @if viewer { (self.favourites_button()) }
+                    nav aria-label=(self.lang.galleries) {
                         (self.links(id,true))
-                        button.menu type="button" popovertarget="menu" aria-label="Open navigation" {
+                        button.menu type="button" popovertarget="menu" aria-label=(self.lang.open_nav) {
                             svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"
                                 stroke="currentColor" stroke-width="2" stroke-linecap="round" {
                                 path d="M2 4H18M2 10H18M2 16H18" {}
@@ -357,7 +401,7 @@ impl<'a> Site<'a> {
                         div #menu popover tabindex="-1" {
                             label.backdrop for="close-menu" aria-hidden="true" {}
                             div.glass {
-                                (dismiss("menu","Close navigation"))
+                                (dismiss("menu",self.lang.close_nav))
                                 // Nested popovers can lose the invoking link on Escape.
                                 (self.links(id,false))
                             }
@@ -368,29 +412,29 @@ impl<'a> Site<'a> {
         }
     }
 
-    fn favourites_button() -> Html {
+    fn favourites_button(&self) -> Html {
         html! {
             button #show-favourites hidden type="button" aria-haspopup="dialog" {
                 (heart())
-                span { "Favourites" }
+                span { (self.lang.favourites) }
                 span.count {}
             }
         }
     }
 
-    fn favourites() -> Html {
+    fn favourites(&self) -> Html {
         html! {
             dialog.panel.glass #favourites aria-labelledby="favourites-title"
                 data-limit=(MAX_FAVOURITES) data-key-limit=(MAX_KEY) {
-                button.close type="button" aria-label="Close favourites" autofocus {}
-                h2 #favourites-title { "Favourites" }
+                button.close type="button" aria-label=(self.lang.close_favourites) autofocus {}
+                h2 #favourites-title { (self.lang.favourites) }
                 p role="status" {}
                 ol {}
-                button.clear type="button" { "Clear all" }
+                button.clear type="button" { (self.lang.clear) }
                 details {
-                    summary { "Enquire about favourites" }
-                    (Self::form(&Fields::default(), [false; 3], None, Some(html! {
-                        p { "Send all the photos listed above with one message." }
+                    summary { (self.lang.ask) }
+                    (self.form(&Fields::default(), [false; 3], None, Some(html! {
+                        p lang=[self.lang.fallback()] { "Send all the photos listed above with one message." }
                     })))
                 }
             }
@@ -406,6 +450,7 @@ impl<'a> Site<'a> {
             text(category, "id"),
             title,
             Some((category, preload)),
+            None,
             &html! {
                 header.intro {
                     div.intro__index { (format!("{:02} / {:02}", index + 1, self.galleries.len())) }
@@ -413,7 +458,7 @@ impl<'a> Site<'a> {
                     @if !tagline.is_empty() { p.intro__tagline { "“" (tagline) "”" } }
                     @if !introduction.is_empty() { p.intro__description { (introduction) } }
                     @if self.model["homeCovers"] == true && !has_viewer(category) {
-                        p { "No photos yet" }
+                        p { (self.lang.empty) }
                     }
                 }
                 (gallery)
@@ -424,10 +469,11 @@ impl<'a> Site<'a> {
     pub fn about(&self) -> Html {
         self.page(
             "about",
-            "About",
+            self.lang.about,
+            None,
             None,
             &html! {
-                article.panel.glass { h1.intro__title { "About" } (self.profile()) }
+                article.panel.glass { h1.intro__title { (self.lang.about) } (self.profile()) }
             },
         )
     }
@@ -443,7 +489,7 @@ impl<'a> Site<'a> {
             .peekable();
         html! {
             (picture(about, "160px", &html! {
-            img.portrait loading="lazy" src=(original(about, "photo")) alt="Portrait of the photographer"
+            img.portrait loading="lazy" src=(original(about, "photo")) alt=(self.lang.portrait)
                 style=[about["h"].as_u64().map(|_| "height:auto")] width=[about["w"].as_u64()] height=[about["h"].as_u64()];
             }))
             h2 { (text(self.model, "name")) }
@@ -456,7 +502,7 @@ impl<'a> Site<'a> {
                     }
                 }
             }
-            a href="/contact" { "Contact me" }
+            a href=(self.lang.url("/contact")) { (self.lang.contact_me) }
         }
     }
 
@@ -474,7 +520,7 @@ impl<'a> Site<'a> {
         let multiple = matches!(fields.selection, Selection::Favourites(_));
         let preview = (!photos.is_empty()).then(|| html! {
             @if photos.len() < fields.selection.keys().len() {
-                p.errors role="alert" {
+                p.errors role="alert" lang=[self.lang.fallback()] {
                     "Some favourites are unavailable. Review the remaining photos before sending again."
                 }
             }
@@ -482,28 +528,33 @@ impl<'a> Site<'a> {
                 @let gallery = self.galleries[photo.gallery];
                 @let data = &gallery["photos"][photo.index];
                 input type="hidden" name=(if multiple { "favourite" } else { "photo" }) value=(key);
-                a.enquiry href=(&photo.link) {
+                a.enquiry href=(self.lang.url(&photo.link)) {
                     (picture(data, "80px", &html! {
                         img src=(original(data, "src")) alt=(if data["contextualAlt"] == true { "" } else { text(data, "alt") });
                     }))
-                    span { (text(gallery, "title")) " · Photo " (photo.index + 1) }
+                    span { (text(gallery, "title")) " · " (self.lang.photo) " " (photo.index + 1) }
                 }
             }
         });
         self.page(
             "contact",
-            if preview.is_some() { "Photo enquiry" } else { "Contact" },
+            if preview.is_some() { self.lang.enquiry } else { self.lang.contact },
             None,
+            match photos {
+                [(key, _)] if !multiple => Some(key),
+                _ => None,
+            },
             &html! {
                 div.panel.glass {
-                    h1.intro__title { @if preview.is_some() { "Photo enquiry" } @else { "Say hello" } }
-                    (Self::form(fields, invalid, error, preview))
+                    h1.intro__title { @if preview.is_some() { (self.lang.enquiry) } @else { (self.lang.hello) } }
+                    (self.form(fields, invalid, error, preview))
                 }
             },
         )
     }
 
     fn form(
+        &self,
         fields: &Fields,
         [name, email, message]: [bool; 3],
         error: Option<&str>,
@@ -511,11 +562,11 @@ impl<'a> Site<'a> {
     ) -> Html {
         let missing = !matches!(fields.selection, Selection::None) && preview.is_none();
         html! {
-            form action="/contact" method="post" {
+            form action=(self.lang.url("/contact")) method="post" {
                 @if let Some(preview) = preview {
                     (preview)
                 } @else if missing {
-                    p.errors role="alert" {
+                    p.errors role="alert" lang=[self.lang.fallback()] {
                         @if matches!(fields.selection, Selection::Favourites(_)) {
                             "These favourites are unavailable."
                         } @else {
@@ -524,10 +575,10 @@ impl<'a> Site<'a> {
                         " You can still send a general message."
                     }
                 } @else {
-                    p { "Prints, commissions, collaborations, or just a kind word." }
+                    p lang=[self.lang.fallback()] { "Prints, commissions, collaborations, or just a kind word." }
                 }
                 @if let Some(error) = error {
-                    ul.errors role="alert" {
+                    ul.errors role="alert" lang=[self.lang.fallback()] {
                         @if name { li #name-error { "Enter your name." } }
                         @if email { li #email-error { "Enter a valid email address." } }
                         @if message { li #message-error { "Enter a message." } }
@@ -535,11 +586,11 @@ impl<'a> Site<'a> {
                     }
                 }
                 fieldset {
-                    label { "Name" input name="name" autocomplete="name" required maxlength="100"
+                    label { (self.lang.visitor) input name="name" autocomplete="name" required maxlength="100"
                         value=(fields.name) aria-invalid=[name.then_some("true")] aria-describedby=[name.then_some("name-error")]; }
-                    label { "Email" input type="email" name="email" autocomplete="email" required maxlength="200"
+                    label { (self.lang.email) input type="email" name="email" autocomplete="email" required maxlength="200"
                         value=(fields.email) aria-invalid=[email.then_some("true")] aria-describedby=[email.then_some("email-error")]; }
-                    label { "Message" textarea name="message" rows="4" required maxlength="5000"
+                    label { (self.lang.message) textarea name="message" rows="4" required maxlength="5000"
                         aria-invalid=[message.then_some("true")] aria-describedby=[message.then_some("message-error")] {
                         // HTML drops a leading newline immediately after the opening tag.
                         @if fields.message.starts_with(['\r', '\n']) { "\n" }
@@ -547,11 +598,11 @@ impl<'a> Site<'a> {
                     } }
                     input hidden name="company" tabindex="-1" autocomplete="off" aria-hidden="true";
                     button type="submit" {
-                        @if missing { "Send without photo" }
+                        @if missing { (self.lang.without_photo) }
                         @else if matches!(fields.selection, Selection::Favourites(_)) {
-                            "Send with listed photos"
+                            (self.lang.with_photos)
                         }
-                        @else { "Send" }
+                        @else { (self.lang.send) }
                     }
                 }
             }
@@ -561,13 +612,14 @@ impl<'a> Site<'a> {
     pub fn thanks(&self) -> Html {
         self.page(
             "thanks",
-            "Thank you",
+            self.lang.thanks,
+            None,
             None,
             &html! {
                 article.panel.glass {
-                    h1.intro__title { "Thank you" }
-                    p { "Your message is on its way. I’ll get back to you soon." }
-                    a href="/" { "Back to the photographs" }
+                    h1.intro__title { (self.lang.thanks) }
+                    p lang=[self.lang.fallback()] { "Your message is on its way. I’ll get back to you soon." }
+                    a href=(self.lang.url("/")) { (self.lang.back) }
                 }
             },
         )
@@ -586,17 +638,17 @@ impl<'a> Site<'a> {
                     @let id = text(category, "id");
                     @let title = text(category, "title").trim();
                     li {
-                        a.cover href={"/" (id)} {
+                        a.cover href=(self.lang.url(id)) {
                             @if let Some(photo) = self.cover(category) {
                                 (picture(photo, sizes, &html! {
                                     img loading="lazy" decoding="async" src=(original(photo, "src"))
                                         alt="" width=(photo["w"]) height=(photo["h"]) style=[photo["cropStyle"].as_str()];
                                 }))
                                 @if self.model["markPlaceholders"] == true && photo["placeholder"] == true {
-                                    span.ph__tag { "Placeholder" }
+                                    span.ph__tag { (self.lang.placeholder) }
                                 }
                             } @else {
-                                span.cover__empty { "No photos yet" }
+                                span.cover__empty { (self.lang.empty) }
                             }
                             span { (if title.is_empty() { id } else { title }) }
                         }
@@ -609,11 +661,12 @@ impl<'a> Site<'a> {
     pub fn home(&self) -> Html {
         self.page(
             "/",
-            "Galleries",
+            self.lang.galleries,
+            None,
             None,
             &html! {
                 section.home {
-                    h1.intro__title { "Galleries" }
+                    h1.intro__title { (self.lang.galleries) }
                     (self.covers())
                 }
             },
@@ -623,18 +676,19 @@ impl<'a> Site<'a> {
     pub fn sitemap(&self) -> Html {
         self.page(
             "sitemap",
-            "Site map",
+            self.lang.sitemap,
+            None,
             None,
             &html! {
                 section.site-map {
-                    h1.intro__title { "Site map" }
+                    h1.intro__title { (self.lang.sitemap) }
                     (self.covers())
                     ul.nav__list {
                         @if self.covers_home {
-                            li { a.nav__link href="/" { "Home" } }
+                            li { a.nav__link href=(self.lang.url("/")) { (self.lang.home) } }
                         }
-                        li { a.nav__link href="/about" { "About" } }
-                        li { a.nav__link href="/contact" { "Contact" } }
+                        li { a.nav__link href=(self.lang.url("/about")) { (self.lang.about) } }
+                        li { a.nav__link href=(self.lang.url("/contact")) { (self.lang.contact) } }
                     }
                 }
             },

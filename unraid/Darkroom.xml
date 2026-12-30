@@ -77,5 +77,6 @@
   <Config Name="Var 51: Smart Layouts" Target="SMART_LAYOUTS" Default="false|true" Mode="" Description="Choose true to fit each gallery layout to its mix of portraits, landscapes and panoramas. Explicit layouts and galleries with filename flags keep their usual layouts." Type="Variable" Display="always" Required="false" Mask="false">false</Config>
   <Config Name="Var 52: User ID" Target="PUID" Default="99" Mode="" Description="Positive numeric user ID for root starts only. Keep 99 unless changing users. The standard non-root image ignores this field." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
   <Config Name="Var 53: Group ID" Target="PGID" Default="100" Mode="" Description="Positive numeric group ID for root starts only. Keep 100 unless changing groups. The standard non-root image ignores this field." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="Var 54: Multilingual Navigation" Target="MULTILINGUAL" Default="false|true" Mode="" Description="Offer English, French, Spanish, German and Italian navigation. Your text and captions stay as written. Uses more memory for extra page versions." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <TailscaleStateDir/>
 </Container>

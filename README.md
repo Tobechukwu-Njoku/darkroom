@@ -236,6 +236,30 @@ home. With just one gallery, Darkroom opens it directly. An empty curated
 gallery shows “No photos yet”. The usual placeholder and folder discovery
 settings still apply.
 
+### Offer a language choice
+
+Set `MULTILINGUAL=true` and recreate the container. In Unraid, open **Advanced
+View**, set **Multilingual Navigation** to **true** and click **Apply**.
+Visitors can choose English, French, Spanish, German or Italian above the site
+name or use the language code on an open photograph. Both work without
+JavaScript. The default is off and keeps the English site unchanged.
+
+Share the page address to share its language. For example, `/film?lang=fr`
+opens Film in French. The other codes are `es`, `de` and `it`. English links
+omit the parameter. Missing, unsupported or repeated language choices open
+in English, as does `lang=en`. No cookie, browser preference or translation
+service is used. If you cache HTML at a proxy, keep the query string in the
+cache key. Enabling this builds five versions of each page and uses more
+memory. The XML sitemap keeps the default links.
+
+This translates navigation, page headings, form labels and common controls.
+Gallery titles, biographies, captions and other supplied text stay as written.
+Viewer controls, scripted favourites, generated descriptions and contact
+messages still use English. Links from the saved favourites list and links in
+mail open in English. Choose a language before typing a message. Switching
+loads a new page and keeps a single photo enquiry, but discards form drafts
+and does not carry a list of favourites in the address.
+
 ### Add a gallery introduction
 
 Save a short plain-text introduction beside the photos, for example
@@ -1198,6 +1222,7 @@ fallback fonts for missing characters.
 | `SOCIAL_EMAIL` | *(empty)* | An address shown as an email icon |
 | `GALLERIES` | `featured,fauna,people,landscape,urban,film` | Built-in galleries in order, or `auto` alone for [automatic galleries](#automatic-galleries) |
 | `HOME_PAGE` | `gallery` | Open the first gallery or choose `covers` for a [grid of gallery covers](#choose-the-home-page) |
+| `MULTILINGUAL` | `false` | [Offer a language choice](#offer-a-language-choice) for navigation and common controls |
 | `SMART_LAYOUTS` | `false` | Set to `true` for [smart layouts](#smart-layouts) based on each folder’s photos |
 | `PHOTO_ORDER` | `filename` | [Photo order](#photo-order) inside each gallery. Choose `filename`, `newest`, `oldest` or `date-taken` |
 | `GALLERY_<ID>_TITLE` | per gallery | Rename a built-in gallery, e.g. `GALLERY_FAUNA_TITLE=Wildlife` |
