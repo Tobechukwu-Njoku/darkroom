@@ -17,21 +17,18 @@ pub(super) enum Colour {
     Normal,
     Icc8,
     Icc16,
+    Srgb,
     DisplayP3,
     LinearSrgb,
     Unsupported,
 }
 
 impl Colour {
-    // Only signals that change the original encoder's output need a new
-    // cache key. A PNG iCCP chunk still requires a profile at decode time.
+    // Even 8-bit PNG iCCP needs a new generation. Older decoders could
+    // silently discard a malformed profile and cache unconverted pixels.
     #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde skip predicate")]
     pub(super) fn legacy(&self) -> bool {
-        matches!(self, Self::Normal | Self::Icc8)
-    }
-
-    pub(super) fn revision(self) -> Option<Self> {
-        (!self.legacy()).then_some(self)
+        *self == Self::Normal
     }
 }
 
@@ -58,10 +55,13 @@ pub(super) fn png_colour(file: &File, size: u64) -> io::Result<Colour> {
         let len = u32::from_be_bytes(chunk[..4].try_into().expect("chunk length"));
         match &chunk[4..] {
             b"IDAT" => {
-                return Ok(match (icc, head[24]) {
-                    (true, 16) => Colour::Icc16,
-                    (true, _) => Colour::Icc8,
-                    _ => declared.unwrap_or_default(),
+                // cICP takes precedence in either chunk order. Explicit
+                // sRGB only changes old output when it overrides iCCP.
+                return Ok(match (declared, icc, head[24]) {
+                    (Some(Colour::Srgb) | None, false, _) => Colour::Normal,
+                    (Some(colour), _, _) => colour,
+                    (None, true, 16) => Colour::Icc16,
+                    (None, true, _) => Colour::Icc8,
                 });
             }
             b"iCCP" if !icc => icc = true,
@@ -78,7 +78,7 @@ pub(super) fn png_colour(file: &File, size: u64) -> io::Result<Colour> {
                     break;
                 }
                 declared = Some(match data[..4] {
-                    [1, 13, 0, 1] => Colour::Normal, // full-range sRGB
+                    [1, 13, 0, 1] => Colour::Srgb,
                     [12, 13, 0, 1] => Colour::DisplayP3,
                     [1, 8, 0, 1] => Colour::LinearSrgb,
                     _ => break,
@@ -93,34 +93,30 @@ pub(super) fn png_colour(file: &File, size: u64) -> io::Result<Colour> {
 }
 
 pub(super) fn profile(icc: Option<&[u8]>, colour: Colour) -> io::Result<Option<ColorProfile>> {
-    if colour == Colour::Unsupported {
-        return Err(io::ErrorKind::Unsupported.into());
-    }
-    if let Some(icc) = icc {
-        let options = ParsingOptions {
-            max_profile_size: MAX_PROFILE,
-            max_allowed_clut_size: 4 * 1024 * 1024,
-            ..ParsingOptions::default()
-        };
-        let profile =
-            ColorProfile::new_from_slice_with_options(icc, options).map_err(io::Error::other)?;
-        if profile.color_space != DataColorSpace::Rgb {
-            return Err(io::ErrorKind::Unsupported.into());
+    match (colour, icc) {
+        (Colour::Unsupported, _) => Err(io::ErrorKind::Unsupported.into()),
+        (Colour::Srgb, _) | (Colour::Normal, None) => Ok(None),
+        (Colour::Icc8 | Colour::Icc16, None) => Err(io::ErrorKind::InvalidData.into()),
+        (Colour::Normal | Colour::Icc8 | Colour::Icc16, Some(icc)) => {
+            let options = ParsingOptions {
+                max_profile_size: MAX_PROFILE,
+                max_allowed_clut_size: 4 * 1024 * 1024,
+                ..ParsingOptions::default()
+            };
+            let profile = ColorProfile::new_from_slice_with_options(icc, options)
+                .map_err(io::Error::other)?;
+            if profile.color_space != DataColorSpace::Rgb {
+                return Err(io::ErrorKind::Unsupported.into());
+            }
+            Ok(Some(profile))
         }
-        return Ok(Some(profile));
-    }
-    match colour {
-        Colour::Normal => Ok(None),
-        Colour::DisplayP3 => Ok(Some(ColorProfile::new_display_p3())),
-        Colour::LinearSrgb => Ok(Some(ColorProfile::new_from_cicp(CicpProfile {
+        (Colour::DisplayP3, _) => Ok(Some(ColorProfile::new_display_p3())),
+        (Colour::LinearSrgb, _) => Ok(Some(ColorProfile::new_from_cicp(CicpProfile {
             color_primaries: CicpColorPrimaries::Bt709,
             transfer_characteristics: TransferCharacteristics::Linear,
             matrix_coefficients: MatrixCoefficients::Identity,
             full_range: true,
         }))),
-        Colour::Icc8 | Colour::Icc16 | Colour::Unsupported => {
-            Err(io::ErrorKind::InvalidData.into())
-        }
     }
 }
 

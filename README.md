@@ -306,15 +306,29 @@ Display copies use **8-bit SDR sRGB**. Darkroom converts supported RGB ICC profi
 (including Display P3 and Adobe RGB) before resizing or watermarking. For 16-bit
 RGB and RGBA PNGs it converts at 16 bits per channel before rounding to 8 bits.
 Alpha stays separate from the colour transform. Colours outside sRGB can clip.
-For PNGs without an ICC profile, Darkroom also recognises full-range RGB cICP
-declarations for sRGB, linear sRGB and Display P3. Untagged photos are treated
-as sRGB. Gamma and chromaticity chunks alone do not select a colour space.
+For PNGs, full-range RGB cICP declarations for sRGB, linear sRGB and Display P3
+take precedence over an embedded ICC profile in either chunk order. Untagged
+photos are treated as sRGB. Gamma and chromaticity chunks alone do not select
+a colour space.
 
 Darkroom does not tone-map HDR. Unsupported PNG cICP signals such as PQ and
-HLG, or an unsupported or unreadable detected ICC profile, prevent display
-copies. The original remains available by default. With original protection
-enabled the photo stays unavailable until a usable copy exists.
-On upgrade, Darkroom regenerates affected copies without changing photo links.
+HLG prevent display copies. Where ICC supplies the colour space, an unsupported
+or unreadable detected profile also prevents copies. The original remains
+available by default. With original protection enabled the photo stays
+unavailable until a usable copy exists.
+
+**Before upgrading**, stop each site and back up its complete cache directory,
+including `manifest.json`, separately from the photos and configuration.
+Darkroom regenerates copies of PNGs with embedded ICC profiles (including
+8-bit PNGs) and affected cICP declarations. Photo links stay the same.
+Protected photos can be temporarily unavailable while copies regenerate.
+
+**To roll back**, stop the upgraded site. Older versions cannot read a
+manifest containing the new colour field. Point the older version's
+`CACHE_DIR` at a separate directory restored from that site's pre-upgrade
+backup, or use a fresh empty cache dedicated to that site. With a fresh
+cache, protected photos stay unavailable until their copies are ready.
+Keep the upgraded cache, originals and configuration intact.
 
 Give each site a separate, writable, persistent `CACHE_DIR` outside `PHOTOS_DIR`.
 Darkroom resumes from `manifest.json`. When several widths fit a tall photo to

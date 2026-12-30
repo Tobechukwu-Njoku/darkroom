@@ -105,12 +105,57 @@ fn png_declarations_are_bounded_and_unsupported_signals_fail_closed() -> io::Res
 }
 
 #[test]
-fn eight_bit_icc_keeps_legacy_keys_but_requires_a_readable_profile() -> io::Result<()> {
+fn png_cicp_overrides_fallback_icc_in_either_order() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let (cfg, _) = startup_at(&Env::empty(), dir.path()).expect("config");
     fs::create_dir_all(&cfg.photos_dir)?;
-    let bytes = tests::profiled_png(ColorProfile::new_display_p3().encode().expect("ICC"));
-    fs::write(cfg.photos_dir.join("good.png"), &bytes)?;
+    for (signal, fallback, samples, expected) in [
+        (
+            [1, 8, 0, 1],
+            ColorProfile::new_srgb(),
+            [32768; 3],
+            Some([188, 188, 188, 255]),
+        ),
+        (
+            [1, 13, 0, 1],
+            ColorProfile::new_display_p3(),
+            [27880, 59753, 34000],
+            Some([108, 233, 132, 255]),
+        ),
+        (
+            [12, 13, 0, 1],
+            ColorProfile::new_srgb(),
+            [27880, 59753, 34000],
+            Some([10, 236, 120, 255]),
+        ),
+        ([9, 16, 0, 1], ColorProfile::new_srgb(), [32768; 3], None),
+    ] {
+        let mut bytes = png16(1, 1, &samples, Some(fallback), Some(signal));
+        // The encoder writes IHDR, iCCP, cICP, IDAT. Move the 16-byte cICP
+        // chunk intact ahead of iCCP for the second pass.
+        let length = u32::from_be_bytes(bytes[33..37].try_into().expect("length")) as usize;
+        let end = 33 + 12 + length + 16;
+        assert_eq!(&bytes[37..41], b"iCCP");
+        assert_eq!(&bytes[end - 12..end - 8], b"cICP");
+        for name in ["icc-first.png", "cicp-first.png"] {
+            fs::write(cfg.photos_dir.join(name), &bytes)?;
+            let library = Library::scan(&cfg, None, None)?;
+            let photo = &library.photos[name];
+            let pixels = resize(&bytes, photo, 400);
+            if let Some(expected) = expected {
+                check(*pixels?.get_pixel(0, 0), expected);
+            } else {
+                assert!(pixels.is_err());
+            }
+            assert_ne!(photo.colour, Colour::Normal);
+            assert_ne!(photo.colour, Colour::Icc16);
+            bytes[33..end].rotate_right(16);
+        }
+    }
+    Ok(())
+}
+
+fn malformed_icc8() -> Vec<u8> {
     let mut broken = Vec::new();
     let mut encoder = png::Encoder::new(&mut broken, 1, 1);
     encoder.set_color(png::ColorType::Rgb);
@@ -120,12 +165,62 @@ fn eight_bit_icc_keeps_legacy_keys_but_requires_a_readable_profile() -> io::Resu
         .expect("invalid compressed profile");
     writer.write_image_data(&[81, 168, 61]).expect("pixel");
     writer.finish().expect("PNG");
-    fs::write(cfg.photos_dir.join("broken.png"), &broken)?;
+    broken
+}
+
+#[test]
+fn protected_upgrade_retires_copies_of_png_with_unreadable_icc8() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut env = Env::empty();
+    env.set("PROTECT_ORIGINALS", "unmarked");
+    let (cfg, _) = startup_at(&env, dir.path()).expect("config");
+    fs::create_dir_all(&cfg.photos_dir)?;
+    let path = "broken.png";
+    let broken = malformed_icc8();
+    fs::write(cfg.photos_dir.join(path), &broken)?;
+    let mut old = Library::scan(&cfg, None, None)?;
+    old.photos.get_mut(path).expect("photo").colour = Colour::Normal;
+    let index = cfg.cache_dir.join("manifest.json");
+    fs::write(&index, serde_json::to_vec(&old.photos)?)?;
+    // The old PNG decoder discarded the malformed compressed profile and
+    // produced a seemingly valid protected copy of unconverted samples.
+    let webp = encode(
+        &RgbaImage::from_pixel(1, 1, Rgba([81, 168, 61, 255])),
+        "webp",
+    )?;
+    manifest::publish(&old, path, 400, "webp", &webp)?;
+    let before: serde_json::Value = serde_json::from_slice(&fs::read(&index)?)?;
+    let file = cfg
+        .cache_dir
+        .join(before[path]["variants"][0]["file"].as_str().expect("copy"));
+    assert!(file.exists());
+    let current = Library::scan(&cfg, None, None)?;
+    assert!(current.protected());
+    assert_eq!(current.photos[path].id, old.photos[path].id);
+    assert_eq!(current.photos[path].variants, []);
+    assert!(!file.exists());
+    let job = Job {
+        path: path.into(),
+        source: current.photos[path].source,
+        w: 400,
+        format: "webp",
+    };
+    assert!(job.run(&current).is_err());
+    assert_eq!(Library::scan(&cfg, None, None)?.photos[path].variants, []);
+    assert_eq!(fs::read(cfg.photos_dir.join(path))?, broken);
+    Ok(())
+}
+
+#[test]
+fn eight_bit_png_icc_uses_a_new_cache_key() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (cfg, _) = startup_at(&Env::empty(), dir.path()).expect("config");
+    fs::create_dir_all(&cfg.photos_dir)?;
+    let bytes = tests::profiled_png(ColorProfile::new_display_p3().encode().expect("ICC"));
+    fs::write(cfg.photos_dir.join("good.png"), &bytes)?;
     let library = Library::scan(&cfg, None, None)?;
     let good = &library.photos["good.png"];
     assert_eq!(good.colour, Colour::Icc8);
-    assert_eq!(good.colour.revision(), None);
-    assert!(resize(&broken, &library.photos["broken.png"], 400).is_err());
     Job {
         path: "good.png".into(),
         source: good.source,
@@ -135,7 +230,7 @@ fn eight_bit_icc_keeps_legacy_keys_but_requires_a_readable_profile() -> io::Resu
     .run(&library)?;
     let warm = Library::scan(&cfg, None, None)?;
     let key = manifest::source_key("good.png", good.source);
-    assert_eq!(
+    assert_ne!(
         warm.photos["good.png"].variants[0].file,
         format!("v3-{key}-400.webp")
     );

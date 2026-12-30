@@ -86,16 +86,14 @@ impl Photo {
         if let Some(mark) = &self.copy_id {
             key = digest(&serde_json::to_vec(&(key, mark)).expect("cache key"));
         }
-        if let Some(colour) = self.colour.revision() {
-            key = digest(&serde_json::to_vec(&(key, "colour-v1", colour)).expect("cache key"));
+        if !self.colour.legacy() {
+            key = digest(&serde_json::to_vec(&(key, "colour-v1", self.colour)).expect("cache key"));
         }
         key
     }
 
     fn same_generation(&self, other: &Self) -> bool {
-        self.source == other.source
-            && self.copy_id == other.copy_id
-            && self.colour.revision() == other.colour.revision()
+        self.source == other.source && self.copy_id == other.copy_id && self.colour == other.colour
     }
 
     pub fn landscape(&self) -> bool {
