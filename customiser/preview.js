@@ -160,12 +160,14 @@ function shades(tint) {
 const sunset = shades([255, 110, 0]);
 let automatic = sunset;
 
+function localPalette(cover) {
+  if (!cover) return themes.auto;
+  try { return coverPalette(cover.image); }
+  catch { return themes.auto; }
+}
+
 function updatePalette() {
-  if (photos === samples) automatic = sunset;
-  else {
-    try { automatic = coverPalette(previewCover().image); }
-    catch { automatic = themes.auto; }
-  }
+  automatic = photos === samples ? sunset : localPalette(previewCover());
 }
 
 function previewLayout(gallery = activeGallery) {
@@ -314,7 +316,7 @@ function render() {
   swatch.setProperty('--bg', automatic[0]);
   swatch.setProperty('--glass', automatic[1]);
   swatch.setProperty('--accent', automatic[2]);
-  stylePreview(preview, previewLayout(), automatic);
+  stylePreview(preview, previewLayout(), () => automatic);
   preview.querySelectorAll('.frame img').forEach(placeWatermark);
 }
 
@@ -322,7 +324,7 @@ function stylePreview(doc, layout, palette) {
   const root = doc.documentElement.style;
   const style = { ...settings, ...previewTemplate()?.style };
   const [heading, body] = presets[style.typography ?? 'modern'];
-  const [bg, glass, accent] = style.theme === 'auto' ? palette : themes[style.theme ?? 'classic'];
+  const [bg, glass, accent] = style.theme === 'auto' ? palette() : themes[style.theme ?? 'classic'];
   const tinted = Boolean(style.theme && style.theme !== 'classic');
   const weight = family => {
     if (['Inter', 'Manrope', 'Source Sans 3', 'Nunito Sans'].includes(family)) return 200;

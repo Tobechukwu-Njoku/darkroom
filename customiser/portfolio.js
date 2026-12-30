@@ -155,9 +155,6 @@ byId('browse').onclick = () => {
     nav.inert = false;
     menu.setAttribute('aria-label', 'All covers');
     menu.onclick = () => show();
-    let palette;
-    try { palette = coverPalette(albums[0].cover.image); }
-    catch { palette = themes.auto; }
 
     function button(label, action) {
       const control = doc.createElement('button');
@@ -188,7 +185,7 @@ byId('browse').onclick = () => {
         ? (albums.indexOf(album) + 1) + ' / ' + albums.length : 'Local portfolio';
       book.replaceChildren();
       const layout = album ? previewLayout(album.gallery) : 'featured';
-      stylePreview(doc, layout, palette);
+      stylePreview(doc, layout, () => localPalette(album?.cover));
       if (!album) {
         book.className = albums.length === 2 ? 'covers covers--pair' : 'covers';
         page.classList.add('home');
@@ -238,9 +235,9 @@ byId('browse').onclick = () => {
       header.hidden = page.hidden = true;
       const figure = previewTile(doc, photo, gallery);
       figure.className = 'single ph ' + previewLayout(gallery);
-      const print = doc.createElement('div');
-      print.className = 'print';
-      print.append(figure.firstChild);
+      const area = doc.createElement('div');
+      area.className = 'photo-area';
+      area.append(figure.firstChild);
       const legend = doc.createElement('figcaption');
       legend.textContent = [text?.caption, text?.description].filter(Boolean).join('\n') || photo.name;
       legend.tabIndex = 0;
@@ -252,7 +249,7 @@ byId('browse').onclick = () => {
       bar.append(back);
       if (photos.length > 1) bar.append(button('Previous', () => move(-1)), button('Next', () => move(1)));
       bar.append((index + 1) + ' / ' + photos.length);
-      figure.replaceChildren(bar, print, legend);
+      figure.replaceChildren(bar, area, legend);
       const previous = doc.querySelector('.single');
       const focus = previous ? [...previous.querySelectorAll('button')].indexOf(doc.activeElement) : 0;
       previous?.remove();

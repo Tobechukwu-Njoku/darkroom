@@ -604,6 +604,7 @@ async function checkPortfolio(page, load) {
   };
   const live = () => page.evaluate(() => window.localURLs.size);
   const choose = id => page.locator('#browseGallery').selectOption(id);
+  const background = () => full.locator('body').evaluate(body => getComputedStyle(body).backgroundColor);
   const original = async (selector, width) => {
     const image = full.locator(selector);
     await image.waitFor();
@@ -619,7 +620,9 @@ async function checkPortfolio(page, load) {
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = 240;
-        canvas.getContext('2d').fillRect(0, 0, width, 240);
+        const context = canvas.getContext('2d');
+        context.fillStyle = folder === 'featured' ? 'blue' : name === '4.png' ? 'red' : 'gray';
+        context.fillRect(0, 0, width, 240);
         const bytes = width ? Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), c => c.charCodeAt(0)) : 'bad';
         const file = new File([bytes], name, { type: 'image/png' });
         Object.defineProperty(file, 'webkitRelativePath', { value: 'Photos/' + folder + '/' + name });
@@ -683,6 +686,7 @@ async function checkPortfolio(page, load) {
   assert.equal(await full.locator('.brand__slogan').textContent(), 'Local work');
   await full.locator('.cover').first().press('Enter');
   assert.equal(await full.locator('.urban .ph').count(), 32);
+  assert.equal(await background(), 'rgb(5, 17, 29)');
   assert.equal(await full.locator('.urban').evaluate(node => getComputedStyle(node).gap), '21px');
   await original('.urban .ph:first-child img[src^="blob:"] >> nth=0', 304);
   assert.ok(await live() <= 11);
@@ -700,7 +704,24 @@ async function checkPortfolio(page, load) {
   await original('.single img[src^="blob:"]', 304);
   await full.getByRole('button', { name: 'Previous' }).click();
   await original('.single img[src^="blob:"]', 332);
-  await page.keyboard.press('Escape');
+  // A decoded original can still collapse to zero inside a short viewport.
+  for (const [width, height, device] of [
+    [1440, 450, 'widePreview'], [1280, 360, 'widePreview'], [667, 320, 'phonePreview'],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await press(device);
+    const bounds = await full.locator('.single').evaluate(async figure => {
+      const image = figure.querySelector('img');
+      await image.decode();
+      const { width, height, bottom } = image.getBoundingClientRect();
+      const caption = figure.querySelector('figcaption').getBoundingClientRect();
+      return { width, height, bottom, captionTop: caption.top, captionHeight: caption.height, viewport: innerHeight };
+    });
+    assert.ok(bounds.viewport < height && bounds.width > 0 && bounds.height > 0 &&
+      bounds.captionHeight > 0 && bounds.bottom <= bounds.captionTop + 1, JSON.stringify(bounds));
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await full.locator('.single button').first().press('Escape');
   assert.ok(await last.evaluate(node => node === node.ownerDocument.activeElement));
   await press('phonePreview');
   await page.evaluate(() => { window.unavailableName = '1.png'; });
@@ -710,6 +731,7 @@ async function checkPortfolio(page, load) {
   await choose('');
   await choose('featured');
   await original('.featured img[src^="blob:"]', 460);
+  assert.equal(await background(), 'rgb(5, 17, 29)');
   assert.equal(await full.locator('body').evaluate(node => node.ownerDocument.defaultView.innerWidth), 390);
   assert.equal(await full.locator('figcaption').count(), 0);
   await full.locator('.frame').tap();
@@ -719,6 +741,22 @@ async function checkPortfolio(page, load) {
   assert.equal(await live(), 3);
   assert.equal(await page.locator('#editing').textContent(), 'Editing film');
   assert.equal(await download(page, null, 'downloadBundle'), before);
+  await step(page, 'style');
+  await page.locator('input[value=auto]').press('Space');
+  await open();
+  assert.equal(await background(), 'rgb(6, 6, 8)');
+  await choose('film');
+  assert.equal(await background(), 'rgb(24, 8, 8)');
+  await choose('featured');
+  assert.equal(await background(), 'rgb(8, 8, 24)');
+  await full.locator('.frame').press('Enter');
+  assert.equal(await background(), 'rgb(8, 8, 24)');
+  await choose('film');
+  assert.equal(await background(), 'rgb(24, 8, 8)');
+  await choose('');
+  assert.equal(await background(), 'rgb(6, 6, 8)');
+  await press('exitPreview');
+  await step(page, 'galleries');
   await page.setViewportSize({ width: 320, height: 740 });
   await open();
   await press('phonePreview');

@@ -802,7 +802,9 @@ Nothing is uploaded.
 
 Studio uses the current branding, styling, cover crops, gallery and photo
 order, and your photo text. Unranked files follow the local selection
-order (filename order for a folder). The preview estimates row breaks,
+order (filename order for a folder). With **Auto**, the covers grid stays
+neutral and each gallery takes its colours from its own cover. The
+individual photo view keeps that gallery’s colours. Studio estimates row breaks,
 colour and visible watermarks. It can't see server settings, curated
 content, embedded captions, smart layout choices or encoded copies.
 It doesn't verify protection or which galleries are actually public.
