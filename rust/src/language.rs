@@ -1,8 +1,11 @@
 //! Interface language is part of the page URL, independent of visitor state.
 use serde_json::Value;
 
+mod viewer;
+
 #[derive(Debug)]
 pub(crate) struct Language {
+    pub viewer: viewer::Viewer,
     pub code: &'static str,
     pub name: &'static str,
     pub switch_label: &'static str,
@@ -70,6 +73,7 @@ pub(crate) struct Language {
 pub(crate) static LANGUAGES: [Language; 5] = [
     Language {
         code: "en",
+        viewer: viewer::EN,
         name: "English",
         switch_label: "Language",
         skip: "Skip to content",
@@ -134,6 +138,7 @@ pub(crate) static LANGUAGES: [Language; 5] = [
     },
     Language {
         code: "fr",
+        viewer: viewer::FR,
         name: "Français",
         switch_label: "Langue",
         skip: "Aller au contenu",
@@ -198,6 +203,7 @@ pub(crate) static LANGUAGES: [Language; 5] = [
     },
     Language {
         code: "es",
+        viewer: viewer::ES,
         name: "Español",
         switch_label: "Idioma",
         skip: "Saltar al contenido",
@@ -262,6 +268,7 @@ pub(crate) static LANGUAGES: [Language; 5] = [
     },
     Language {
         code: "de",
+        viewer: viewer::DE,
         name: "Deutsch",
         switch_label: "Sprache",
         skip: "Zum Inhalt springen",
@@ -326,6 +333,7 @@ pub(crate) static LANGUAGES: [Language; 5] = [
     },
     Language {
         code: "it",
+        viewer: viewer::IT,
         name: "Italiano",
         switch_label: "Lingua",
         skip: "Vai al contenuto",
@@ -393,6 +401,22 @@ pub(crate) static LANGUAGES: [Language; 5] = [
 pub(crate) const ENGLISH: &Language = &LANGUAGES[0];
 
 impl Language {
+    pub fn photo_position(&self, number: usize, count: usize, title: &str) -> String {
+        let (of, in_gallery) = match self.code {
+            "fr" => ("sur", "dans"),
+            "es" => ("de", "en"),
+            "de" => ("von", "in"),
+            "it" => ("di", "in"),
+            _ => ("of", "in"),
+        };
+        let label = format!("{} {number} {of} {count}", self.photo);
+        if title.is_empty() {
+            label
+        } else {
+            format!("{label} {in_gallery} {title}")
+        }
+    }
+
     pub fn available(model: &Value) -> &'static [Self] {
         if model["multilingual"] == true {
             &LANGUAGES
@@ -423,9 +447,5 @@ impl Language {
             url.insert_str(end, &format!("{separator}lang={}", self.code));
         }
         url
-    }
-
-    pub fn fallback(&self) -> Option<&'static str> {
-        (self.code != ENGLISH.code).then_some(ENGLISH.code)
     }
 }

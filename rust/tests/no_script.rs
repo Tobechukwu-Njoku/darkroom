@@ -418,7 +418,9 @@ async fn discovered_names_are_data_in_the_gallery_and_directory_inventory() -> s
     assert!(paths.contains(&"/images/featured/".to_owned()));
     assert!(paths.contains(&"/sitemap.xml".to_owned()));
     assert!(paths.contains(&"/robots.txt".to_owned()));
-    assert!(paths.contains(&"/featured?lang=es".to_owned()));
+    for code in ["fr", "es", "de", "it"] {
+        assert!(paths.contains(&format!("/featured?lang={code}")));
+    }
     let page = darkroom::router_with(state.clone())
         .oneshot(
             Request::get("/featured")
@@ -437,6 +439,10 @@ async fn discovered_names_are_data_in_the_gallery_and_directory_inventory() -> s
         .expect("photo reference")
         .0;
     paths.push(link.to_owned());
+    let key = link.strip_prefix("/contact?photo=").expect("published key");
+    for suffix in ["", "?lang=fr", "?lang=es", "?lang=de", "?lang=it"] {
+        paths.push(format!("/photo/{key}{suffix}"));
+    }
     paths.push(format!("{link}&lang=it"));
     check_inventory(state, paths).await;
     Ok(())

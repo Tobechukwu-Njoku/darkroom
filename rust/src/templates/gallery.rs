@@ -110,6 +110,7 @@ pub(crate) type PhotoIndex = HashMap<String, PublishedPhoto>;
 
 struct Photo<'a> {
     data: &'a Value,
+    position_alt: Option<String>,
     n: usize,
     id: String,
     ratio: f64,
@@ -126,6 +127,7 @@ impl<'a> Photo<'a> {
     fn new(
         data: &'a Value,
         index: usize,
+        category: &Value,
         site: &Site<'_>,
         seen: &mut HashMap<String, usize>,
     ) -> Self {
@@ -143,6 +145,13 @@ impl<'a> Photo<'a> {
         let metadata = site.image_metadata(data);
         Self {
             data,
+            position_alt: (data["contextualAlt"] == true).then(|| {
+                site.lang.photo_position(
+                    index + 1,
+                    items(category, "photos").len(),
+                    text(category, "title").trim(),
+                )
+            }),
             n: index + 1,
             id,
             ratio,
@@ -173,8 +182,11 @@ impl<'a> Photo<'a> {
         };
         let attr = sizes_attr(&sizes);
         self.sizes.set(sizes).expect("one tile per photo");
-        let alt = text(self.data, "alt");
-        let contextual = self.data["contextualAlt"] == true;
+        let alt = self
+            .position_alt
+            .as_deref()
+            .unwrap_or_else(|| text(self.data, "alt"));
+        let contextual = self.position_alt.is_some();
         let caption = text(self.data, "caption");
         let image = self.metadata.is_some();
         html! {
@@ -236,11 +248,11 @@ impl<'a> Photo<'a> {
                         stroke-linejoin="round" aria-hidden="true" {
                         path d="M12 15V3m-5 5 5-5 5 5M4 12v9h16v-9" {}
                     }
-                    "Share"
+                    (self.lang.viewer.share)
                 }
                 span.share-status role="status" {}
                 @if let Some(key) = enquiry {
-                    a.enquire href=(self.lang.url(&format!("/contact?photo={key}"))) { "Enquire" }
+                    a.enquire href=(self.lang.url(&format!("/contact?photo={key}"))) { (self.lang.viewer.enquire) }
                     @if key.len() <= crate::contact::MAX_KEY {
                         @let lang = site.multilingual().then_some(self.lang.code);
                         button.favourite hidden type="button" data-key=(key) lang=[lang]
@@ -263,12 +275,12 @@ impl<'a> Photo<'a> {
     fn shot(&self, site: &Site<'_>, gallery: &str, photos: &[Self], enquiry: Option<&str>) -> Html {
         let count = photos.len();
         let n = self.n;
-        let position = format!("Photo {n} of {count}");
+        let position = self.lang.photo_position(n, count, "");
         // Focus lands on the group. Keep its position on the image for
         // favourites, but announce the contextual label only on the group.
-        let contextual = self.data["contextualAlt"] == true;
-        let (group, alt) = if contextual {
-            (text(self.data, "alt"), position.as_str())
+        let contextual = self.position_alt.is_some();
+        let (group, alt) = if let Some(label) = self.position_alt.as_deref() {
+            (label, position.as_str())
         } else {
             (position.as_str(), text(self.data, "alt"))
         };
@@ -308,7 +320,7 @@ impl<'a> Photo<'a> {
         html! {
             div.shot id=(&self.id) tabindex="-1" role="group" aria-label=(group) style={"--r:" (ratio)} {
                 span.shot-alias id={"shot-" (n)} tabindex="-1" {}
-                a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" {
+                a.close href={"#tile-" (n)} aria-label=(self.lang.viewer.close) {
                     span.backdrop {}
                 }
                 (picture(self.data, &viewer, &html! {
@@ -317,7 +329,7 @@ impl<'a> Photo<'a> {
                 }))
                 div.controls {
                     @if count > 1 {
-                        a.prev href={"#" (&prev.id)} aria-label="Previous photograph" { (chevron()) }
+                        a.prev href={"#" (&prev.id)} aria-label=(self.lang.viewer.previous) { (chevron()) }
                     }
                     div.legend {
                         span aria-hidden=[contextual.then_some("true")] { (n) " / " (count) }
@@ -330,14 +342,14 @@ impl<'a> Photo<'a> {
                                 }
                                 @if !copyright.is_empty() {
                                     @if !caption.is_empty() || !description.is_empty() { br; }
-                                    span.copyright { "Copyright · " (copyright) }
+                                    span.copyright { (self.lang.viewer.copyright) " · " (copyright) }
                                 }
                                 @if !settings.is_empty() { span.exif { (settings) } }
                             }
                         }
                     }
                     @if count > 1 {
-                        a.next href={"#" (&next.id)} aria-label="Next photograph" { (chevron()) }
+                        a.next href={"#" (&next.id)} aria-label=(self.lang.viewer.next) { (chevron()) }
                     }
                     (self.actions(site, gallery, enquiry))
                 }
@@ -365,7 +377,7 @@ pub(super) fn render(
     let photos: Vec<_> = items(category, "photos")
         .iter()
         .enumerate()
-        .map(|(i, p)| Photo::new(p, i, site, &mut seen))
+        .map(|(i, p)| Photo::new(p, i, category, site, &mut seen))
         .collect();
     let id = text(category, "id");
     let layout = site
@@ -392,7 +404,19 @@ pub(super) fn render(
         html! {
             section.gallery data-gallery=(id) aria-label={(text(category,"title")) " " (site.lang.gallery)} { (tiles) }
             @if !photos.is_empty() {
-                div.viewer role="region" aria-label="Photo viewer" lang=[site.lang.fallback()] {
+                @let labels = &site.lang.viewer;
+                div.viewer role="region" aria-label=(labels.name)
+                    data-resume-photo=(labels.resume_photo) data-zoom-in=(labels.zoom)
+                    data-reset-zoom=(labels.reset_zoom) data-copy=(labels.copy)
+                    data-copied=(labels.copied) data-play=(labels.play)
+                    data-pause-show=(labels.pause_show) data-fullscreen=(labels.fullscreen)
+                    data-exit-fullscreen=(labels.exit_fullscreen) data-show=(labels.show)
+                    data-hide=(labels.hide) data-nearby=(labels.nearby)
+                    data-saved=(labels.saved) data-show-all=(labels.show_all)
+                    data-all=(labels.all) data-back=(labels.back)
+                    data-exhibition=(labels.exhibition) data-start=(labels.start)
+                    data-pause=(labels.pause) data-resume=(labels.resume)
+                    data-exit=(labels.exit) {
                     @for photo in &photos {
                         (photo.shot(site, id, &photos, photo.publish(id, gallery, published).as_deref()))
                     }

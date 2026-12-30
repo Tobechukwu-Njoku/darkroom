@@ -4,6 +4,7 @@
 // Use two synthetic photos in film and one in urban.
 const assert = require('node:assert/strict');
 const favourites = require('./favourites-languages.cjs');
+const viewer = require('./viewer-languages.cjs');
 const { chromium, firefox, webkit } = require('playwright');
 const origin = process.argv[2];
 const names = {
@@ -81,6 +82,7 @@ async function check(browser, javaScriptEnabled) {
     try {
       for (const scripts of [false, true]) await check(browser, scripts);
       await favourites(browser, origin);
+      for (const scripts of [false, true]) await viewer(browser, origin, scripts);
     } catch (error) {
       throw new Error(engine.name(), { cause: error });
     } finally {

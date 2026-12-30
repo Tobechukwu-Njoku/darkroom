@@ -5,6 +5,60 @@ use std::fs;
 const JPEG: &[u8] = include_bytes!("../fixtures/wide.jpeg");
 
 #[tokio::test]
+async fn viewer_labels_follow_language_without_changing_photo_identity() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/film");
+    fs::create_dir_all(&dir)?;
+    for file in ["01-IMG_1234.jpg", "02-pier.jpg"] {
+        fs::write(dir.join(file), JPEG)?;
+    }
+    let mut env = Env::empty();
+    env.set("GALLERIES", "film")
+        .set("GALLERY_FILM_TITLE", "Sea & Sky")
+        .set("MULTILINGUAL", "true");
+    let (cfg, model) = startup_at(&env, root.path()).expect("config");
+    let app = router_with(AppState::new(&cfg, model, 2026)?);
+    let english = get(&app, "/film").await;
+    let ids = |html: &str| {
+        html.split(r#"class="shot" id=""#)
+            .skip(1)
+            .map(|shot| shot.split_once('"').expect("id").0.to_owned())
+            .collect::<Vec<_>>()
+    };
+    let photos = ids(english.text());
+    assert_eq!(photos.len(), 2);
+    for (code, position, gallery, next) in [
+        ("en", "Photo 1 of 2", "in", "Next photograph"),
+        ("fr", "Photo 1 sur 2", "dans", "Photo suivante"),
+        ("es", "Foto 1 de 2", "en", "Foto siguiente"),
+        ("de", "Foto 1 von 2", "in", "Nächstes Foto"),
+        ("it", "Foto 1 di 2", "in", "Foto successiva"),
+    ] {
+        let path = format!("/film?lang={code}&tracking=discard");
+        let page = get(&app, &path).await;
+        page.check_scripts(&path, true);
+        let html = page.text();
+        assert_eq!(ids(html), photos);
+        let suffix = if code == "en" {
+            String::new()
+        } else {
+            format!("?lang={code}")
+        };
+        for id in &photos {
+            assert!(html.contains(&format!(r#"class="permalink" href="/film{suffix}#{id}""#)));
+        }
+        assert!(html.contains(&format!(r#"aria-label="{next}""#)));
+        assert!(html.contains(&format!(
+            r#"aria-label="{position} {gallery} Sea &amp; Sky""#
+        )));
+        assert!(html.contains(&format!(r#"alt="{position}" aria-hidden="true""#)));
+        assert!(html.contains(r#"alt="Pier""#));
+        assert!(!html.contains("discard"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn multilingual_routes_and_english_fallback() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let folder = root.path().join("photos/film");

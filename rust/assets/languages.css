@@ -40,7 +40,7 @@ body:not(:has(:target)):has(.shot[autofocus]) > .languages { visibility: hidden;
 .photo-language .languages a { width: 100%; border: 0; border-radius: var(--radius-sm); }
 .viewer.idle .photo-language .languages a { pointer-events: none; }
 @media (width <= 390px) {
-  .photo-actions { gap: 4px; }
-  .photo-actions a { padding-inline: 7px; font-size: 13px; }
+  .viewer .shot .photo-actions { gap: 4px; }
+  .viewer .shot .photo-actions a { padding-inline: 5px; font-size: 13px; }
   .permalink svg { display: none; }
 }

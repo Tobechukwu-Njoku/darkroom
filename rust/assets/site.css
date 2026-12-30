@@ -616,11 +616,11 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   color: var(--text);
   font-size: 14px;
 }
-.play[aria-label="Play slideshow"] path:last-child,
-.play[aria-label="Pause slideshow"] path:first-child { display: none; }
+.play:not(.playing) path:last-child,
+.play.playing path:first-child { display: none; }
 /* The next slide's scroll timeline may still be hiding its controls
    when fragment navigation hands keyboard focus to Pause. */
-.play[aria-label="Pause slideshow"] { visibility: visible; }
+.play.playing { visibility: visible; }
 /* The strip occupies its own grid row, outside the photo's zoom frame. */
 .thumbnails[aria-expanded="true"] { background: #30303a; color: var(--text); }
 .filmstrip {
