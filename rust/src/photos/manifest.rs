@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     captions::Captions,
+    colour::{self, Colour},
     files::{self, Entry, Stamp},
     inspection, is_image, metadata, webp,
 };
@@ -47,6 +48,8 @@ pub(super) struct Photo {
     // Preserve the disk key for existing marked and plain generations.
     #[serde(default, rename = "watermark", skip_serializing_if = "Option::is_none")]
     pub copy_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Colour::legacy")]
+    pub colour: Colour,
     // Only the open original can supply this, never the on-disk cache.
     #[serde(skip)]
     pub id: String,
@@ -79,16 +82,18 @@ pub(super) fn source_key(path: &str, stamp: Stamp) -> String {
 
 impl Photo {
     fn cache_key(&self, path: &str) -> String {
-        match &self.copy_id {
-            Some(mark) => digest(
-                &serde_json::to_vec(&(source_key(path, self.source), mark)).expect("cache key"),
-            ),
-            None => source_key(path, self.source),
+        let mut key = source_key(path, self.source);
+        if let Some(mark) = &self.copy_id {
+            key = digest(&serde_json::to_vec(&(key, mark)).expect("cache key"));
         }
+        if !self.colour.legacy() {
+            key = digest(&serde_json::to_vec(&(key, "colour-v1", self.colour)).expect("cache key"));
+        }
+        key
     }
 
     fn same_generation(&self, other: &Self) -> bool {
-        self.source == other.source && self.copy_id == other.copy_id
+        self.source == other.source && self.copy_id == other.copy_id && self.colour == other.colour
     }
 
     pub fn landscape(&self) -> bool {
@@ -549,10 +554,13 @@ fn discover(
         return Ok(old.clone());
     }
     let (width, height, orientation) = probe(&file)?.unwrap_or((0, 0, 1));
-    let id = if width > 0 {
-        original_id(&mut file, source)?
+    let (id, colour) = if width > 0 {
+        (
+            original_id(&mut file, source)?,
+            colour::png_colour(&file, source.size)?,
+        )
     } else {
-        String::new()
+        (String::new(), Colour::Normal)
     };
     let by_date = cfg.photo_order.needs_date();
     let metadata = if cfg.show_exif || cfg.show_photo_captions || by_date {
@@ -572,6 +580,7 @@ fn discover(
     Ok(Photo {
         source,
         copy_id: None,
+        colour,
         id,
         width,
         height,

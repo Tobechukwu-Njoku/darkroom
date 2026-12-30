@@ -8,12 +8,12 @@ use std::{
 
 use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage, metadata::Orientation};
-use moxcms::{ColorProfile, DataColorSpace, Layout, ParsingOptions, TransformOptions};
 use rgb::FromSlice;
 use tokio::sync::mpsc;
 
 use super::{
     Library,
+    colour::{self, MAX_PROFILE},
     files::{self, Stamp},
     manifest::{self, DETAIL, LADDER, Photo},
 };
@@ -315,8 +315,6 @@ fn eligible(path: &str, photo: &Photo, w: u32) -> bool {
         })
 }
 
-const MAX_PROFILE: usize = 4 * 1024 * 1024;
-
 fn resize(bytes: &[u8], photo: &Photo, w: u32) -> io::Result<RgbaImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
@@ -354,14 +352,19 @@ fn resize(bytes: &[u8], photo: &Photo, w: u32) -> io::Result<RgbaImage> {
     } else {
         decoder.icc_profile().map_err(io::Error::other)?
     };
+    let profile = colour::profile(icc.as_deref(), photo.colour)?;
     let mut image = DynamicImage::from_decoder(decoder).map_err(io::Error::other)?;
     let orientation =
         Orientation::from_exif(photo.orientation).ok_or(io::ErrorKind::InvalidData)?;
-    image.apply_orientation(orientation);
-    let mut source = image.into_rgba8();
-    if let Some(profile) = icc {
-        convert_to_srgb(&mut source, &profile)?;
-    }
+    // Quarter turns allocate a second plane. Rotate whichever is smaller.
+    let source = if image.color().bytes_per_pixel() > 4 {
+        let mut display = DynamicImage::ImageRgba8(colour::to_srgb(image, profile.as_ref())?);
+        display.apply_orientation(orientation);
+        display.into_rgba8()
+    } else {
+        image.apply_orientation(orientation);
+        colour::to_srgb(image, profile.as_ref())?
+    };
     let (width, height) = photo.fit(w);
     resample(&source, width, height)
 }
@@ -376,32 +379,6 @@ pub(super) fn resample(source: &RgbaImage, width: u32, height: u32) -> io::Resul
         .resize(source, &mut output, &options)
         .map_err(io::Error::other)?;
     Ok(output)
-}
-
-// Convert straight-alpha pixels before filtering. Never label unconverted
-// wide-gamut samples as sRGB. An unsupported profile leaves the original.
-fn convert_to_srgb(image: &mut RgbaImage, icc: &[u8]) -> io::Result<()> {
-    let options = ParsingOptions {
-        max_profile_size: MAX_PROFILE,
-        max_allowed_clut_size: 4 * 1024 * 1024,
-        ..ParsingOptions::default()
-    };
-    let profile =
-        ColorProfile::new_from_slice_with_options(icc, options).map_err(io::Error::other)?;
-    if profile.color_space != DataColorSpace::Rgb {
-        return Err(io::ErrorKind::Unsupported.into());
-    }
-    let transform = profile
-        .create_in_place_transform_8bit(
-            Layout::Rgba,
-            &ColorProfile::new_srgb(),
-            TransformOptions::default(),
-        )
-        .map_err(io::Error::other)?;
-    for block in image.as_mut().chunks_mut(4096 * 4) {
-        transform.transform(block).map_err(io::Error::other)?;
-    }
-    Ok(())
 }
 
 // Pass only the oriented pixel plane. No container metadata is copied.
@@ -431,6 +408,9 @@ fn encode(image: &RgbaImage, format: &str) -> io::Result<Vec<u8>> {
 }
 
 #[cfg(test)]
+mod colour_tests;
+
+#[cfg(test)]
 mod progress_tests;
 
 #[cfg(test)]
@@ -441,6 +421,7 @@ mod tests {
     use super::*;
     use crate::jsenv::Env;
     use image::{ImageFormat, Rgba};
+    use moxcms::ColorProfile;
     use std::fs;
 
     pub(super) fn png(image: &RgbaImage) -> Vec<u8> {
@@ -577,9 +558,10 @@ mod tests {
         Ok(())
     }
 
-    fn fixture(width: u32, height: u32, orientation: u8) -> Photo {
+    pub(super) fn fixture(width: u32, height: u32, orientation: u8) -> Photo {
         Photo {
             copy_id: None,
+            colour: colour::Colour::Normal,
             source: Stamp::read(&tempfile::tempfile().expect("file")).expect("stamp"),
             id: String::new(),
             width,
