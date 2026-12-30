@@ -47,18 +47,35 @@ impl Job {
         if Stamp::read(&file)? != self.source {
             return Ok(());
         }
-        let mut pixels = resize(&bytes, &library.photos[&self.path], self.w)?;
+        let photo = &library.photos[&self.path];
+        let mut pixels = if self
+            .path
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("avif"))
+        {
+            let source = super::avif::decode(
+                &bytes,
+                (photo.width, photo.height, photo.orientation),
+                MAX_PIXELS,
+                512 * 1024 * 1024,
+            )?;
+            let (width, height) = photo.fit(self.w);
+            resample(&source, width, height)?
+        } else {
+            resize(&bytes, photo, self.w)?
+        };
         if let crate::appearance::Copies::Marked(mark) = &library.copies {
             mark.apply(&mut pixels)?;
         }
         let mut output = encode(&pixels, self.format)?;
-        // A small WebP already encoded with our settings can round-trip
+        // A small photo already encoded with our settings can round-trip
         // byte for byte. Try a different quality before failing closed.
-        if library.copies == crate::appearance::Copies::Unmarked
-            && self.format == "webp"
-            && output == bytes
-        {
-            output = encode_webp(&pixels, 75.)?;
+        if library.copies == crate::appearance::Copies::Unmarked && output == bytes {
+            output = if self.format == "webp" {
+                encode_webp(&pixels, 75.)?
+            } else {
+                encode_avif(&pixels, 75.)?
+            };
         }
         if library.copies.id().is_some() && output == bytes {
             return Err(io::Error::other("display copy matches original bytes"));
@@ -300,16 +317,18 @@ impl Pipeline {
     }
 }
 
+const MAX_PIXELS: u64 = 100_000_000;
+
 // Bound the snapshot, decoded pixels and working buffers per worker.
 // Marked and protected images need a copy even for small originals.
 fn eligible(path: &str, photo: &Photo, w: u32) -> bool {
     photo.width > 0
         && photo.source.size <= 128 * 1024 * 1024
-        && u64::from(photo.width) * u64::from(photo.height) <= 100_000_000
+        && u64::from(photo.width) * u64::from(photo.height) <= MAX_PIXELS
         && photo.first_width(w) == w
         && (photo.copy_id.is_some() || photo.fit(w) != (photo.width, photo.height))
         && path.rsplit_once('.').is_some_and(|(_, ext)| {
-            ["jpg", "jpeg", "png", "webp"]
+            ["jpg", "jpeg", "png", "webp", "avif"]
                 .iter()
                 .any(|e| ext.eq_ignore_ascii_case(e))
         })
@@ -394,10 +413,14 @@ fn encode(image: &RgbaImage, format: &str) -> io::Result<Vec<u8>> {
     if format == "webp" {
         return encode_webp(image, 80.);
     }
+    encode_avif(image, 80.)
+}
+
+fn encode_avif(image: &RgbaImage, quality: f32) -> io::Result<Vec<u8>> {
     let (w, h) = image.dimensions();
     ravif::Encoder::new()
         .with_num_threads(Some(1))
-        .with_quality(80.)
+        .with_quality(quality)
         .encode_rgba(ravif::Img::new(
             image.as_raw().as_rgba(),
             w as usize,
@@ -406,6 +429,9 @@ fn encode(image: &RgbaImage, format: &str) -> io::Result<Vec<u8>> {
         .map(|encoded| encoded.avif_file)
         .map_err(io::Error::other)
 }
+
+#[cfg(test)]
+mod avif_tests;
 
 #[cfg(test)]
 mod colour_tests;

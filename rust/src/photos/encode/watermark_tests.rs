@@ -140,6 +140,98 @@ async fn protected_viewer_preview_browsers() -> io::Result<()> {
 }
 
 #[tokio::test]
+async fn avif_copies_keep_previews_zoom_and_cache_separate_from_originals() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = "featured/blue.AVIF";
+    let url = "/images/featured/blue.AVIF";
+    let mut env = Env::empty();
+    env.set("GALLERIES", "featured")
+        .set("PUBLIC_URL", "https://photos.example");
+    let (plain, content) = startup_at(&env, dir.path()).expect("config");
+    fs::create_dir_all(plain.photos_dir.join("featured"))?;
+    let source = RgbaImage::from_pixel(2500, 100, Rgba([0, 0, 255, 255]));
+    let bytes = heifer::remux_metadata(
+        &encode(&source, "avif")?,
+        &heifer::MetadataPatch::new().with_xmp(heifer::MetadataAction::Replace(b"PRIVATE")),
+    )
+    .map_err(io::Error::other)?;
+    fs::write(plain.photos_dir.join(path), &bytes)?;
+    let library = Library::scan(&plain, None, None)?;
+    job(&library, path, 400, "webp").run(&library)?;
+    let app = router_with(AppState::new(&plain, content, 2026)?);
+    assert_eq!(
+        get(&app, &format!("{url}?original"), StatusCode::OK).await,
+        bytes
+    );
+    check_unmarked(
+        &get(&app, &format!("{url}?w=400"), StatusCode::OK).await,
+        (400, 16),
+    );
+
+    fs::create_dir_all(dir.path().join("config"))?;
+    fs::write(
+        dir.path().join("config/watermark.png"),
+        solid(32, 12, [255, 0, 0, 255]),
+    )?;
+    env.set("WATERMARK_POSITION", "center")
+        .set("WATERMARK_SIZE", "50")
+        .set("WATERMARK_OPACITY", "100");
+    for mode in ["true", "unmarked"] {
+        env.set("PROTECT_ORIGINALS", mode);
+        let (cfg, content) = startup_at(&env, dir.path()).expect("config");
+        let state = AppState::new(&cfg, content.clone(), 2026)?;
+        let app = router_with(state.clone());
+        get(&app, url, StatusCode::NOT_FOUND).await;
+        let library = Library::scan(&cfg, None, None)?;
+        assert_eq!(library.photos[path].variants, []);
+        let share = format!("/photo/featured.photo-{}", library.photos[path].id);
+        let mut queue = Pipeline::new(1);
+        queue.reconcile(Arc::new(library), false);
+        for (w, format) in [(400, "webp"), (400, "avif"), (DETAIL, "webp")] {
+            queue
+                .pending
+                .iter()
+                .find(|j| j.w == w && j.format == format)
+                .expect("scheduled")
+                .run(&queue.library)?;
+        }
+        state.refresh(&cfg, content, 2026)?;
+        let page = get(&app, &share, StatusCode::OK).await;
+        let page = String::from_utf8_lossy(&page);
+        assert!(
+            page.contains("data-zoom=\"2500 100 ") && page.contains("og:image"),
+            "{mode}"
+        );
+        let thumbnail = get(&app, url, StatusCode::OK).await;
+        let zoom = get(&app, &format!("{url}?original"), StatusCode::OK).await;
+        let avif = get(&app, &format!("{url}?w=400&format=avif"), StatusCode::OK).await;
+        for copy in [&thumbnail, &zoom, &avif] {
+            assert_ne!(copy.as_ref(), bytes);
+            assert!(!copy.windows(7).any(|s| s == b"PRIVATE"));
+        }
+        let decoded = heifer::decode(&avif).map_err(io::Error::other)?;
+        assert_eq!((decoded.width, decoded.height), (400, 16));
+        if mode == "true" {
+            check_mark(&thumbnail, 400);
+            check_mark(&zoom, 2500);
+        } else {
+            check_unmarked(&thumbnail, (400, 16));
+            check_unmarked(&zoom, (2500, 100));
+        }
+        let warm = Library::scan(&cfg, None, None)?;
+        assert_eq!(warm.photos[path].variants.len(), 3);
+        assert_eq!(fs::read(plain.photos_dir.join(path))?, bytes);
+        if mode == "unmarked" {
+            fs::write(cfg.photos_dir.join(path), &bytes[..bytes.len() - 1])?;
+            get(&app, &format!("{url}?original"), StatusCode::NOT_FOUND).await;
+            let broken = Library::scan(&cfg, None, None)?;
+            assert_eq!(broken.photos[path].variants, []);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn protected_gallery_previews_and_zoom_only_serve_marked_pixels() -> io::Result<()> {
     protected_routes("true").await
 }
@@ -168,10 +260,13 @@ async fn protected_routes(mode: &str) -> io::Result<()> {
     let source = solid(4200, 840, [0, 0, 255, 255]);
     fs::create_dir_all(cfg.photos_dir.join("featured"))?;
     fs::write(cfg.photos_dir.join(PATH), &source)?;
-    fs::write(
-        cfg.photos_dir.join("featured/skip.avif"),
-        include_bytes!("../../../tests/fixtures/wide.avif"),
-    )?;
+    let mut broken = include_bytes!("../../../tests/fixtures/wide.avif").to_vec();
+    let media = broken
+        .windows(4)
+        .position(|tag| tag == b"mdat")
+        .expect("media");
+    broken[media + 4..].fill(0);
+    fs::write(cfg.photos_dir.join("featured/skip.avif"), broken)?;
     fs::write(
         cfg.photos_dir.join("failed.png"),
         profiled_png(vec![0; 256]),
@@ -183,18 +278,15 @@ async fn protected_routes(mode: &str) -> io::Result<()> {
     let share = format!("/photo/featured.photo-{id}");
     let mut queue = Pipeline::new(1);
     queue.reconcile(Arc::new(library), false);
-    assert!(
-        queue
+    let library = &queue.library;
+    for path in ["featured/skip.avif", "failed.png"] {
+        let task = queue
             .pending
             .iter()
-            .all(|job| job.path != "featured/skip.avif")
-    );
-    let library = &queue.library;
-    assert!(
-        job(library, "failed.png", 400, "webp")
-            .run(library)
-            .is_err()
-    );
+            .find(|job| job.path == path && job.format == "webp")
+            .expect("scheduled");
+        assert!(task.run(library).is_err());
+    }
     for url in [
         URL,
         &share,

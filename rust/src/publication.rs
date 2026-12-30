@@ -177,9 +177,9 @@ fn inspect(app_root: &Path) -> io::Result<(Report, Vec<Vec<String>>)> {
     let mut duplicates = photos::Duplicates::default();
     let quality = photos::quality_report(&root, io::sink(), Some(&mut duplicates), |path| {
         if protected
-            && path.extension().is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("gif") || ext.eq_ignore_ascii_case("avif")
-            })
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
         {
             unavailable += 1;
         } else if let Some(check) = &mut descriptions {
@@ -404,7 +404,7 @@ fn check_photos(quality: io::Result<QualityReport>, unavailable: usize, report: 
     }
     if unavailable > 0 {
         report.problems.push(format!(
-            "{unavailable} GIF or AVIF files cannot be displayed with original protection. Export as JPEG, PNG or WebP."
+            "Original protection cannot display GIF files ({unavailable}). Export as JPEG, PNG or WebP."
         ));
     }
     if data.incomplete > 0 {

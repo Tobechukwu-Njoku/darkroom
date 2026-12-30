@@ -140,6 +140,25 @@ fn valid_png_over_chunk_budget_is_incomplete_instead_of_corrupt() -> io::Result<
 }
 
 #[test]
+fn avif_inspection_decodes_the_frame_and_limits_the_uncropped_canvas() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut bytes = include_bytes!("fixtures/crop.avif").to_vec();
+    let locate = |tag: &[u8]| bytes.windows(4).position(|s| s == tag).expect("box");
+    let start = locate(b"mdat") + 4;
+    let width = locate(b"ispe") + 8;
+    bytes[start..].fill(0);
+    fs::write(dir.path().join("bad.avif"), &bytes)?;
+    bytes[width..width + 4].copy_from_slice(&4_000_000u32.to_be_bytes());
+    fs::write(dir.path().join("large.avif"), &bytes)?;
+    let report = check_quality(dir.path(), io::sink())?;
+    assert_eq!(
+        (report.inspected, report.unreadable, report.incomplete),
+        (0, 1, 1)
+    );
+    Ok(())
+}
+
+#[test]
 fn accepts_supported_originals_including_rotated_webp() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     for name in [

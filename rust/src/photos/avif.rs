@@ -8,9 +8,15 @@ use std::{
 
 const MAX_META: u64 = 4 * 1024 * 1024;
 
+mod input;
+pub(super) use input::{decode, parse};
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Geometry {
+    primary: u32,
     coded: (u32, u32),
+    // After crop and rotation, before correcting non-square pixel spacing.
+    pixels: (u32, u32),
     pub display: Dimensions,
 }
 
@@ -18,7 +24,9 @@ impl Geometry {
     // A decoder may ignore a clean aperture or reject it entirely. The
     // derivative must already have the expected pixels before transforms.
     pub fn matches_derivative(&self, expected: (u32, u32)) -> bool {
-        self.coded == expected && self.display == (expected.0, expected.1, 1)
+        self.coded == expected
+            && self.pixels == expected
+            && self.display == (expected.0, expected.1, 1)
     }
 }
 
@@ -26,6 +34,7 @@ impl Geometry {
 pub(super) enum Check {
     Header,
     CompleteOriginal,
+    Input,
     Derivative,
 }
 
@@ -70,6 +79,8 @@ pub(super) fn geometry(
         }
         offset += length;
         match &header[4..] {
+            b"ftyp" if check == Check::Input && (start > 16 || length > 4096) => return Ok(None),
+            b"moov" | b"mini" if check == Check::Input => return Ok(None),
             b"meta" if metadata.is_none() && offset - start <= MAX_META => {
                 let mut data = vec![0; usize::try_from(offset - start).expect("bounded metadata")];
                 reader.read_exact(&mut data)?;
@@ -84,7 +95,7 @@ pub(super) fn geometry(
         return Ok(None);
     }
     let payloads = (check != Check::Header).then_some(media.as_slice());
-    Ok(metadata.and_then(|meta| primary(&meta, payloads)))
+    Ok(metadata.and_then(|meta| primary(&meta, payloads, check == Check::Input)))
 }
 
 fn number(data: &mut &[u8], width: usize) -> Option<u64> {
@@ -98,14 +109,19 @@ fn next_box<'a>(input: &mut &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
     Some((tag, input.split_off(..len.checked_sub(8)?)?))
 }
 
-fn primary(mut meta: &[u8], media: Option<&[Range<u64>]>) -> Option<Geometry> {
+fn primary(mut meta: &[u8], media: Option<&[Range<u64>]>, input: bool) -> Option<Geometry> {
     meta.split_off(..4)?; // FullBox version and flags
     let mut id = None;
     let mut locations = None;
     let mut properties = None;
+    let mut infos = None;
+    let mut references = false;
     while !meta.is_empty() {
         let (tag, mut data) = next_box(&mut meta)?;
         match tag {
+            b"iinf" if input && infos.is_none() => infos = Some(data),
+            b"iref" if input && !references => references = true,
+            b"iinf" | b"iref" if input => return None,
             b"pitm" if id.is_none() => {
                 let size = match data.split_off(..4)?[0] {
                     0 => 2,
@@ -121,13 +137,39 @@ fn primary(mut meta: &[u8], media: Option<&[Range<u64>]>) -> Option<Geometry> {
         }
     }
     let id = id?;
+    if input {
+        unique_items(infos?)?;
+    }
     if let Some(media) = media {
-        extents(locations?, id, media)?;
+        extents(locations?, id, media, input)?;
     }
     display(properties?, id)
 }
 
-fn extents(mut data: &[u8], id: u64, media: &[Range<u64>]) -> Option<()> {
+// The decoder keeps the first declaration for each ID. Never let that
+// silently hide a metadata item or change which plane is decoded.
+fn unique_items(mut infos: &[u8]) -> Option<()> {
+    let version = infos.split_off(..4)?[0];
+    let count = number(&mut infos, if version == 0 { 2 } else { 4 })?;
+    let mut ids = std::collections::BTreeSet::new();
+    if count > super::metadata::MAX_CHUNKS as u64 {
+        return None;
+    }
+    for _ in 0..count {
+        let (tag, mut item) = next_box(&mut infos)?;
+        let width = match item.split_off(..4)?[0] {
+            2 => 2,
+            3 => 4,
+            _ => return None,
+        };
+        if tag != b"infe" || !ids.insert(number(&mut item, width)?) || number(&mut item, 2)? != 0 {
+            return None;
+        }
+    }
+    infos.is_empty().then_some(())
+}
+
+fn extents(mut data: &[u8], id: u64, media: &[Range<u64>], input: bool) -> Option<()> {
     let version = data.split_off(..4)?[0];
     let id_size = match version {
         0 | 1 => 2,
@@ -162,7 +204,7 @@ fn extents(mut data: &[u8], id: u64, media: &[Range<u64>]) -> Option<()> {
         let reference = number(&mut data, 2)?;
         let start = number(&mut data, base)?;
         let extents = number(&mut data, 2)?;
-        if !selected {
+        if !selected && !input {
             data.split_off(
                 ..usize::try_from(extents)
                     .ok()?
@@ -170,10 +212,10 @@ fn extents(mut data: &[u8], id: u64, media: &[Range<u64>]) -> Option<()> {
             )?;
             continue;
         }
-        if found || construction != 0 || reference != 0 || extents == 0 {
+        if (selected && found) || construction != 0 || reference != 0 || extents == 0 {
             return None;
         }
-        found = true;
+        found |= selected;
         for _ in 0..extents {
             data.split_off(..index)?;
             let begin = start.checked_add(number(&mut data, offset)?)?;
@@ -242,6 +284,7 @@ fn display(mut properties: &[u8], id: u64) -> Option<Geometry> {
     let mut position = 0;
     let mut size = None;
     let mut aperture = None;
+    let mut aspect = None;
     let mut rotation = None;
     let mut mirror = None;
     // At most 255 associations refer to at most 32,767 property positions.
@@ -264,9 +307,17 @@ fn display(mut properties: &[u8], id: u64) -> Option<Geometry> {
                 ));
             }
             b"clap" if aperture.is_none() && data.len() == 32 => aperture = Some(data),
+            b"pasp" if aspect.is_none() && data.len() == 8 => {
+                let horizontal = u32::from_be_bytes(data[..4].try_into().ok()?);
+                let vertical = u32::from_be_bytes(data[4..].try_into().ok()?);
+                if horizontal == 0 || vertical == 0 {
+                    return None;
+                }
+                aspect = Some((horizontal, vertical));
+            }
             b"irot" if rotation.is_none() && matches!(data, [0..=3]) => rotation = Some(data[0]),
             b"imir" if mirror.is_none() && matches!(data, [0..=1]) => mirror = Some(data[0]),
-            b"ispe" | b"clap" | b"irot" | b"imir" => return None,
+            b"ispe" | b"clap" | b"irot" | b"imir" | b"pasp" => return None,
             _ => (),
         }
     }
@@ -279,11 +330,25 @@ fn display(mut properties: &[u8], id: u64) -> Option<Geometry> {
         w = cropped(w, &crop[..8], &crop[16..24])?;
         h = cropped(h, &crop[8..16], &crop[24..])?;
     }
+    let mut pixels = (w, h);
+    // Fit square display pixels inside the aperture, never enlarge a side.
+    if let Some((x, y)) = aspect {
+        let scale = |n, a, b| {
+            let scaled = (u64::from(n) * u64::from(a) + u64::from(b / 2)) / u64::from(b);
+            u32::try_from(scaled.max(1)).ok()
+        };
+        if x < y {
+            w = scale(w, x, y)?;
+        } else {
+            h = scale(h, y, x)?;
+        }
+    }
     // irot counts counter-clockwise quarter turns. Record the equivalent
     // EXIF orientation alongside the already oriented display dimensions.
     let turns = rotation.unwrap_or(0);
     if turns % 2 == 1 {
         std::mem::swap(&mut w, &mut h);
+        pixels = (pixels.1, pixels.0);
     }
     // AVIF applies imir after rotation. Axis 0 swaps top and bottom, axis
     // 1 swaps left and right. Only identity is admissible for a derivative.
@@ -293,7 +358,9 @@ fn display(mut properties: &[u8], id: u64) -> Option<Geometry> {
         Some(_) => [2, 7, 4, 5],
     };
     Some(Geometry {
+        primary: u32::try_from(id).ok()?,
         coded,
+        pixels,
         display: (w, h, orientations[usize::from(turns)]),
     })
 }

@@ -903,6 +903,29 @@ fn incomplete_beats_findings_and_never_follows_links() {
 }
 
 #[test]
+fn avif_checks_exif_and_xmp_without_disclosing_values() {
+    let dir = tempfile::tempdir().expect("stage");
+    let path = dir.path().join("still.AVIF");
+    let plain = include_bytes!("fixtures/wide.avif");
+    fs::write(&path, plain).expect("plain");
+    run(dir.path(), &["."], 0);
+    let extra = [plain.as_slice(), b"\0\0\0\x1fuuid0123456789abcdefPRIVATE"].concat();
+    fs::write(&path, extra).expect("ancillary");
+    assert!(run(dir.path(), &["."], 1).contains("application metadata"));
+    let exif = tagged();
+    let tags = heifer::MetadataPatch::new()
+        .with_exif(heifer::MetadataAction::Replace(&exif))
+        .with_xmp(heifer::MetadataAction::Replace(b"PRIVATE"));
+    fs::write(
+        &path,
+        heifer::remux_metadata(plain, &tags).expect("metadata"),
+    )
+    .expect("photo");
+    let out = run(dir.path(), &["."], 1);
+    assert!(out.contains("GPS") && out.contains("XMP"), "{out}");
+}
+
+#[test]
 fn missing_unsupported_damaged_and_oversized_are_never_clean() {
     let tmp = tempfile::tempdir().expect("stage");
     let dir = tmp.path();
@@ -930,8 +953,8 @@ fn missing_unsupported_damaged_and_oversized_are_never_clean() {
         ("bad.webp", WEBP[..WEBP.len() - 2].to_vec()),
         ("broken-exif.webp", webp(b"II*\0\0\0\0\0")),
         (
-            "unsupported.avif",
-            include_bytes!("fixtures/wide.avif").to_vec(),
+            "incomplete.avif",
+            include_bytes!("fixtures/wide.avif")[..260].to_vec(),
         ),
         (
             "disguised.png",

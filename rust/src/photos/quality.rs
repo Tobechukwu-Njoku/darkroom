@@ -228,7 +228,15 @@ fn verify(file: &File, name: &str, bytes: &[u8]) -> Result<(u32, u32), Problem> 
     } else if format != ImageFormat::Png && !metadata::complete(file, size) {
         return Err(Problem::Unreadable);
     }
-    if !matches!(format, ImageFormat::Gif | ImageFormat::Avif) {
+    if format == ImageFormat::Avif {
+        super::avif::decode(bytes, (w, h, orientation), MAX_PIXELS, 256 * 1024 * 1024).map_err(
+            |error| match error.kind() {
+                io::ErrorKind::FileTooLarge => Problem::Limit,
+                io::ErrorKind::Unsupported => Problem::Unsupported,
+                _ => Problem::Unreadable,
+            },
+        )?;
+    } else if format != ImageFormat::Gif {
         decode(bytes, format, raw)?;
     }
     Ok((w, h))

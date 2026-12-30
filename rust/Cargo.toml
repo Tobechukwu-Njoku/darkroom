@@ -19,6 +19,10 @@ fast_image_resize = { version = "6", features = ["image"] }
 webpx = { version = "0.4.1", default-features = false, features = ["encode", "std"] }
 # Keep the encoders serial inside each background worker.
 ravif = { version = "0.13", default-features = false }
+heifer = { version = "1.12.1", default-features = false, features = ["avif"] }
+# Inspect the same decoder's frame headers and associated colour properties.
+heifer-av1-dec = "1.11"
+heifer-isobmff = "1.11"
 rgb = "0.8"
 rayon = "1"
 image-webp = "0.2.5"
