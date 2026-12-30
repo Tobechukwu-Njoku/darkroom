@@ -1376,9 +1376,16 @@ Tab to the thumbnails, then use Left and Right to move between them and
 Enter to open one. Escape returns focus to the button and hides the strip.
 Press Enter or Space on **Show thumbnails** to focus the current thumbnail.
 
-The strip reuses photos already in the browser or loads small published
-copies with the same watermark settings. A number keeps the link usable
-when no preview is available.
+Choose **Show all photos** beside the strip to open a scrollable grid of
+the whole gallery. It opens on the current photo and pauses any slideshow.
+Scroll and tap a photo, or use the arrow keys and press Enter. Home and
+End jump to the first and last photos. **Back to photo** or Escape closes
+the grid and returns focus to **Show all photos**.
+
+The strip and grid reuse photos already in the browser or load small
+published copies with the same watermark settings. The grid loads previews
+as they come into view. A number keeps the link usable when no preview
+is available.
 
 ### Play a slideshow
 
