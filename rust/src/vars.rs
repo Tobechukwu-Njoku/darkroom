@@ -363,8 +363,9 @@ pub const VARS: &[Var] = &[
 /// All-caps words that appear in the documentation and are not settings, so the readers that scan
 /// for variable-shaped tokens do not report them as undocumented.
 pub const NOT_SETTINGS: &[&str] = &[
-    "JPEG", "PNG", "WEBP", "AVIF", "GIF", "SVG", "HTML", "JSON", "HTTP", "HTTPS", "MIT", "GPS",
-    "URL", "URLS", "CSS", "GHCR", "SMTP", "TLS", "UTF", "CSP", "DOM", "CPU", "RAM",
+    "HEIC", "HEIF", "HEVC", "JPEG", "PNG", "WEBP", "AVIF", "GIF", "SVG", "HTML", "JSON", "HTTP",
+    "HTTPS", "MIT", "GPS", "URL", "URLS", "CSS", "GHCR", "SMTP", "TLS", "UTF", "CSP", "DOM", "CPU",
+    "RAM",
 ];
 
 /// Looks a name up, mapping a concrete `GALLERY_FAUNA_TITLE` onto its family.

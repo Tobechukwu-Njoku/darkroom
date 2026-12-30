@@ -183,7 +183,7 @@ fn inspect(
     read_captions: bool,
 ) -> Result<(Vec<&'static str>, CaptionFields), &'static str> {
     let extension = name.rsplit_once('.').ok_or("unsupported file")?.1;
-    if !["jpg", "jpeg", "png", "webp", "avif"]
+    if !["jpg", "jpeg", "png", "webp", "avif", "heic", "heif"]
         .iter()
         .any(|s| extension.eq_ignore_ascii_case(s))
     {

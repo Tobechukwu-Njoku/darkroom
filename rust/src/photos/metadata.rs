@@ -3,7 +3,7 @@
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::os::unix::fs::FileExt;
 
-use super::avif::{self, Check};
+use super::heif::{self, Check};
 use image::metadata::Orientation;
 use imagesize::ImageType;
 
@@ -35,7 +35,7 @@ pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
         let mut source = file;
         &head[4..8] == b"ftyp"
             && matches!(
-                avif::geometry(&mut source, Check::CompleteOriginal),
+                heif::geometry(&mut source, Check::CompleteOriginal),
                 Ok(Some(_))
             )
             && source.rewind().is_ok()
@@ -258,7 +258,7 @@ fn parse(input: impl Read + Seek) -> Option<Dimensions> {
     let mut reader = BufReader::with_capacity(1024, input);
     let kind = imagesize::reader_type(&mut reader).ok()?;
     if matches!(kind, ImageType::Heif(_)) {
-        return Some(avif::geometry(&mut reader, Check::Header).ok()??.display);
+        return Some(heif::geometry(&mut reader, Check::Header).ok()??.display);
     }
     let (mut w, mut h, orientation) = if kind == ImageType::Jpeg {
         reader.seek(SeekFrom::Start(2)).ok()?;

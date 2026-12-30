@@ -453,6 +453,18 @@ function thumbnail(image, size) {
   return canvas;
 }
 
+const heicName = name => /\.hei[cf]$/i.test(name);
+const heicHelp = 'This browser could not preview the HEIC or HEIF selection. Darkroom can still convert supported stills on the server.';
+const heicDecodeError = new Error(heicHelp);
+
+async function decodePhoto(image, file) {
+  try {
+    await image.decode();
+  } catch (error) {
+    throw heicName(file.name) ? heicDecodeError : error;
+  }
+}
+
 function localPhoto(file, image, size) {
   return {
     file, name: file.name, image: size ? thumbnail(image, size) : image,
@@ -478,12 +490,13 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
         if (!names.every(photoName) || new Set(names).size !== names.length) throw new Error();
       } else if (files.length > (pngOnly ? 1 : 3)) throw new Error();
       for (const file of files) {
-        if (!byId(id).accept.split(',').includes(file.type)) throw new Error();
+        if (!byId(id).accept.split(',').includes(file.type) &&
+            (pngOnly || !heicName(file.name))) throw new Error();
         if (pngOnly) await checkPng(file, isWatermark);
         const image = new Image();
         image.src = URL.createObjectURL(file);
         loaded.push(image);
-        await image.decode();
+        await decodePhoto(image, file);
         if (attempt !== revision[id]) return;
         if (pngOnly && image.naturalWidth * image.naturalHeight > 4194304) throw new Error();
         if (!pngOnly) {
@@ -512,11 +525,13 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
       notice('');
       showImages();
       if (isWatermark) requestAnimationFrame(revealWatermark);
-    } catch {
+    } catch (error) {
       if (attempt === revision[id]) notice(isWatermark
         ? 'Choose a visible, still PNG watermark up to 4 MiB and 4096 pixels per side. The previous preview is unchanged.'
         : pngOnly
         ? 'Choose a smaller PNG logo, up to 4 MiB and 4096 pixels per side. A transparent square works well.'
+        : error === heicDecodeError
+        ? heicHelp + ' The previous selection is unchanged.'
         : organising
         ? 'Choose photos with distinct, visible filenames this browser can open as JPEG, PNG, WebP, AVIF or GIF. The previous selection is unchanged.'
         : 'Choose one to three photos this browser can open as JPEG, PNG, WebP, AVIF or GIF.', true);

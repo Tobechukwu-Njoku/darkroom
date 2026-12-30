@@ -5,6 +5,9 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::Command;
 
+#[path = "fixtures/heic.rs"]
+mod heic;
+
 fn photo(width: u32, tagged: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, width, 1);
@@ -79,6 +82,28 @@ fn both_formats(root: &Path, cmd: &mut Command, status: i32) -> String {
             .1;
     }
     html
+}
+
+#[test]
+fn heic_publication_distinguishes_grid_structure_from_private_data() -> io::Result<()> {
+    let dir = site()?;
+    let root = dir.path();
+    let file = root.join("photos/PRIVATE album/phone.HEIC");
+    fs::write(&file, heic::inline_grid(&[]))?;
+    let summary = run(root, &mut command(root), 1);
+    assert!(
+        summary.contains("Metadata — 1 inspected, 0 flagged."),
+        "{summary}"
+    );
+    assert!(summary.contains("Advice for small photos (1)"));
+    assert!(!summary.contains("Review metadata"));
+    for bytes in [heic::inline_grid(b"PRIVATE"), heic::blue_grid()] {
+        fs::write(&file, bytes)?;
+        let summary = run(root, &mut command(root), 1);
+        assert!(summary.contains("Metadata — 1 inspected, 1 flagged."));
+        assert!(summary.contains("Review metadata"));
+    }
+    Ok(())
 }
 
 #[test]
@@ -461,7 +486,7 @@ fn advice_and_flags_survive_broken_and_incomplete_entries() -> io::Result<()> {
     assert!(out.contains("1 flagged") && !out.contains("small"));
 
     fs::write(folder.join("PRIVATE.jpg"), b"PRIVATE")?;
-    fs::write(folder.join("PRIVATE.heic"), b"PRIVATE")?;
+    fs::write(folder.join("PRIVATE.tiff"), b"PRIVATE")?;
     fs::write(folder.join("IMG_1234.png"), photo(799, false))?;
     symlink(&photo_path, folder.join("PRIVATE-link.png"))?;
     let out = run(root, &mut command(root), 2);

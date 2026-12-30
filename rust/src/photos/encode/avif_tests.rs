@@ -1,5 +1,5 @@
 use super::*;
-use crate::photos::avif::{Check, decode, geometry};
+use crate::photos::heif::{Check, Codec, decode, geometry};
 use heifer::{CleanAperture, HeifFile, MetadataPatch, TransformAction::Set};
 use heifer_isobmff::{
     boxes::ColorInfo,
@@ -13,7 +13,7 @@ const CROP: &[u8] = include_bytes!("../../../tests/fixtures/crop.avif");
 
 fn pixels(bytes: &[u8]) -> io::Result<RgbaImage> {
     let layout = geometry(&mut Cursor::new(bytes), Check::Header)?.expect("layout");
-    decode(bytes, layout.display, 10000, 1024 * 1024)
+    decode(Codec::Av1, bytes, layout.display, 10000, 1024 * 1024)
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn avif_pixel_aspect_changes_the_target_without_recropping() -> io::Result<()> {
 fn avif_limits_cover_coded_pixels_and_reject_invalid_frames() {
     for (count, budget) in [(256, 4096), (512, 4095)] {
         assert_eq!(
-            decode(CROP, (16, 16, 1), count, budget)
+            decode(Codec::Av1, CROP, (16, 16, 1), count, budget)
                 .expect_err("limit")
                 .kind(),
             io::ErrorKind::FileTooLarge
@@ -164,5 +164,5 @@ fn avif_limits_cover_coded_pixels_and_reject_invalid_frames() {
     let mut corrupt = WIDE.to_vec();
     corrupt[locate(b"mdat") + 4..].fill(0);
     assert!(pixels(&corrupt).is_err());
-    assert!(decode(WIDE, (32, 16, 3), 512, 4096).is_err());
+    assert!(decode(Codec::Av1, WIDE, (32, 16, 3), 512, 4096).is_err());
 }
