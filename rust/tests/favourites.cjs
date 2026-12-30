@@ -29,7 +29,9 @@ module.exports = async function favourites(browser, base, exif, checkIcon) {
     return heart.getAttribute('data-key');
   };
   try {
-    await go('/urban');
+    // Language parameters have no effect with multilingual navigation off.
+    await go('/urban?lang=fr');
+    assert.equal(await open.getAttribute('aria-label'), 'Favourites (0)');
     await page.locator('#tile-1').focus();
     await key('Enter');
     await page.locator('.shot:target:focus .close').waitFor();

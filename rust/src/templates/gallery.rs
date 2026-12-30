@@ -242,11 +242,12 @@ impl<'a> Photo<'a> {
                 @if let Some(key) = enquiry {
                     a.enquire href=(self.lang.url(&format!("/contact?photo={key}"))) { "Enquire" }
                     @if key.len() <= crate::contact::MAX_KEY {
-                        button.favourite hidden type="button" data-key=(key)
-                            aria-label="Favourite this photograph" aria-pressed="false" title="Favourite" {
+                        @let lang = site.multilingual().then_some(self.lang.code);
+                        button.favourite hidden type="button" data-key=(key) lang=[lang]
+                            aria-label=(self.lang.favourite_photo) aria-pressed="false" title=(self.lang.favourite) {
                             (super::heart())
                         }
-                        span.saved role="status" {}
+                        span.saved role="status" lang=[lang] {}
                     }
                 }
                 @if site.multilingual() {

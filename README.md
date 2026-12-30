@@ -254,9 +254,10 @@ memory. The XML sitemap keeps the default links.
 
 This translates navigation, page headings, form labels and common controls.
 Gallery titles, biographies, captions and other supplied text stay as written.
-Viewer controls, scripted favourites, generated descriptions and contact
-messages still use English. Links from the saved favourites list and links in
-mail open in English. Choose a language before typing a message. Switching
+The favourites list and its photo links use the current page language.
+Other viewer controls, thumbnail announcements, generated descriptions and
+contact messages still use English. Links in mail open in English.
+Choose a language before typing a message. Switching
 loads a new page and keeps a single photo enquiry, but discards form drafts
 and does not carry a list of favourites in the address.
 
@@ -1489,6 +1490,12 @@ across galleries, open a photo in a new tab, remove individual photos or
 choose **Clear all**. Screen readers announce each favourite’s position in
 the list so matching descriptions are easier to tell apart. No setup is
 needed when adding files to folders.
+
+With [multilingual navigation](#offer-a-language-choice) enabled, the heart,
+saved count, list controls and feedback follow the language of each tab.
+Changing languages keeps the same list and the descriptions saved with it.
+Opening a saved photo or starting an enquiry uses the language of the page
+you are on, even if you saved the photo in a different language.
 
 Choose **Enquire about favourites** to send one message about the whole list.
 Only **Send** submits the selection. The email lists each photo’s current file
