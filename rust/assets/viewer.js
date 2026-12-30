@@ -10,13 +10,37 @@
     return width && viewer.children[Math.round(viewer.scrollLeft / width)];
   }
 
+  // Mount an empty live region first. Only the operation that owns it can
+  // clear it, even if an earlier decode finishes on the same slide.
+  const status = document.createElement('span');
+  status.className = 'photo-loading';
+  status.setAttribute('role', 'status');
+  let loading, loadingTimer;
+  function clearLoading(view) {
+    if (loading !== view) return;
+    clearTimeout(loadingTimer);
+    status.textContent = '';
+    status.remove();
+    loading = null;
+  }
+  function showLoading(view, message) {
+    if (loading === view) return;
+    if (loading) clearLoading(loading);
+    loading = view;
+    view.shot.append(status);
+    loadingTimer = setTimeout(() => {
+      if (loading === view && visible() === view.shot) status.textContent = message;
+    }, 300);
+  }
+
   // Only copy pixels the gallery already has. drawImage reads the whole
   // selected source, including the sides of a cropped panorama.
   const motion = matchMedia('(prefers-reduced-motion: no-preference)');
   let preview;
   function clearPreview() {
     if (!preview) return;
-    preview.tile.removeEventListener('load', paintPreview);
+    clearLoading(preview);
+    preview.tile?.removeEventListener('load', paintPreview);
     preview.animation?.cancel();
     preview.layer.remove();
     preview = null;
@@ -59,8 +83,9 @@
     const img = shot.querySelector('picture img');
     if (img.complete) return;
     const tile = previewTile(shot, img);
-    if (!tile) return;
     preview = { shot, tile, img, layer: document.createElement('div') };
+    showLoading(preview, labels.loadingPhoto);
+    if (!tile) return;
     if (tile.complete) paintPreview();
     else tile.addEventListener('load', paintPreview, { once: true });
   }
@@ -69,6 +94,7 @@
     if (view?.img !== event.target) return;
     try {
       await view.img.decode();
+      clearLoading(view);
       if (preview === view && view.layer.isConnected && !view.shot.matches('.magnified') && motion.matches) {
         view.animation = view.layer.animate({ opacity: [1, 0] }, 120);
         await view.animation.finished;
@@ -79,9 +105,11 @@
       if (preview === view) clearPreview();
     }
   }, true);
-  viewer.addEventListener('error', event => {
-    if (preview?.img === event.target) clearPreview();
-  }, true);
+  for (const type of ['error', 'abort']) {
+    viewer.addEventListener(type, event => {
+      if (preview?.img === event.target) clearPreview();
+    }, true);
+  }
   viewer.addEventListener('scroll', previewVisible);
   viewer.addEventListener('focusin', previewVisible);
   window.addEventListener('hashchange', previewVisible);
@@ -315,11 +343,15 @@
     view.original = image;
     image.alt = '';
     image.src = url.href;
+    showLoading(view, labels.loadingDetail);
     try {
       await image.decode();
     } catch {
+      view.original = null;
       if (active === view) failed.add(url.href);
       return;
+    } finally {
+      clearLoading(view);
     }
     if (active !== view) return;
     // Moving a decoded img into a picture can start source selection again.
@@ -337,7 +369,11 @@
     if (view.layer) {
       if (!needsDetail(view)) view.layer.remove();
       else if (!view.layer.isConnected) view.shot.append(view.layer);
-    } else if (!view.original && view.img.dataset.zoom) {
+    } else if (view.original) {
+      // Resetting the zoom keeps an in-flight request reusable.
+      if (needsDetail(view)) showLoading(view, labels.loadingDetail);
+      else clearLoading(view);
+    } else if (view.img.dataset.zoom) {
       view.timer = setTimeout(() => {
         view.timer = null;
         upgrade(view);
@@ -347,6 +383,7 @@
 
   function fitPhoto() {
     if (!active) return;
+    clearLoading(active);
     const { shot, layer, timer } = active;
     clearTimeout(timer);
     layer?.remove();

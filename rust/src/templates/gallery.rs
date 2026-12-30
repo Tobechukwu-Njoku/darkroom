@@ -430,6 +430,7 @@ pub(super) fn render(
                 @let labels = &site.lang.viewer;
                 div.viewer role="region" aria-label=(labels.name)
                     data-resume-photo=(labels.resume_photo) data-zoom-in=(labels.zoom)
+                    data-loading-photo=(labels.loading_photo) data-loading-detail=(labels.loading_detail)
                     data-reset-zoom=(labels.reset_zoom) data-copy=(labels.copy)
                     data-copied=(labels.copied) data-play=(labels.play)
                     data-pause-show=(labels.pause_show) data-fullscreen=(labels.fullscreen)

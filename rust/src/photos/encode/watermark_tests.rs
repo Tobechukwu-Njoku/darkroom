@@ -236,6 +236,7 @@ async fn protected_viewer_preview_browsers() -> io::Result<()> {
     for path in library.photos.keys().filter(|p| !p.starts_with("urban/")) {
         job(&library, path, 400, "webp").run(&library)?;
     }
+    job(&library, "fauna/1.png", DETAIL, "webp").run(&library)?;
     for (path, _) in photos {
         for width in [400, 800] {
             job(&library, path, width, "webp").run(&library)?;

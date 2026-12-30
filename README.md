@@ -1541,6 +1541,13 @@ including any watermark and the full width of a cropped panorama. The preview
 adds no download and disappears when you leave the photo or loading fails.
 With reduced motion enabled, the larger photo replaces it without a fade.
 
+If a photo or a sharper zoom copy takes more than 300 milliseconds to load,
+a small message appears over the photo. Screen readers can announce it in
+the selected language. The message leaves the preview and controls in place,
+stays behind the language menu and clears when loading finishes, fails or
+is no longer needed. This works automatically with JavaScript enabled and
+adds no image requests.
+
 With JavaScript enabled, controls and captions fade after four seconds of
 inactivity. Tap the photo, move the pointer or use the keyboard to bring
 them back. Controls stay visible while you tab through them. With reduced

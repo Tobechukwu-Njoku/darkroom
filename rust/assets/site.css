@@ -584,6 +584,23 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
 .shot.magnified img:active { cursor: grabbing; }
 .shot .detail img { pointer-events: none; }
 .shot:has(.detail) picture img { opacity: 0; }
+.photo-loading {
+  position: absolute;
+  grid-area: 2 / 1 / 3 / 2;
+  z-index: 1;
+  justify-self: center;
+  bottom: 8px;
+  pointer-events: none;
+  color: white;
+  font-size: 14px;
+  text-align: center;
+}
+.photo-loading:not(:empty) {
+  padding: 5px 12px;
+  border-radius: 1em;
+  background: #060608d9;
+}
+.exhibition .photo-loading { top: max(16px, env(safe-area-inset-top)); bottom: auto; }
 .legend button {
   display: inline-grid;
   place-items: center;
@@ -782,6 +799,8 @@ body:not(:has(:target)) .shot[autofocus] :is(.close,.controls) { visibility: vis
 .prev svg { transform: scaleX(-1); }
 .photo-actions {
   position: absolute;
+  /* Keep the open language menu above the loading message on short screens. */
+  z-index: 2;
   top: 10px;
   left: 12px;
   display: flex;
