@@ -166,6 +166,7 @@
     function current() {
       const shot = visible();
       if (shot) {
+        resume?.remove();
         last = shot.id;
         changed = true;
       }
@@ -211,10 +212,11 @@
       window.addEventListener(event, interrupt, { once: true, passive: true });
     }
     window.addEventListener('scroll', () => { interrupted = changed = true; });
+    // The controls can be ready for a keyboard close before hashchange.
+    viewer.addEventListener('focusin', current);
     viewer.addEventListener('scroll', current);
     window.addEventListener('hashchange', () => {
       interrupted = true;
-      if (viewer.clientWidth) resume?.remove();
       current();
     });
     window.addEventListener('pagehide', save);
