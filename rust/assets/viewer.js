@@ -650,12 +650,23 @@
   // Closing the viewer or starting an exhibition only detaches the strip.
   // Only the visitor's toggle changes the preference for this document.
   let showThumbnails = true;
+  function updateThumbnail(link, shot) {
+    const saved = shot.querySelector('.favourite')?.getAttribute('aria-pressed') === 'true';
+    link.classList.toggle('saved-thumbnail', saved);
+    link.setAttribute('aria-label', link.dataset.thumbnailLabel + (saved ? ', saved to favourites' : ''));
+  }
+  document.addEventListener('favouriteschange', () => {
+    for (const link of viewer.querySelectorAll('a[data-thumbnail-label]')) {
+      updateThumbnail(link, document.getElementById(link.hash.slice(1)));
+    }
+  });
   function thumbnail(shot, index) {
     const link = document.createElement('a');
     link.href = '#' + shot.id;
     link.textContent = index + 1;
     const tile = document.getElementById(shot.querySelector('.close').hash.slice(1));
-    link.setAttribute('aria-label', tile.getAttribute('aria-label'));
+    link.dataset.thumbnailLabel = tile.getAttribute('aria-label');
+    updateThumbnail(link, shot);
     const img = tile.querySelector('img');
     const loaded = img.naturalWidth ? img : shot.querySelector('picture img');
     if (loaded.naturalWidth) {
