@@ -25,6 +25,8 @@ fn clear_render_fields(photo: &mut Value) {
     fields.remove("originalBytes");
     fields.remove("viewerExif");
     fields.remove("viewerDescription");
+    // Only an explicit, uniquely matched Studio edit can publish a credit.
+    fields.remove("copyright");
     fields.remove("tint");
     fields.remove("namedCover");
     fields.remove("cropStyle");

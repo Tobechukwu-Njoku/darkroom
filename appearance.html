@@ -164,7 +164,7 @@
             <p id="currentCover" role="status"></p>
             <p>Darkroom checks the published photos. Without a match it tries <code>cover.jpg</code>, then picks automatically.</p>
             <h3>Photo text, order &amp; focal points</h3>
-            <p>Use <strong>Edit text</strong> for a public title, description or screen reader text. Match the gallery ID and filename exactly. Only unique matches in a gallery receive edits.</p>
+            <p>Use <strong>Edit text</strong> for a public title, description, alt text or copyright. Choose <strong>Edit multiple photos</strong> to select a group in this gallery. Only unique matches by gallery ID and filename receive edits.</p>
             <p>Drag a row or use the arrows to move photos. Moving saves the whole list, including earlier choices. Other photos follow in site order. Choose the files again to see missing thumbnails.</p>
             <p>Use <strong>Focal point</strong> to keep a subject in view on covers and mobile panorama previews. This leaves the order and full photo unchanged.</p>
             <div class="actions">
@@ -172,6 +172,7 @@
               <button id="clearPhotoOrder">Clear order</button>
             </div>
             <p id="orderStatus" role="status"></p>
+            <button id="bulkText" aria-haspopup="dialog" hidden>Edit multiple photos</button>
             <ol id="covers" aria-label="Photo order, cover, text and focal points"></ol>
             <div id="missingText" hidden>
               <h3>Other saved photo text</h3>
@@ -317,6 +318,34 @@
     </div>
     <p id="previewLimits">Local files only, including unpublished galleries. Layout, colours and marks are estimates. Site content, encoding and protection aren’t checked.</p>
     <div id="browseStage"></div>
+  </dialog>
+
+  <dialog id="bulkEditor" aria-labelledby="bulkTitle" aria-describedby="bulkHelp">
+    <h2 id="bulkTitle" tabindex="-1"></h2>
+    <p id="bulkHelp">These edits become public once installed. Studio shows your edits only. It can’t see existing site or embedded text.</p>
+    <div id="bulkDraft">
+      <h3>Shared text</h3>
+      <p>Keep leaves each photo unchanged. Clear removes the displayed text. Use site text removes your override.</p>
+      <div id="sharedFields"></div>
+      <h3>Photos &amp; alt text</h3>
+      <p>Describe each photo individually. Without alt text, screen readers may repeat a shared title or description.</p>
+      <div class="actions">
+        <label class="sample"><input type="checkbox" autocomplete="off" id="selectPhotos"> Select all</label>
+        <span id="selectedCount" role="status"></span>
+      </div>
+      <ul id="bulkPhotos"></ul>
+    </div>
+    <div id="bulkReview" hidden>
+      <p>Check the changes below. Other fields stay as they are. Clearing alt text restores the screen reader fallback.</p>
+      <ol></ol>
+    </div>
+    <p id="bulkError" role="alert"></p>
+    <div class="actions">
+      <button id="cancelBulk">Cancel</button>
+      <button id="backBulk" hidden>Back to editing</button>
+      <button id="reviewBulk" class="primary">Review changes</button>
+      <button id="applyBulk" class="primary" hidden>Apply changes</button>
+    </div>
   </dialog>
 
   <dialog id="captionEditor" aria-labelledby="captionTitle" aria-describedby="captionHelp">

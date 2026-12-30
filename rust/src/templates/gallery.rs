@@ -237,6 +237,8 @@ impl<'a> Photo<'a> {
         let caption = text(self.data, "caption");
         let settings = text(self.data, "viewerExif");
         let description = text(self.data, "viewerDescription");
+        let copyright = text(self.data, "copyright").trim();
+        let has_text = !caption.is_empty() || !description.is_empty() || !copyright.is_empty();
         // Several gallery slots can share one SVG. Only its painted area
         // should intercept taps in the viewer.
         let ratio = placeholders::by_path(text(self.data, "src")).map_or(self.ratio, |tile| {
@@ -279,12 +281,16 @@ impl<'a> Photo<'a> {
                     }
                     div.legend {
                         span aria-hidden=[contextual.then_some("true")] { (n) " / " (count) }
-                        @if !caption.is_empty() || !description.is_empty() || !settings.is_empty() {
-                            p tabindex=[(!caption.is_empty() || !description.is_empty()).then_some("0")] {
+                        @if has_text || !settings.is_empty() {
+                            p tabindex=[has_text.then_some("0")] {
                                 (caption)
                                 @if !description.is_empty() {
                                     @if !caption.is_empty() { br; }
                                     (description)
+                                }
+                                @if !copyright.is_empty() {
+                                    @if !caption.is_empty() || !description.is_empty() { br; }
+                                    span.copyright { "Copyright · " (copyright) }
                                 }
                                 @if !settings.is_empty() { span.exif { (settings) } }
                             }
