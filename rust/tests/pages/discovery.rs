@@ -447,7 +447,9 @@ async fn primary_avif_geometry_drives_listing_and_markup() -> std::io::Result<()
     let dir = root.path().join("photos/featured");
     fs::create_dir_all(&dir)?;
     fs::write(dir.join("crop.avif"), CROP)?;
-    fs::write(dir.join("turn.avif"), TURN)?;
+    let mut turned = TURN.to_vec();
+    turned[8..28].copy_from_slice(b"mif1\0\0\0\0mif1miafavif");
+    fs::write(dir.join("turn.avif"), turned)?;
     let (cfg, state) = site(root.path());
     let app = router_with(state);
     let listing: Value = serde_json::from_slice(&get(&app, "/images/featured/").await.body)?;
