@@ -2,6 +2,7 @@
   'use strict';
   const viewer = document.querySelector('.viewer');
   if (!viewer) return;
+  const labels = viewer.dataset;
 
   // Scroll snap can change the visible slide without changing :target.
   function visible() {
@@ -236,7 +237,7 @@
         resume = document.createElement('a');
         resume.className = 'resume';
         resume.href = previous.hash;
-        resume.textContent = 'Resume photo ' + previous.id.slice('tile-'.length);
+        resume.textContent = labels.resumePhoto + ' ' + previous.id.slice('tile-'.length);
         gallery.prepend(resume);
       }
       const frame = tile(saved.anchor);
@@ -256,7 +257,7 @@
   let active, drag, gesture, tap;
   const failed = new Set();
   const label = button => {
-    const name = button.closest('.magnified') ? 'Reset photo zoom' : 'Zoom in on photo';
+    const name = button.closest('.magnified') ? labels.resetZoom : labels.zoomIn;
     button.title = name;
     button.setAttribute('aria-label', name);
   };
@@ -488,11 +489,11 @@
     try {
       await navigator.clipboard.writeText(url);
     } catch {
-      window.prompt('Copy this photo link', url);
+      window.prompt(labels.copy, url);
       return;
     }
     reveal();
-    status.textContent = 'Link copied';
+    status.textContent = labels.copied;
     copiedTimer = setTimeout(clearCopied, 2000);
   });
 
@@ -636,13 +637,13 @@
   }
   const fullscreen = document.fullscreenEnabled && viewer.requestFullscreen && document.exitFullscreen;
   for (const legend of viewer.querySelectorAll('.legend')) {
-    legend.append(button('play', '<path d="M6 3v18l14-9Z"/><path d="M5 4h5v16H5zm9 0h5v16h-5z"/>', 'Play slideshow'));
-    if (fullscreen) legend.append(button('fullscreen', '<path fill="none" stroke="currentColor" stroke-width="2" d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>', 'Enter fullscreen'));
-    const thumbnails = button('thumbnails', '<path fill="none" stroke="currentColor" stroke-width="1.7" d="M1 6h5v12H1zM9.5 6h5v12h-5zM18 6h5v12h-5z"/>', 'Show thumbnails');
+    legend.append(button('play', '<path d="M6 3v18l14-9Z"/><path d="M5 4h5v16H5zm9 0h5v16h-5z"/>', labels.play));
+    if (fullscreen) legend.append(button('fullscreen', '<path fill="none" stroke="currentColor" stroke-width="2" d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>', labels.fullscreen));
+    const thumbnails = button('thumbnails', '<path fill="none" stroke="currentColor" stroke-width="1.7" d="M1 6h5v12H1zM9.5 6h5v12h-5zM18 6h5v12h-5z"/>', labels.show);
     thumbnails.setAttribute('aria-expanded', 'false');
     legend.append(thumbnails);
-    const start = textButton('exhibit', 'Exhibition');
-    setLabel(start, 'Start exhibition');
+    const start = textButton('exhibit', labels.exhibition);
+    setLabel(start, labels.start);
     legend.append(start);
   }
 
@@ -650,10 +651,10 @@
   // even when the nearby links need to scroll horizontally.
   const strip = document.createElement('nav');
   strip.className = 'filmstrip';
-  strip.setAttribute('aria-label', 'Nearby photographs');
+  strip.setAttribute('aria-label', labels.nearby);
   const nearby = document.createElement('div');
   nearby.className = 'nearby';
-  const expand = button('show-grid', '<path d="M2 2h8v8H2zM14 2h8v8h-8zM2 14h8v8H2zM14 14h8v8h-8z"/>', 'Show all photos');
+  const expand = button('show-grid', '<path d="M2 2h8v8H2zM14 2h8v8h-8zM2 14h8v8H2zM14 14h8v8h-8z"/>', labels.showAll);
   expand.setAttribute('aria-haspopup', 'dialog');
   strip.append(expand, nearby);
   // Closing the viewer or starting an exhibition only detaches the strip.
@@ -662,7 +663,7 @@
   function updateThumbnail(link, shot) {
     const saved = shot.querySelector('.favourite')?.getAttribute('aria-pressed') === 'true';
     link.classList.toggle('saved-thumbnail', saved);
-    link.setAttribute('aria-label', link.dataset.thumbnailLabel + (saved ? ', saved to favourites' : ''));
+    link.setAttribute('aria-label', link.dataset.thumbnailLabel + (saved ? ', ' + labels.saved : ''));
   }
   document.addEventListener('favouriteschange', () => {
     for (const link of viewer.querySelectorAll('a[data-thumbnail-label]')) {
@@ -715,7 +716,7 @@
       closeGrid(false);
       const toggle = old.querySelector('.thumbnails');
       toggle.setAttribute('aria-expanded', 'false');
-      setLabel(toggle, 'Show thumbnails');
+      setLabel(toggle, labels.show);
       strip.remove();
     }
     const links = new Map(Array.from(nearby.children, link => [link.hash, link]));
@@ -739,7 +740,7 @@
     if (shot) {
       const toggle = shot.querySelector('.thumbnails');
       toggle.setAttribute('aria-expanded', 'true');
-      setLabel(toggle, 'Hide thumbnails');
+      setLabel(toggle, labels.hide);
       shot.append(strip);
       centreCurrent();
     }
@@ -794,9 +795,9 @@
   overview.className = 'overview';
   const heading = document.createElement('h2');
   heading.id = 'overview-title';
-  heading.textContent = 'All photos';
+  heading.textContent = labels.all;
   overview.setAttribute('aria-labelledby', heading.id);
-  const back = textButton('back-to-photo', 'Back to photo');
+  const back = textButton('back-to-photo', labels.back);
   const grid = document.createElement('div');
   grid.className = 'photo-grid';
   overview.append(heading, back, grid);
@@ -887,8 +888,8 @@
   // out of the tab order, including the Close link behind the photo.
   const panel = document.createElement('div');
   panel.className = 'exhibition-controls';
-  const playback = textButton('play', 'Pause');
-  const exit = textButton('end-exhibition', 'Exit exhibition');
+  const playback = textButton('play', labels.pause);
+  const exit = textButton('end-exhibition', labels.exit);
   exit.setAttribute('aria-keyshortcuts', 'Escape');
   panel.append(playback, exit);
 
@@ -913,11 +914,15 @@
     if ((requested || !shot) && document.fullscreenElement === viewer) toggleFullscreen();
   }
 
+  function setPlaying(control, running) {
+    control.classList.toggle('playing', running);
+    setLabel(control, running ? labels.pauseShow : labels.play);
+  }
   function pause() {
     if (!playing) return;
     clearInterval(interval);
-    if (exhibition) playback.textContent = 'Resume';
-    else setLabel(playing, 'Play slideshow');
+    if (exhibition) playback.textContent = labels.resume;
+    else setPlaying(playing, false);
     playing = null;
     reveal();
   }
@@ -925,12 +930,12 @@
     if (exhibition) {
       exhibition.shot = shot;
       shot.append(panel);
-      playback.textContent = 'Pause';
+      playback.textContent = labels.pause;
       playing = playback;
     } else {
-      if (playing) setLabel(playing, 'Play slideshow');
+      if (playing) setPlaying(playing, false);
       playing = shot.querySelector('.play');
-      setLabel(playing, 'Pause slideshow');
+      setPlaying(playing, true);
     }
     playing.focus({ preventScroll: true });
   }
@@ -989,7 +994,7 @@
     // Close navigates to a tile that is inert until fullscreen ends.
     if (!full) document.querySelector('.frame:target')?.focus();
     for (const control of viewer.querySelectorAll('.fullscreen')) {
-      setLabel(control, full ? 'Exit fullscreen' : 'Enter fullscreen');
+      setLabel(control, full ? labels.exitFullscreen : labels.fullscreen);
     }
   });
   // On Back, restore the normal layout before other hash listeners read

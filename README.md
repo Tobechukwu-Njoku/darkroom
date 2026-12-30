@@ -260,9 +260,12 @@ keeps a single photo enquiry, but discards form drafts and does not carry a
 list of favourites in the address.
 
 Your own text stays as written unless you [add translations](#translate-your-portfolio-text).
-The favourites list and its photo links use the current page language.
-Other viewer controls, thumbnail announcements, generated descriptions and
-notification emails still use English. Links in mail open in English.
+The viewer, thumbnail announcements, favourites list and photo links use
+the current page language. Previous, next, close, share and enquiry links
+work without JavaScript. With JavaScript, Resume, zoom, slideshows, the
+thumbnail grid and exhibition controls use the same language. Share keeps
+the photograph and language and leaves out unrelated query parameters.
+Notification emails and their links still use English.
 
 ### Translate your portfolio text
 
