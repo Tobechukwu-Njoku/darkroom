@@ -1235,6 +1235,11 @@ gallery, even from the home page.
 Use Previous, Next and Close, or tap the empty space around the photo to close.
 Swipe and arrow scrolling depend on browser support. Escape does not close the viewer.
 
+With JavaScript enabled, Previous, Next, thumbnail selections and slideshow
+advances briefly crossfade between photos when both views have pixels ready.
+The viewer reuses the displayed image without another download. Swipes keep
+their natural scrolling, and turning on reduced motion stops the fade.
+
 With JavaScript enabled, the viewer can show a temporary preview while the
 larger photo loads. It uses the matching gallery tile already in the browser,
 including any watermark and the full width of a cropped panorama. The preview
@@ -1249,21 +1254,28 @@ stay visible.
 
 ### Browse nearby photos
 
-With JavaScript enabled, choose **Show thumbnails** in a gallery with at
-least two photos. A strip below the controls shows up to seven photos.
-The white border marks the current one. Swipe along the strip on a narrow
-screen and tap a thumbnail to jump to that photo.
+With JavaScript enabled, opening a photo in a gallery of two or more
+shows up to seven thumbnails below the controls. This also works with
+shared links and **Resume photo**. The white border marks the current
+photo. Swipe along the strip on a narrow screen and tap a thumbnail to
+jump to that photo.
 
-To use the keyboard, Tab to **Show thumbnails** and press Enter or Space.
-Focus starts on the current photo. Use Left and Right to move between
-thumbnails and Enter to open one. Press Escape while focused on a thumbnail
-or choose **Hide thumbnails** to collapse the strip. It also closes when
-you leave the viewer.
+Thumbnail previews grow when the screen has room in both directions.
+On phones and short windows the strip stays compact to leave room for
+the main photo. Each preview fits the whole image, including corner
+watermarks.
 
-The strip starts closed and loads nothing until you open it. It reuses
-photos already in the browser or a small published copy with the same
-watermark settings. A number keeps the link usable when no preview is
-available.
+Choose **Hide thumbnails** to collapse the strip. It stays hidden as you
+browse, even if you close and reopen the viewer on the same page. Choose
+**Show thumbnails** to bring it back. Reloading the page resets this choice.
+
+Tab to the thumbnails, then use Left and Right to move between them and
+Enter to open one. Escape returns focus to the button and hides the strip.
+Press Enter or Space on **Show thumbnails** to focus the current thumbnail.
+
+The strip reuses photos already in the browser or loads small published
+copies with the same watermark settings. A number keeps the link usable
+when no preview is available.
 
 ### Play a slideshow
 
@@ -1293,7 +1305,7 @@ automatically.
 Each photo fits the display against black, with the same protection and
 watermark as the viewer. Captions and thumbnails stay hidden. The cursor
 and controls disappear when idle. Move the pointer to show the controls.
-Slide changes are instant and the viewer respects reduced motion.
+Exhibition uses the same brief crossfade and reduced motion setting as the viewer.
 
 Choose **Pause**, tap the photo or press Space to pause. Choose **Resume**
 or press Space again to continue. Switching tabs pauses the show too.

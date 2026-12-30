@@ -109,6 +109,8 @@ module.exports = async function slideshow(browser, base) {
       await last.focus();
       await key('Enter');
       await shot.locator('.zoom:enabled').waitFor();
+      await shot.locator('.filmstrip [aria-current]').waitFor();
+      await page.locator('.shot:target:focus').waitFor();
       const start = page.url();
       await tick();
       assert.equal(page.url(), start);
@@ -142,6 +144,7 @@ module.exports = async function slideshow(browser, base) {
       await page.locator('.shot:target > #shot-2').waitFor();
       const second = await page.locator('#tile-2').getAttribute('href');
       assert.equal(new URL(page.url()).hash, second);
+      assert.equal(await shot.locator('.filmstrip [aria-current]').getAttribute('href'), second);
       if (mobile) {
         await page.touchscreen.tap(160, 260);
       } else {
