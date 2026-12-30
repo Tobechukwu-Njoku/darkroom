@@ -100,6 +100,7 @@ fn smart_layout(photos: &[Value]) -> Option<&'static str> {
 // to this snapshot and are never accepted from a visitor.
 #[derive(Clone, Debug)]
 pub(crate) struct PublishedPhoto {
+    pub download: photos::Download,
     pub link: String,
     pub file: String,
     pub(super) gallery: usize,
@@ -109,6 +110,7 @@ pub(crate) struct PublishedPhoto {
 pub(crate) type PhotoIndex = HashMap<String, PublishedPhoto>;
 
 struct Photo<'a> {
+    download: photos::Download,
     data: &'a Value,
     content: &'a Value,
     n: usize,
@@ -143,6 +145,11 @@ impl<'a> Photo<'a> {
         };
         let metadata = site.image_metadata(data);
         Self {
+            download: match data["download"].as_str() {
+                Some("original") => photos::Download::Original,
+                Some("web") => photos::Download::Web,
+                _ => photos::Download::Off,
+            },
             data,
             content: site.lang.photo_text(data),
             n: index + 1,
@@ -215,6 +222,7 @@ impl<'a> Photo<'a> {
         published.insert(
             key.clone(),
             PublishedPhoto {
+                download: self.download,
                 link: format!("/{id}#{}", self.id),
                 file: src.split('?').next().expect("source").to_owned(),
                 gallery,
@@ -243,6 +251,21 @@ impl<'a> Photo<'a> {
                 span.share-status role="status" {}
                 @if let Some(key) = enquiry {
                     a.enquire href=(self.lang.url(&format!("/contact?photo={key}"))) { (self.lang.viewer.enquire) }
+                    @if let Some(mode) = self.download.segment() {
+                        @let label = if self.download == photos::Download::Original {
+                            self.lang.download_original
+                        } else {
+                            self.lang.download_web
+                        };
+                        a.download href={"/download/" (mode) "/" (key)} download lang=(self.lang.code)
+                            aria-label=(label) title=(label) {
+                            svg width="20" height="20" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                                stroke-linejoin="round" aria-hidden="true" {
+                                path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" {}
+                            }
+                        }
+                    }
                     @if key.len() <= crate::contact::MAX_KEY {
                         @let lang = site.multilingual().then_some(self.lang.code);
                         button.favourite hidden type="button" data-key=(key) lang=[lang]

@@ -548,6 +548,69 @@ or the centre by default. In Film, these previews take a row of their own. Tap *
 panorama** or focus the photo and press Enter to see the entire composition,
 even with JavaScript off. Landscape screens and wider galleries keep the usual layout.
 
+### Offer selective downloads
+
+Download links are off by default. To offer a web copy of one photograph,
+save this as `downloads.json` in the Config folder. Use the gallery ID from
+the site map and the exact filename, including its extension.
+
+```json
+[
+  {"gallery": "film", "photos": [{"file": "Sunset.jpg", "mode": "web"}]}
+]
+```
+
+Set `DOWNLOADS=true` and recreate the container. In Unraid, choose **Advanced
+View → Selective Downloads → true**. Open the photo in the viewer and use
+the down arrow to save it. With a keyboard, Tab to the download link and
+press Enter. This also works without JavaScript.
+
+For a whole gallery, set a `default`. Individual choices take priority.
+This example offers web copies in Film except for one original and one
+photo without a link. Other galleries have no links.
+
+```json
+[
+  {
+    "gallery": "film",
+    "default": "web",
+    "photos": [
+      {"file": "Poster.jpg", "mode": "original"},
+      {"file": "Preview.jpg", "mode": "off"}
+    ]
+  }
+]
+```
+
+- `web` offers a metadata-stripped WebP up to 1200 × 2400 pixels, without
+  enlargement. Refresh after background processing. If no verified copy
+  is available, including for GIFs, there is no link.
+- `original` offers the uploaded file **including embedded metadata such as
+  GPS coordinates**, even with camera settings hidden. Both protection
+  modes and any active watermark limit links to web copies. A marked site
+  uses its watermarked WebP.
+- `off` is the default. Hiding links cannot prevent visitors saving
+  displayed images. Direct original URLs remain public unless you enable
+  [original protection](#watermarks-and-original-protection).
+
+Use JSON objects with named fields, one per gallery and one per filename
+within it. Write each mode as a string (`"web"`, `"original"` or `"off"`).
+Positional arrays and repeated fields disable all links. A filename
+override matching several published photos with the same name disables
+their links. Only published local photos qualify. Gallery defaults include
+future additions, and filename choices apply to replacements under that
+name. Old links cannot fetch a different photo.
+
+To withdraw a selection, edit the file or delete it to remove all links.
+Darkroom checks the file on each download and updates pages on rescan.
+An invalid file or one larger than 64 KiB disables all links. Replace the
+file in one step to avoid publishing intermediate edits.
+If a small photo needs a separate WebP just for downloads, Darkroom caches
+it separately. Enabling or withdrawing that link leaves the gallery’s
+display formats and native detail unchanged. Enabling `JXL_OUTPUT` adds
+JPEG XL display copies only. Web downloads still use WebP and wait for
+the verified copy, including any watermark.
+
 ### Photo order
 
 Keep `filename` for the usual order (`2.jpg` before `10.jpg`). To change it,
@@ -1347,6 +1410,7 @@ fallback fonts for missing characters.
 | `GALLERIES` | `featured,fauna,people,landscape,urban,film` | Built-in galleries in order, or `auto` alone for [automatic galleries](#automatic-galleries) |
 | `HOME_PAGE` | `gallery` | Open the first gallery or choose `covers` for a [grid of gallery covers](#choose-the-home-page) |
 | `MULTILINGUAL` | `false` | [Offer a language choice](#offer-a-language-choice) for navigation and common controls |
+| `DOWNLOADS` | `false` | Only `true` enables [selective downloads](#offer-selective-downloads) from `downloads.json` |
 | `SMART_LAYOUTS` | `false` | Set to `true` for [smart layouts](#smart-layouts) based on each folder’s photos |
 | `PHOTO_ORDER` | `filename` | [Photo order](#photo-order) inside each gallery. Choose `filename`, `newest`, `oldest` or `date-taken` |
 | `GALLERY_<ID>_TITLE` | per gallery | Rename a built-in gallery, e.g. `GALLERY_FAUNA_TITLE=Wildlife` |

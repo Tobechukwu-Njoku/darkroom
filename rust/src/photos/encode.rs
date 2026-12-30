@@ -33,9 +33,12 @@ impl Job {
         }
         library.photos.get(&self.path).is_some_and(|p| {
             p.source == self.source
+                && (!p.download_slot(&self.path, self.w, self.format)
+                    || library.downloads.web.contains(&self.path))
                 && !p
                     .variants
                     .iter()
+                    .chain(&p.download)
                     .any(|v| v.w == self.w && v.format == self.format)
         })
     }
@@ -75,14 +78,19 @@ impl Job {
         let mut output = encode(&pixels, self.format)?;
         // A small photo already encoded with our settings can round-trip
         // byte for byte. Try a different quality before failing closed.
-        if library.copies == crate::appearance::Copies::Unmarked && output == bytes {
+        let distinct = library.copies.id().is_some()
+            || (self.format == "webp" && library.downloads.web.contains(&self.path));
+        if distinct
+            && output == bytes
+            && !matches!(library.copies, crate::appearance::Copies::Marked(_))
+        {
             output = match self.format {
                 "webp" => encode_webp(&pixels, 75.)?,
                 "avif" => encode_avif(&pixels, 75.)?,
                 _ => output,
             };
         }
-        if library.copies.id().is_some() && output == bytes {
+        if distinct && output == bytes {
             return Err(io::Error::other("display copy matches original bytes"));
         }
         manifest::publish(library, &self.path, self.w, self.format, &output)
@@ -150,7 +158,11 @@ struct CacheUsage {
 impl CacheUsage {
     fn verified(library: &Library) -> Self {
         let mut usage = Self::default();
-        for variant in library.photos.values().flat_map(|p| &p.variants) {
+        for variant in library
+            .photos
+            .values()
+            .flat_map(|p| p.variants.iter().chain(&p.download))
+        {
             if let Some(stamp) = variant.stamp {
                 usage.files += 1;
                 usage.bytes = usage.bytes.saturating_add(stamp.size);
@@ -219,7 +231,8 @@ impl Pipeline {
                     if w == DETAIL && !library.needs_display_copy(path) {
                         continue;
                     }
-                    if !eligible(path, photo, w, format) {
+                    let selected = library.downloads.web.contains(path);
+                    if !eligible(path, photo, w, format, selected) {
                         continue;
                     }
                     let job = Job {
@@ -332,7 +345,7 @@ const MAX_PIXELS: u64 = 100_000_000;
 
 // Bound the snapshot, decoded pixels and working buffers per worker.
 // Marked, protected and compatibility images need copies even at full size.
-fn eligible(path: &str, photo: &Photo, w: u32, format: &str) -> bool {
+fn eligible(path: &str, photo: &Photo, w: u32, format: &str, selected: bool) -> bool {
     if photo.width == 0 {
         return false;
     }
@@ -343,7 +356,9 @@ fn eligible(path: &str, photo: &Photo, w: u32, format: &str) -> bool {
     let needed = if format == "jxl" {
         size.0.min(size.1) >= 2 && (photo.requires_copy(path) || photo.fit(LADDER[0]) != full)
     } else {
-        photo.requires_copy(path) || size != full
+        photo.requires_copy(path)
+            || size != full
+            || (selected && photo.download_slot(path, w, format))
     };
     needed
         && photo.source.size <= 128 * 1024 * 1024
@@ -657,6 +672,7 @@ mod tests {
             date_taken: None,
             captions: None,
             variants: vec![],
+            download: None,
         }
     }
 

@@ -23,9 +23,15 @@ fn jxl_output_preserves_rgba_across_groups_and_skips_single_pixel_sides() -> io:
     let bytes = encode(&image, "jxl")?;
     assert_eq!(jxl::decode(&bytes, Some((513, 259, 1)), 32 << 20)?, image);
     let thin = tests::fixture(4000, 2, 1);
-    assert!(eligible(PATH, &thin, 400, "webp"));
-    assert!(!eligible(PATH, &thin, 400, "jxl"));
-    assert!(!eligible(PATH, &tests::fixture(40, 20, 1), 400, "jxl"));
+    assert!(eligible(PATH, &thin, 400, "webp", false));
+    assert!(!eligible(PATH, &thin, 400, "jxl", false));
+    let small = tests::fixture(40, 20, 1);
+    assert!(!eligible(PATH, &small, 400, "webp", false));
+    assert!(eligible(PATH, &small, 400, "webp", true));
+    for selected in [false, true] {
+        assert!(!eligible(PATH, &small, 400, "jxl", selected));
+        assert!(!eligible(PATH, &small, 400, "avif", selected));
+    }
     Ok(())
 }
 

@@ -42,8 +42,17 @@ pub(super) struct Variant {
 }
 
 impl Variant {
-    fn order(&self) -> (u32, bool, bool) {
-        (self.w, self.format != "webp", self.format == "jxl")
+    fn download_only(&self) -> bool {
+        self.file.ends_with("-download.webp")
+    }
+
+    fn order(&self) -> (u32, bool, bool, bool) {
+        (
+            self.w,
+            self.format != "webp",
+            self.format == "jxl",
+            self.download_only(),
+        )
     }
 }
 
@@ -72,6 +81,10 @@ pub(super) struct Photo {
     #[serde(skip)]
     pub date_taken: Option<time::PrimitiveDateTime>,
     pub variants: Vec<Variant>,
+    // Kept in the disk index for verification and retirement, but never
+    // part of the public ladder, page revision or automatic colour sample.
+    #[serde(skip)]
+    pub download: Option<Variant>,
 }
 
 pub(super) fn digest(data: &[u8]) -> String {
@@ -195,6 +208,7 @@ struct Mounts {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Library {
+    pub(super) downloads: super::downloads::Selections,
     pub(super) jxl_output: bool,
     pub(super) copies: crate::appearance::Copies,
     pub(super) root: PathBuf,
@@ -502,6 +516,11 @@ impl Library {
             {
                 // Unreadable candidates are retained only on disk for retry.
                 record.variants.retain(|v| v.stamp.is_some());
+                photo.download = record
+                    .variants
+                    .iter()
+                    .position(Variant::download_only)
+                    .map(|i| record.variants.remove(i));
                 photo.variants = record.variants;
             }
         }
@@ -663,13 +682,14 @@ fn discover(
         date_taken: if by_date { metadata.date_taken() } else { None },
         captions: cfg.show_photo_captions.then_some(metadata.captions),
         variants: vec![],
+        download: None,
     })
 }
 
 // Renumbering changes the name and ctime. The file identity keeps separate
 // copies distinct, while the bytes distinguish even same-size edits with
 // restored mtimes. Only newly discovered or changed originals need a read.
-fn original_id(file: &mut File, source: Stamp) -> io::Result<String> {
+pub(super) fn original_id(file: &mut File, source: Stamp) -> io::Result<String> {
     let (dev, ino) = source.identity();
     let mut hash = Sha256::new();
     hash.update(dev.to_le_bytes());
@@ -694,6 +714,10 @@ impl Photo {
         // Sort by width and put WebP first at a tie.
         let mut slots = BTreeMap::new();
         for variant in &self.variants {
+            let download = variant.download_only();
+            if download && !self.download_slot(path, variant.w, &variant.format) {
+                continue;
+            }
             let detail =
                 self.requires_copy(path) && variant.w == DETAIL && variant.format == "webp";
             if !detail
@@ -712,10 +736,13 @@ impl Photo {
                 .or_insert(Some(variant));
         }
         let key = self.cache_key(path);
-        slots
-            .into_values()
-            .flatten()
-            .filter(move |v| v.file == format!("v3-{key}-{}.{}", v.w, v.format))
+        slots.into_values().flatten().filter(move |v| {
+            if v.download_only() {
+                v.file == format!("v3-{key}-download.webp")
+            } else {
+                v.file == format!("v3-{key}-{}.{}", v.w, v.format)
+            }
+        })
     }
 
     fn retire_duplicates(&mut self, obsolete: &mut Vec<Variant>, confirmed: impl FnOnce() -> bool) {
@@ -811,6 +838,7 @@ fn verify(
     if let Some(known) = prior
         .variants
         .iter()
+        .chain(&prior.download)
         .find(|v| v.file == variant.file && v.hash == variant.hash && v.stamp == Some(stamp))
     {
         return Ok((stamp, known.tint));
@@ -986,14 +1014,20 @@ pub(super) fn publish(
         return Ok(());
     };
     // A different producer may have finished this slot while we encoded.
+    let download = library.downloads.web.contains(path) && photo.download_slot(path, w, format);
     if record
         .variants
         .iter()
-        .any(|v| v.w == w && v.format == format)
+        .any(|v| v.w == w && v.format == format && v.download_only() == download)
     {
         return Ok(());
     }
-    let file = format!("v3-{}-{w}.{format}", photo.cache_key(path));
+    let key = photo.cache_key(path);
+    let file = if download {
+        format!("v3-{key}-download.webp")
+    } else {
+        format!("v3-{key}-{w}.{format}")
+    };
     if Stamp::read(&files::relative(&root, path)?)? != photo.source {
         return Ok(());
     }
