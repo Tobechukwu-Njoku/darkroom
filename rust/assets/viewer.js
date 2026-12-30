@@ -578,6 +578,9 @@
   const strip = document.createElement('nav');
   strip.className = 'filmstrip';
   strip.setAttribute('aria-label', 'Nearby photographs');
+  // Closing the viewer or starting an exhibition only detaches the strip.
+  // Only the visitor's toggle changes the preference for this document.
+  let showThumbnails = true;
   function thumbnail(shot, index) {
     const link = document.createElement('a');
     link.href = '#' + shot.id;
@@ -634,37 +637,42 @@
       strip.append(link);
     }
     for (const link of links.values()) link.querySelector('img')?.removeAttribute('src');
-    if (!shot) return;
-    const toggle = shot.querySelector('.thumbnails');
-    toggle.setAttribute('aria-expanded', 'true');
-    setLabel(toggle, 'Hide thumbnails');
-    shot.append(strip);
-    centreCurrent();
-  }
-  function followStrip() {
-    if (strip.isConnected) moveStrip(visible());
-  }
-  viewer.addEventListener('scroll', followStrip);
-  window.addEventListener('resize', centreCurrent);
-  window.addEventListener('hashchange', followStrip);
-  window.addEventListener('pagehide', () => moveStrip(null));
-  viewer.addEventListener('click', e => {
-    if (!e.target.closest('.thumbnails')) return;
-    const shot = visible();
-    if (!shot) return;
-    moveStrip(strip.isConnected ? null : shot);
+    if (shot) {
+      const toggle = shot.querySelector('.thumbnails');
+      toggle.setAttribute('aria-expanded', 'true');
+      setLabel(toggle, 'Hide thumbnails');
+      shot.append(strip);
+      centreCurrent();
+    }
     // Adding or removing the row changes the fitted bounds for zoom and pan.
-    if (active) {
+    if (active && active.shot === visible()) {
       const previousWidth = active.fit.width;
-      shot.classList.remove('magnified');
+      active.shot.classList.remove('magnified');
       active.fit = active.img.getBoundingClientRect();
       active.frame = active.img.parentElement.getBoundingClientRect();
       if (scale() > 1) {
-        shot.classList.add('magnified');
+        active.shot.classList.add('magnified');
         change(active.scale);
         if (active.fit.width !== previousWidth) refreshDetail(active);
       }
     }
+  }
+  function followStrip() {
+    moveStrip(showThumbnails && !exhibition ? visible() || null : null);
+  }
+  viewer.addEventListener('scroll', followStrip);
+  // A shared link can focus the first shot before pageshow, without scrolling.
+  viewer.addEventListener('focusin', e => {
+    if (e.target.closest('.shot') === visible()) followStrip();
+  });
+  window.addEventListener('resize', centreCurrent);
+  window.addEventListener('hashchange', followStrip);
+  window.addEventListener('pageshow', followStrip);
+  window.addEventListener('pagehide', () => moveStrip(null));
+  viewer.addEventListener('click', e => {
+    if (!e.target.closest('.thumbnails') || exhibition || !visible()) return;
+    showThumbnails = !showThumbnails;
+    followStrip();
     if (!e.detail) strip.querySelector('[aria-current]')?.focus({ preventScroll: true });
   });
   strip.addEventListener('keydown', e => {
@@ -690,16 +698,16 @@
   exit.setAttribute('aria-keyshortcuts', 'Escape');
   panel.append(playback, exit);
 
-  function endExhibition() {
+  function endExhibition(leavingPage = false) {
     if (!exhibition) return;
-    const { restoreStrip, requested } = exhibition;
+    const { requested } = exhibition;
     pause();
     exhibition = null;
     panel.remove();
     viewer.classList.remove('exhibition');
     const shot = visible();
-    if (shot) {
-      if (restoreStrip) moveStrip(shot);
+    if (shot && !leavingPage) {
+      followStrip();
       // The scroll timeline can still hide the controls for one frame.
       // Give focus back synchronously, before the next keyboard action.
       const start = shot.querySelector('.exhibit');
@@ -765,7 +773,7 @@
   viewer.addEventListener('click', e => {
     if (e.target.closest('.exhibit')) {
       const requested = !!fullscreen && !document.fullscreenElement;
-      exhibition = { restoreStrip: strip.isConnected, requested };
+      exhibition = { requested };
       moveStrip(null);
       viewer.classList.add('exhibition');
       play();
@@ -797,8 +805,7 @@
     if (document.fullscreenElement === viewer && !viewer.clientWidth) toggleFullscreen();
   }, true);
   window.addEventListener('pagehide', () => {
-    if (exhibition) exhibition.restoreStrip = false;
-    endExhibition();
+    endExhibition(true);
     pause();
   });
   document.addEventListener('visibilitychange', pause);

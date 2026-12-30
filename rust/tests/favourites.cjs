@@ -14,7 +14,7 @@ module.exports = async function favourites(browser, base, exif, checkIcon) {
   const heart = page.locator('.favourite:visible');
   const field = name => panel.locator('[name="' + name + '"]');
   const choice = async () => {
-    await page.locator('.shot:target img').evaluate(img => img.decode());
+    await page.locator('.shot:target picture img').evaluate(img => img.decode());
     await heart.tap();
     assert.equal(await heart.getAttribute('aria-pressed'), 'true');
     return heart.getAttribute('data-key');
