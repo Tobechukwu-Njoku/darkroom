@@ -12,6 +12,21 @@ body:has(.viewer :target) > .languages,
 body:not(:has(:target)):has(.shot[autofocus]) > .languages { visibility: hidden; }
 
 /* Each slide knows its own permalink, including without a fragment on a shared page. */
+/* Keep Close at the viewport edge even if a hidden picture retains its
+   previous width when reopening the viewer after a resize. */
+.shot { grid-template-columns: minmax(0, 1fr); }
+.photo-actions {
+  /* Leave the 12px right inset, Close's 44px target and a 4px gap clear.
+     Keep the row content-sized so the menu stays beside its trigger. */
+  --start: 12px;
+  left: var(--start);
+  max-width: calc(100% - var(--start) - 60px);
+  flex-wrap: wrap;
+}
+.photo-actions > a { min-width: 44px; }
+.photo-actions > .favourite { flex: none; }
+.photo-actions > :is(.saved, .share-status) { position: absolute; top: calc(100% + 6px); }
+.photo-actions:has(.saved:not(:empty)) .share-status { top: calc(100% + 44px); }
 .photo-language { pointer-events: auto; }
 .photo-language summary {
   display: grid;
@@ -29,7 +44,7 @@ body:not(:has(:target)):has(.shot[autofocus]) > .languages { visibility: hidden;
 .photo-language .languages {
   position: absolute;
   right: 0;
-  top: 48px;
+  top: calc(100% + 4px);
   padding: 4px;
   width: 9rem;
   max-height: calc(100dvh - 70px);
@@ -39,8 +54,12 @@ body:not(:has(:target)):has(.shot[autofocus]) > .languages { visibility: hidden;
 }
 .photo-language .languages a { width: 100%; border: 0; border-radius: var(--radius-sm); }
 .viewer.idle .photo-language .languages a { pointer-events: none; }
-@media (width <= 390px) {
+@media (width <= 440px) {
   .viewer .shot .photo-actions { gap: 4px; }
-  .viewer .shot .photo-actions a { padding-inline: 5px; font-size: 13px; }
+  .viewer .shot .photo-actions > a { padding-inline: 5px; font-size: 13px; }
   .permalink svg { display: none; }
+}
+@media (width <= 350px) {
+  .viewer .shot .photo-actions { --start: 8px; gap: 3px; }
+  .viewer .shot .photo-actions > a { padding-inline: 3px; }
 }

@@ -1,5 +1,7 @@
 // Called by languages.cjs on the two-photo film gallery.
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 
 const cases = [
   ['en', 'Photo viewer', 'Previous photograph', 'Share', 'Enquire',
@@ -13,6 +15,60 @@ const cases = [
   ['it', 'Visualizzatore di foto', 'Foto precedente', 'Condividi', 'Contatto',
     'Avvia presentazione', 'Link copiato', 'Riprendi dalla foto 2'],
 ];
+
+// The default page loads Inter. Exercise the other five preset body faces
+// from the same bundled files without requiring five more gallery servers.
+const fonts = ['source-sans-3', 'manrope', 'dm-sans', 'nunito-sans', 'ibm-plex-mono'].map(name =>
+  [name, readFileSync(join(__dirname, '../assets/fonts', name + '.woff2'), 'base64')]);
+
+async function checkActions(page, code, scripts) {
+  await page.evaluate(files => {
+    for (const [name, bytes] of files) {
+      const data = Uint8Array.from(atob(bytes), c => c.charCodeAt(0));
+      document.fonts.add(new FontFace(name, data, { weight: name === 'ibm-plex-mono' ? '400' : '300' }));
+    }
+  }, fonts);
+  await page.waitForFunction(() => [...document.fonts].every(face => face.status === 'loaded'));
+  const shot = page.locator('.shot:target');
+  const close = shot.locator('.close');
+  for (const width of [440, 441, 390, 391, 350, 351, 393, 320]) {
+    await page.setViewportSize({ width, height: 568 });
+    await page.waitForFunction(expected => innerWidth === expected, width);
+    await page.locator('#tile-1').press('Enter');
+    await close.waitFor();
+    const checks = await shot.evaluate((group, names) => {
+      const row = group.querySelector('.photo-actions');
+      const controls = group.querySelectorAll('.close, .permalink, .enquire, .favourite:not([hidden]), .photo-language summary');
+      return names.map(name => {
+        row.style.fontFamily = name;
+        row.style.fontWeight = name === 'ibm-plex-mono' ? '400' : '300';
+        const boxes = Array.from(controls, control => {
+          const { left, right, top, width, height } = control.getBoundingClientRect();
+          const hit = document.elementFromPoint(left + width / 2, top + height / 2);
+          return { left, right, top, width, height, hit: control.contains(hit) };
+        });
+        return { name, boxes };
+      });
+    }, ['Inter', ...fonts.map(([name]) => name)]);
+    for (const { name, boxes } of checks) {
+      const detail = JSON.stringify({ code, scripts, width, name, boxes });
+      assert.equal(boxes.length, scripts ? 5 : 4, detail);
+      const [exit, ...actions] = boxes;
+      assert.equal(exit.right, width - 12, detail);
+      let edge = 0;
+      for (const box of [...actions, exit]) {
+        assert(box.hit && box.width >= 44 && box.height >= 44, detail);
+        assert(box.top === exit.top && box.left >= edge && box.right <= width, detail);
+        edge = box.right;
+      }
+    }
+    // Leave Analog applied for the actual click. A locator click could wait
+    // for an overlay to move or choose a different point inside the link.
+    const box = await close.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.locator('#tile-1:target').waitFor();
+  }
+}
 
 module.exports = async function viewer(browser, origin, javaScriptEnabled) {
   const page = await browser.newPage({ javaScriptEnabled, viewport: { width: 320, height: 568 } });
@@ -65,6 +121,7 @@ module.exports = async function viewer(browser, origin, javaScriptEnabled) {
     for (const [code, name, previous, share, enquire, play, copied, resume] of cases) {
       const query = code === 'en' ? '' : '?lang=' + code;
       await page.goto(new URL('/film?source=discard&lang=' + code, origin).href);
+      await checkActions(page, code, javaScriptEnabled);
       first ??= await page.locator('#tile-1').getAttribute('href');
       second ??= await page.locator('#tile-2').getAttribute('href');
       await page.locator('#tile-2').press('Enter');
