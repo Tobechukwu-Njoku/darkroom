@@ -434,7 +434,7 @@ impl<'a> Site<'a> {
                 details {
                     summary { (self.lang.ask) }
                     (self.form(&Fields::default(), [false; 3], None, Some(html! {
-                        p lang=[self.lang.fallback()] { "Send all the photos listed above with one message." }
+                        p { (self.lang.send_together) }
                     })))
                 }
             }
@@ -520,9 +520,7 @@ impl<'a> Site<'a> {
         let multiple = matches!(fields.selection, Selection::Favourites(_));
         let preview = (!photos.is_empty()).then(|| html! {
             @if photos.len() < fields.selection.keys().len() {
-                p.errors role="alert" lang=[self.lang.fallback()] {
-                    "Some favourites are unavailable. Review the remaining photos before sending again."
-                }
+                p.errors role="alert" { (self.lang.partial_favourites) }
             }
             @for (key, photo) in photos {
                 @let gallery = self.galleries[photo.gallery];
@@ -562,26 +560,27 @@ impl<'a> Site<'a> {
     ) -> Html {
         let missing = !matches!(fields.selection, Selection::None) && preview.is_none();
         html! {
-            form action=(self.lang.url("/contact")) method="post" {
+            // Browser validation bubbles follow the browser locale. Let the server
+            // report errors in the visitor's chosen language, even without scripts.
+            form action=(self.lang.url("/contact")) method="post" novalidate[self.multilingual()] {
                 @if let Some(preview) = preview {
                     (preview)
                 } @else if missing {
-                    p.errors role="alert" lang=[self.lang.fallback()] {
+                    p.errors role="alert" {
                         @if matches!(fields.selection, Selection::Favourites(_)) {
-                            "These favourites are unavailable."
+                            (self.lang.missing_favourites)
                         } @else {
-                            "This photo is unavailable."
+                            (self.lang.missing_photo)
                         }
-                        " You can still send a general message."
                     }
                 } @else {
-                    p lang=[self.lang.fallback()] { "Prints, commissions, collaborations, or just a kind word." }
+                    p { (self.lang.contact_intro) }
                 }
                 @if let Some(error) = error {
-                    ul.errors role="alert" lang=[self.lang.fallback()] {
-                        @if name { li #name-error { "Enter your name." } }
-                        @if email { li #email-error { "Enter a valid email address." } }
-                        @if message { li #message-error { "Enter a message." } }
+                    ul.errors role="alert" tabindex=[self.multilingual().then_some("-1")] autofocus[self.multilingual()] {
+                        @if name { li #name-error { (self.lang.name_error) } }
+                        @if email { li #email-error { (self.lang.email_error) } }
+                        @if message { li #message-error { (self.lang.message_error) } }
                         @if !name && !email && !message { li { (error) } }
                     }
                 }
@@ -618,7 +617,7 @@ impl<'a> Site<'a> {
             &html! {
                 article.panel.glass {
                     h1.intro__title { (self.lang.thanks) }
-                    p lang=[self.lang.fallback()] { "Your message is on its way. I’ll get back to you soon." }
+                    p { (self.lang.confirmation) }
                     a href=(self.lang.url("/")) { (self.lang.back) }
                 }
             },
