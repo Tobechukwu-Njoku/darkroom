@@ -28,6 +28,96 @@ function published(names) {
   });
 }
 
+async function checkOverviewAndLanguage(page, poll) {
+  await page.goto(base + path + '#shot-1');
+  await page.goto(base + path + '#shot-2');
+  const shot = page.locator('.shot:has(#shot-2)');
+  await shot.locator('.show-grid').press('Enter');
+  await page.locator('.overview[open] .back-to-photo').focus();
+  // Wait for the actual queued fragment event before checking focus.
+  await page.evaluate(() => {
+    addEventListener('hashchange', () => { window.retargeted = true; }, { once: true });
+  });
+  add('x');
+  await poll(['a', 'b', 'c', 'x']);
+  await page.waitForFunction(() => window.retargeted);
+  await page.locator('.overview[open] .back-to-photo:focus').waitFor();
+  await page.goBack();
+  await page.locator('.overview[open]').waitFor({ state: 'detached' });
+  const menu = page.locator('.shot:has(#shot-1:target) .photo-language');
+  await menu.locator('summary').press('Enter');
+  await menu.locator('a[hreflang="fr"]').focus();
+  add('y');
+  await poll(['a', 'b', 'c', 'x', 'y']);
+  await page.locator('.shot:target .photo-language[open] a[hreflang="fr"]:focus').waitFor();
+  remove('x');
+  remove('y');
+}
+
+async function checkShareHistory(page, poll) {
+  const card = async (description, alt) => {
+    for (const [key, prefix] of [['property', 'og'], ['name', 'twitter']]) {
+      const value = field => page.locator('meta[' + key + '="' + prefix + ':' + field + '"]').getAttribute('content');
+      assert.equal(await value('description'), description);
+      assert.equal(await value('image:alt'), alt);
+    }
+  };
+  remove('b');
+  remove('c');
+  add('IMG_1234');
+  add('z');
+  await poll(['a', 'IMG_1234', 'z']);
+  for (const fragment of [true, false]) {
+    // The second share has photographer-supplied French text.
+    if (!fragment) {
+      add('b');
+      await poll(['b', 'z']);
+    }
+    const share = await page.locator('.shot .permalink').nth(fragment ? 1 : 0).getAttribute('href');
+    const url = base + (fragment ? share : share.split('#')[0]);
+    await page.goto(url);
+    const selected = page.locator(share.slice(share.indexOf('#')));
+    if (fragment) await card('Photo 2 sur 3 dans Argentique', 'Photo 2 sur 3 dans Argentique');
+    await selected.locator('.next').press('Enter');
+    await page.locator('.shot:target picture img[src*="/z.jpg"]').waitFor();
+    if (fragment) {
+      remove('a');
+      await poll(['IMG_1234', 'z']);
+      await card('Photo 1 sur 2 dans Argentique', 'Photo 1 sur 2 dans Argentique');
+      remove('IMG_1234');
+      await poll(['z']);
+    } else {
+      add('a');
+      await poll(['a', 'b', 'z']);
+      await card('Le port & la ville', 'Deux voiliers');
+      remove('b');
+      await poll(['a', 'z']);
+    }
+    await page.goBack();
+    await page.waitForURL(base + path);
+    assert.equal((await fetch(url)).status, 404);
+    // Exercise both unchanged response paths without a navigation event.
+    for (const status of [304, 200]) {
+      // WebKit's route.fulfill rejects 304. Supply a bodyless response
+      // at the Fetch boundary, retaining the real gallery for the 200.
+      await page.evaluate(async ([stale, status]) => {
+        history.replaceState(null, '', stale);
+        const request = window.fetch;
+        window.fetch = async route => status === 304
+          ? new Response(null, { status })
+          : request(route, { cache: 'no-store' });
+        try { await window.poll(); } finally { window.fetch = request; }
+      }, [url, status]);
+      assert.equal(page.url(), base + path);
+    }
+    assert.equal((await page.reload()).status(), 200);
+  }
+  remove('z');
+  add('b');
+  add('c');
+  await poll(['a', 'b', 'c']);
+}
+
 async function check(engine) {
   const browser = await engine.launch();
   const errors = [];
@@ -249,6 +339,8 @@ async function check(engine) {
     assert.equal(await page.locator('meta[property="og:url"]').getAttribute('content'), 'https://photos.example/?lang=fr');
     assert.equal(await page.locator('[autofocus].shot, [href*="' + link.split('#')[1] + '"]').count(), 0);
     assert.equal((await fetch(base + activeDownload)).status, 404);
+    await checkOverviewAndLanguage(page, poll);
+    await checkShareHistory(page, poll);
     await page.route(base + path, route => route.fulfill({ status: 503 }), { times: 1 });
     await page.evaluate(() => poll());
     assert.equal(await page.locator('.frame').count(), 3);

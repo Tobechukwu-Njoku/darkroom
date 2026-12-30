@@ -28,6 +28,10 @@ async fn gallery_update_browsers() -> std::io::Result<()> {
         root.path().join("config/downloads.json"),
         r#"[{"gallery":"film","default":"original"}]"#,
     )?;
+    fs::write(
+        root.path().join("config/content.json"),
+        include_bytes!("../fixtures/translations.json"),
+    )?;
     let mut env = Env::empty();
     env.set("GALLERIES", "film,urban")
         .set("SHOW_PLACEHOLDERS", "false")

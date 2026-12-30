@@ -1687,10 +1687,11 @@ Photos appear after the server publishes them. Protected originals stay
 hidden while their display copies are being prepared. The gallery updates
 tiles, placeholders, captions and viewer links together. Your position,
 open photo, zoom, slideshow and unsent messages stay in place where possible.
-Keyboard focus stays on **Show all photos** or **Back to photo** when the
-overview changes. If you close a shared photo, the browser's Back button
-reopens it as long as it is still published. Renaming the file in the same
-gallery updates the share preview when its photo ID stays the same.
+The overview and language menu keep keyboard focus when the photo stays
+published. If you close a shared photo, the browser's Back button reopens
+it. If the photo has since been withdrawn, Back returns to the gallery in
+the same language. Share previews follow the photo's current filename and
+position, with the same descriptions and alternative text as a fresh visit.
 
 Removing the open photo returns you to a nearby tile, or continues a running
 slideshow if at least two photos remain. If an entire gallery disappears,

@@ -130,6 +130,7 @@ impl<'a> Photo<'a> {
         data: &'a Value,
         index: usize,
         site: &Site<'_>,
+        gallery_title: &str,
         seen: &mut HashMap<String, usize>,
     ) -> Self {
         let ratio = data["w"].as_f64().unwrap_or(1.) / data["h"].as_f64().unwrap_or(1.);
@@ -143,7 +144,7 @@ impl<'a> Photo<'a> {
         } else {
             format!("photo-{key}-{occurrence}")
         };
-        let metadata = site.image_metadata(data);
+        let metadata = site.image_metadata(data, gallery_title);
         Self {
             download: match data["download"].as_str() {
                 Some("original") => photos::Download::Original,
@@ -397,10 +398,11 @@ pub(super) fn render(
     published: &mut PhotoIndex,
 ) -> (Html, Html) {
     let mut seen = HashMap::new();
+    let title = site.lang.text(category, "title");
     let photos: Vec<_> = items(category, "photos")
         .iter()
         .enumerate()
-        .map(|(i, p)| Photo::new(p, i, site, &mut seen))
+        .map(|(i, p)| Photo::new(p, i, site, title, &mut seen))
         .collect();
     let id = text(category, "id");
     let layout = site
@@ -425,7 +427,7 @@ pub(super) fn render(
     (
         preload,
         html! {
-            section.gallery data-gallery=(id) aria-label={(site.lang.text(category,"title")) " " (site.lang.gallery)} { (tiles) }
+            section.gallery data-gallery=(id) aria-label={(title) " " (site.lang.gallery)} { (tiles) }
             @let labels = &site.lang.viewer;
             div.viewer role="region" aria-label=(labels.name) data-empty=(site.lang.empty)
                 data-resume-photo=(labels.resume_photo) data-zoom-in=(labels.zoom)

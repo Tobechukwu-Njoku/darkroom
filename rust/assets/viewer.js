@@ -904,7 +904,11 @@
   });
   // Back can change :target without scrolling to a slide that was inert
   // behind the modal. Restore that destination before following the strip.
-  window.addEventListener('hashchange', () => {
+  let overviewRetarget;
+  window.addEventListener('hashchange', event => {
+    const internal = overviewRetarget;
+    overviewRetarget = null;
+    if (internal && event.oldURL === internal.from && event.newURL === internal.to) return;
     if (!overview.open) return;
     closeGrid(false);
     const target = document.querySelector(':target') || viewer.querySelector('[autofocus]');
@@ -1103,6 +1107,42 @@
     if (shot?.parentElement === viewer) return shot;
   }
 
+  // Back or Forward may restore an earlier /photo/ URL in this same
+  // document, even when the next conditional check has no new markup.
+  function validateShare() {
+    if (!location.pathname.startsWith('/photo/') || sharedShot()) return;
+    const target = document.getElementById(location.hash.slice(1));
+    history.replaceState(history.state, '', path + (main.contains(target) ? location.hash : ''));
+  }
+  window.addEventListener('popstate', validateShare);
+  window.addEventListener('pageshow', validateShare);
+
+  function refreshCard(preview) {
+    // Reuse the server's selection and truncation rules for authored
+    // text, positional descriptions and optional image alternatives.
+    const fields = [
+      ['image', preview.href],
+      ['description', preview.dataset.cardDescription],
+      ['image:alt', preview.dataset.cardAlt],
+    ];
+    for (const [attr, prefix] of [['property', 'og:'], ['name', 'twitter:']]) {
+      for (const [field, value] of fields) {
+        const key = prefix + field;
+        let tag = document.head.querySelector('meta[' + attr + '="' + key + '"]');
+        if (!value) {
+          tag?.remove();
+          continue;
+        }
+        if (!tag) {
+          tag = document.createElement('meta');
+          tag.setAttribute(attr, key);
+          document.head.append(tag);
+        }
+        tag.content = value;
+      }
+    }
+  }
+
   // After rebuilding a closed viewer, wait until Back actually returns
   // to the fragment-free share before restoring its autofocus snap point.
   window.addEventListener('hashchange', () => {
@@ -1126,6 +1166,9 @@
     current.setAttribute('aria-label', fresh.getAttribute('aria-label'));
     current.querySelector('.shot-alias').id = fresh.querySelector('.shot-alias').id;
     current.querySelector('.close').href = fresh.querySelector('.close').getAttribute('href');
+    if (current.querySelector('.photo-language[open]')) {
+      fresh.querySelector('.photo-language')?.setAttribute('open', '');
+    }
     current.querySelector('.controls').replaceWith(fresh.querySelector('.controls'));
     const picture = current.querySelector('picture');
     const replacement = fresh.querySelector('picture');
@@ -1167,7 +1210,10 @@
         shots.length !== frames.length || shots.some((shot, i) =>
           !shot.matches('.shot') || frames[i].getAttribute('href') !== '#' + shot.id))) return false;
     const revision = next?.dataset.revision || '';
-    if (revision === main.dataset.revision) return true;
+    if (revision === main.dataset.revision) {
+      validateShare();
+      return true;
+    }
 
     const current = visible();
     const index = current ? shots.findIndex(shot => shot.id === current.id) : -1;
@@ -1238,9 +1284,7 @@
     if (preview) {
       // The tile and the social card use the same public image URL.
       // A rename changes that URL without changing the share identity.
-      for (const tag of document.head.querySelectorAll('meta[property$=":image"], meta[name$=":image"]')) {
-        tag.content = preview.href;
-      }
+      refreshCard(preview);
     } else {
       if (location.pathname.startsWith('/photo/')) history.replaceState(history.state, '', path + location.hash);
       const metadata = 'link[rel="canonical"], meta[property^="og:"], meta[name^="twitter:"]';
@@ -1253,7 +1297,13 @@
       location.replace(running && multi ? destination.hash : '#' + destination.id);
       if (running && multi) select(document.getElementById(destination.hash.slice(1)));
     } else if (index >= 0) {
-      if (!current.matches(':target') && (location.hash || !current.autofocus)) location.replace('#' + current.id);
+      if (!current.matches(':target') && (location.hash || !current.autofocus)) {
+        // Normalizing an alias or a swiped slide changes :target. Its
+        // queued event must not dismiss the overview we are restoring.
+        const hash = '#' + current.id;
+        if (multi && wasOpen) overviewRetarget = { from: location.href, to: new URL(hash, location.href).href };
+        location.replace(hash);
+      }
       if (multi && running) select(current);
       followStrip();
       previewVisible();
@@ -1278,6 +1328,9 @@
           restore = Array.from(nearby.children).find(link => link.hash === focused.hash);
         } else if (focused.matches('summary')) {
           restore = current.querySelector('.photo-language summary');
+        } else if (focused.hreflang) {
+          restore = Array.from(current.querySelectorAll('.photo-language a'))
+            .find(link => link.hreflang === focused.hreflang);
         } else if (focused.classList.length) {
           restore = current.querySelector('.' + CSS.escape(focused.classList[0]));
         }
@@ -1313,6 +1366,7 @@
         headers: tag ? { 'If-None-Match': tag } : {},
       });
       if (response.status === 304) {
+        validateShare();
         retry = period;
         return;
       }
