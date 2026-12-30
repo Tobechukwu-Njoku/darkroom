@@ -212,6 +212,12 @@ async fn downloads_default_off_and_reject_ambiguous_or_invalid_settings() -> io:
     env.set("DOWNLOADS", "true");
     let settings = root.path().join("config/downloads.json");
     for invalid in [
+        r#"[["film","original",[]]]"#,
+        r#"[{"gallery":"film","default":"original","photos":[["b.jpg","off"]]}]"#,
+        r#"[{"gallery":"film","default":{"original":null}}]"#,
+        r#"[{"gallery":"film","default":"original","photos":[{"file":"b.jpg","mode":{"off":null}}]}]"#,
+        r#"[{"gallery":"film","default":"off","default":"original"}]"#,
+        r#"[{"gallery":"film","default":"original","photos":[{"file":"b.jpg","mode":"web","mode":"off"}]}]"#,
         r#"[{"gallery":"film","default":"original","files":[]}]"#,
         r#"[{"gallery":"film","default":"original"},{"gallery":"film"}]"#,
         r#"[{"gallery":"film","default":"original","photos":[{"file":"../a.jpg","mode":"off"}]}]"#,

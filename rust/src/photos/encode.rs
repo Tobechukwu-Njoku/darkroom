@@ -30,9 +30,12 @@ impl Job {
     fn missing(&self, library: &Library) -> bool {
         library.photos.get(&self.path).is_some_and(|p| {
             p.source == self.source
+                && (!p.download_slot(&self.path, self.w, self.format)
+                    || library.downloads.web.contains(&self.path))
                 && !p
                     .variants
                     .iter()
+                    .chain(&p.download)
                     .any(|v| v.w == self.w && v.format == self.format)
         })
     }
@@ -152,7 +155,11 @@ struct CacheUsage {
 impl CacheUsage {
     fn verified(library: &Library) -> Self {
         let mut usage = Self::default();
-        for variant in library.photos.values().flat_map(|p| &p.variants) {
+        for variant in library
+            .photos
+            .values()
+            .flat_map(|p| p.variants.iter().chain(&p.download))
+        {
             if let Some(stamp) = variant.stamp {
                 usage.files += 1;
                 usage.bytes = usage.bytes.saturating_add(stamp.size);
@@ -236,9 +243,7 @@ impl Pipeline {
                     let missing = job.missing(&library);
                     count.ready += usize::from(!missing);
                     if missing
-                        && (retry
-                            || !job.missing(&self.library)
-                            || (download && !self.library.downloads.web.contains(path)))
+                        && (retry || !job.missing(&self.library))
                         && !self.running.contains(&job)
                     {
                         jobs.push_back(job);
@@ -635,6 +640,7 @@ mod tests {
             date_taken: None,
             captions: None,
             variants: vec![],
+            download: None,
         }
     }
 

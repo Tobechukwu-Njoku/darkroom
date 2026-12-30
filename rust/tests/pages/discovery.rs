@@ -2354,6 +2354,99 @@ async fn watcher_publishes_only_finished_variants_and_repairs_a_missing_rung() -
 }
 
 #[tokio::test]
+async fn downloads_leave_native_detail_and_avif_intact_across_restarts() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("photos/featured");
+    fs::create_dir_all(&dir)?;
+    let source = dir.join("799--full.png");
+    image::RgbaImage::new(799, 124)
+        .save(&source)
+        .expect("fixture");
+    let original = fs::read(&source)?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "featured").set("DOWNLOADS", "true");
+    let (cfg, model) = startup_at(&env, root.path()).expect("startup");
+    fs::create_dir_all(&cfg.config_dir)?;
+    let settings = cfg.config_dir.join("downloads.json");
+    fs::write(&settings, "[]")?;
+    let year = time::OffsetDateTime::now_utc().year();
+    let state = AppState::new(&cfg, model.clone(), year)?;
+    let app = router_with(state.clone());
+    let watch = tokio::spawn(state.clone().watch(cfg.clone())?);
+    for format in ["webp", "avif"] {
+        wait_for(
+            &app,
+            "/",
+            &format!("799--full.png?w=400&amp;format={format}"),
+        )
+        .await;
+    }
+    let baseline = get(&app, "/").await;
+    assert!(baseline.text().contains("?original&amp;"));
+    fs::write(&settings, r#"[{"gallery":"featured","default":"web"}]"#)?;
+    wait_for(&app, "/", "href=\"/download/web/").await;
+    watch.abort();
+    let _ = watch.await;
+    let enabled = get(&app, "/").await;
+    let link = enabled
+        .text()
+        .split_once(r#"class="download" href=""#)
+        .expect("download")
+        .1
+        .split('"')
+        .next()
+        .expect("URL");
+    let copy = get(&app, link).await;
+    assert_eq!(copy.headers["content-type"], "image/webp");
+    assert_ne!(copy.body, original);
+    let manifest = index(&cfg);
+    let files = manifest["featured/799--full.png"]["variants"]
+        .as_array()
+        .expect("copies");
+    assert_eq!(files.len(), 3);
+    let download = files
+        .iter()
+        .map(|v| v["file"].as_str().expect("file"))
+        .find(|file| file.ends_with("-download.webp"))
+        .expect("separate WebP");
+    let download = cfg.cache_dir.join(download);
+    assert_eq!(fs::read(&download)?, copy.body);
+    let warm = router_with(AppState::new(&cfg, model.clone(), year)?);
+    for site in [&app, &warm] {
+        let page = get(site, "/").await;
+        assert_eq!(page.tag(), enabled.tag());
+        assert_eq!(get(site, link).await.body, copy.body);
+        assert_eq!(
+            page.text().matches("?original&amp;").count(),
+            baseline.text().matches("?original&amp;").count()
+        );
+        assert!(page.text().contains("799--full.png?w=400&amp;format=avif"));
+        assert!(!page.text().contains("799--full.png?w=800"));
+        assert_eq!(
+            get(site, "/images/featured/799--full.png?w=800&format=webp")
+                .await
+                .body,
+            original
+        );
+    }
+    fs::write(&settings, "[]")?;
+    state.refresh(&cfg, model.clone(), year)?;
+    let restarted = router_with(AppState::new(&cfg, model.clone(), year)?);
+    for site in [&app, &restarted] {
+        assert_eq!(get(site, link).await.code, 404);
+        assert_eq!(get(site, "/").await.tag(), baseline.tag());
+        assert_eq!(
+            get(site, "/images/featured/799--full.png?w=800").await.body,
+            original
+        );
+    }
+    fs::remove_file(source)?;
+    state.refresh(&cfg, model, year)?;
+    assert!(!download.exists());
+    Ok(())
+}
+
+#[tokio::test]
 async fn between_rungs_keep_native_detail_in_preload_tiles_and_viewer() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/featured");

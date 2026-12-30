@@ -894,6 +894,7 @@ mod responsive_tests {
             date_taken: None,
             captions: None,
             variants: vec![],
+            download: None,
         };
         for w in LADDER {
             for (format, max) in [("webp", webp), ("avif", avif)] {

@@ -575,7 +575,9 @@ photo without a link. Other galleries have no links.
   displayed images. Direct original URLs remain public unless you enable
   [original protection](#watermarks-and-original-protection).
 
-Use one entry per gallery and one per filename within it. A filename
+Use JSON objects with named fields, one per gallery and one per filename
+within it. Write each mode as a string (`"web"`, `"original"` or `"off"`).
+Positional arrays and repeated fields disable all links. A filename
 override matching several published photos with the same name disables
 their links. Only published local photos qualify. Gallery defaults include
 future additions, and filename choices apply to replacements under that
@@ -585,6 +587,9 @@ To withdraw a selection, edit the file or delete it to remove all links.
 Darkroom checks the file on each download and updates pages on rescan.
 An invalid file or one larger than 64 KiB disables all links. Replace the
 file in one step to avoid publishing intermediate edits.
+If a small photo needs a separate WebP just for downloads, Darkroom caches
+it separately. Enabling or withdrawing that link leaves the gallery’s
+display formats and native detail unchanged.
 
 ### Photo order
 

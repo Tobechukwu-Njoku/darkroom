@@ -13,17 +13,30 @@ use super::{
     Library, files, image_route,
     manifest::{Photo, Variant, digest, original_id},
 };
-use crate::appearance;
+use crate::appearance::{self, JsonObject};
 
 const MAX_JSON: u64 = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[serde(try_from = "String")]
 pub(crate) enum Download {
     #[default]
     Off,
     Original,
     Web,
+}
+
+impl TryFrom<String> for Download {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "off" => Ok(Self::Off),
+            "original" => Ok(Self::Original),
+            "web" => Ok(Self::Web),
+            _ => Err("expected off, original or web"),
+        }
+    }
 }
 
 impl Download {
@@ -43,7 +56,7 @@ struct Rule {
     #[serde(default)]
     default: Download,
     #[serde(default)]
-    photos: Vec<Choice>,
+    photos: Vec<JsonObject<Choice>>,
 }
 
 #[derive(Deserialize)]
@@ -71,24 +84,33 @@ impl Selections {
 
 impl Photo {
     pub(super) fn web_width(&self) -> u32 {
-        // Stay below the 1600 default for an unadorned public image URL.
-        // A new full-size copy of a small photo cannot take that URL over.
         self.first_width(1200)
+    }
+
+    // Only the full-size copy of a plain public source needs a private
+    // slot. All other downloads reuse an ordinary responsive WebP.
+    pub(super) fn download_slot(&self, path: &str, w: u32, format: &str) -> bool {
+        format == "webp"
+            && !self.requires_copy(path)
+            && self.width > 0
+            && self.fit(w) == (self.width, self.height)
+            && self.web_width() == w
     }
 
     pub(super) fn web_copy(&self) -> Option<&Variant> {
         let width = self.web_width();
-        self.variants
+        self.download
             .iter()
+            .chain(&self.variants)
             .find(|v| v.w == width && v.format == "webp" && v.stamp.is_some())
     }
 }
 
 fn rules(bytes: &[u8]) -> io::Result<HashMap<String, Rule>> {
     let mut rules = HashMap::new();
-    for entry in serde_json::from_slice::<Vec<Rule>>(bytes)? {
+    for JsonObject(entry) in serde_json::from_slice::<Vec<JsonObject<Rule>>>(bytes)? {
         let mut names = HashSet::new();
-        for choice in &entry.photos {
+        for JsonObject(choice) in &entry.photos {
             appearance::photo_name(&choice.file)?;
             if !names.insert(&choice.file) {
                 return Err(io::ErrorKind::InvalidData.into());
@@ -143,7 +165,7 @@ impl Library {
             let choices: HashMap<_, _> = rule
                 .photos
                 .iter()
-                .map(|p| (p.file.as_str(), p.mode))
+                .map(|JsonObject(p)| (p.file.as_str(), p.mode))
                 .collect();
             let mut tiles = Vec::new();
             let mut names = HashMap::new();
