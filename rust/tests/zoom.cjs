@@ -44,8 +44,10 @@ async function checkCompatibility(browser) {
     await page.locator('#tile-1').click();
     const shot = page.locator('.shot:target');
     const img = shot.locator('img');
-    // Check the loaded pixels without awaiting script callbacks in the page.
+    // The reserved image box can be visible before Firefox has pixels.
+    // Poll completion because decode() can stall with scripting disabled.
     await img.waitFor();
+    await page.waitForFunction(el => el.complete, await img.elementHandle());
     assert(await img.evaluate(el => el.complete && el.naturalWidth > 0));
     assert.match(await img.evaluate(el => el.currentSrc), /w=400&format=webp/);
     if (javaScriptEnabled) {
@@ -182,15 +184,28 @@ async function checkLoading(browser) {
   const request = page.waitForRequest(original, { timeout: 5000 });
   await page.locator(zoom).click();
   await request;
+  const status = page.locator('.shot:target .photo-loading[role=status]');
+  await status.waitFor();
+  assert.equal(await status.innerText(), 'Loading more detail…');
   assert.equal(await page.locator(image).evaluate(e => getComputedStyle(e).opacity), '1');
   assert.equal(await page.locator('.detail').count(), 0);
   await page.locator(first + ' .next').click();
   await page.locator('.shot:target:has(#shot-2) .close').waitFor();
-  release();
-  await page.route(/2\.png\?original/, route =>
-    route.fulfill({ status: 200, contentType: 'image/png', body: 'invalid' }));
+  // The fragment can change before the scroll and hashchange listeners run.
+  await page.locator('.magnified').waitFor({ state: 'detached' });
+  assert.equal(await page.locator(first + ' .photo-loading').count(), 0);
+  let fail;
+  const broken = new Promise(resolve => { fail = resolve; });
+  await page.route(/2\.png\?original/, async route => {
+    await broken;
+    await route.fulfill({ status: 200, contentType: 'image/png', body: 'invalid' });
+  });
   await page.locator('.shot:target .zoom').click();
-  await page.waitForTimeout(350);
+  await status.waitFor();
+  release();
+  assert.equal(await status.innerText(), 'Loading more detail…');
+  fail();
+  await status.waitFor({ state: 'detached' });
   await page.keyboard.press('0');
   await page.locator('.shot:target .zoom').click();
   await page.waitForTimeout(350);

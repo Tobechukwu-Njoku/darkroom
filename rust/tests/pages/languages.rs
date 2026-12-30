@@ -249,6 +249,16 @@ async fn viewer_labels_follow_language_without_changing_photo_identity() -> std:
             assert!(html.contains(&format!(r#"class="permalink" href="/film{suffix}#{id}""#)));
         }
         assert!(html.contains(&format!(r#"aria-label="{next}""#)));
+        let (photo, detail) = match code {
+            "en" => ("Loading photo…", "Loading more detail…"),
+            "fr" => ("Chargement de la photo…", "Chargement des détails…"),
+            "es" => ("Cargando foto…", "Cargando detalles…"),
+            "de" => ("Foto wird geladen…", "Details werden geladen…"),
+            "it" => ("Caricamento della foto…", "Caricamento dei dettagli…"),
+            _ => unreachable!(),
+        };
+        assert!(html.contains(&format!(r#"data-loading-photo="{photo}""#)));
+        assert!(html.contains(&format!(r#"data-loading-detail="{detail}""#)));
         assert!(html.contains(&format!(
             r#"aria-label="{position} {gallery} Sea &amp; Sky""#
         )));
