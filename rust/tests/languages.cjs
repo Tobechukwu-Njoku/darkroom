@@ -20,6 +20,26 @@ async function check(browser, javaScriptEnabled) {
   page.setDefaultTimeout(7000);
   const language = page.locator('body > .languages');
   const shot = page.locator('.shot:target');
+  const checkShotLanguage = async code => {
+    // :lang tests the inherited language, including the English viewer region.
+    const matches = await shot.evaluate((group, [lang, scripts]) => {
+      const selected = ':lang(' + lang + ')';
+      const controls = ['.close', '.prev', '.next', '.permalink', '.enquire'];
+      if (scripts) controls.push('.play', '.zoom', '.thumbnails');
+      return {
+        group: group.matches('[role="group"]' + selected),
+        image: group.querySelector('picture img').matches(selected),
+        legend: group.querySelector('.legend p')?.matches(selected),
+        heart: group.querySelector('.favourite').matches(selected),
+        feedback: group.querySelector('.saved').matches(selected),
+        switcher: group.querySelector('.photo-language summary').matches(selected),
+        english: controls.filter(selector => !group.querySelector(selector)?.matches(':lang(en)')),
+      };
+    }, [code, javaScriptEnabled]);
+    assert.deepEqual(matches, {
+      group: true, image: true, legend: true, heart: true, feedback: true, switcher: true, english: [],
+    }, code + ' with scripts ' + javaScriptEnabled);
+  };
   const inside = async locator => {
     const boxes = await locator.evaluateAll(nodes => nodes.map(node =>
       node.getBoundingClientRect().toJSON()));
@@ -58,7 +78,10 @@ async function check(browser, javaScriptEnabled) {
     await page.locator('#tile-2').click();
     await shot.locator('.close').waitFor();
     const id = await shot.getAttribute('id');
-    if (photo) assert((await shot.locator('.legend').textContent()).includes(photo.caption));
+    if (photo) {
+      assert((await shot.locator('.legend').textContent()).includes(photo.caption));
+      await checkShotLanguage(code);
+    }
     const summary = shot.locator('.photo-language summary');
     await inside(summary);
     const close = await shot.locator('.close').boundingBox();
@@ -76,6 +99,7 @@ async function check(browser, javaScriptEnabled) {
       const selected = authored[next].galleries.film.photos['b.jpg'];
       assert.equal(await shot.locator('img').first().getAttribute('alt'), selected.alt);
       assert((await shot.locator('.legend').textContent()).includes(selected.caption));
+      await checkShotLanguage(next);
     }
     assert.equal(await shot.locator('.permalink').getAttribute('href'), target);
     await shot.locator('.enquire').click();

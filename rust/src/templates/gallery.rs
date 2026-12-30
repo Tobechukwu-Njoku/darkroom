@@ -307,24 +307,28 @@ impl<'a> Photo<'a> {
                 format!("--detail:image-set(url(\"{url}\") type(\"image/avif\"),url(\"{webp}\") type(\"image/webp\"))")
             }
         });
+        // The viewer region and controls still have English names. Restore
+        // the page language for the focused group, image and authored legend.
+        let english = self.lang.fallback();
+        let language = english.map(|_| self.lang.code);
         html! {
-            div.shot id=(&self.id) tabindex="-1" role="group" aria-label=(group) style={"--r:" (ratio)} {
+            div.shot id=(&self.id) tabindex="-1" role="group" aria-label=(group) lang=[language] style={"--r:" (ratio)} {
                 span.shot-alias id={"shot-" (n)} tabindex="-1" {}
-                a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" {
+                a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" lang=[english] {
                     span.backdrop {}
                 }
                 (picture(self.data, &viewer, &html! {
                     img loading="lazy" fetchpriority="low" style=[detail] data-zoom=[zoom] src=(&self.src) alt=(alt)
                         aria-hidden=[contextual.then_some("true")];
                 }))
-                div.controls {
+                div.controls lang=[english] {
                     @if count > 1 {
                         a.prev href={"#" (&prev.id)} aria-label="Previous photograph" { (chevron()) }
                     }
                     div.legend {
                         span aria-hidden=[contextual.then_some("true")] { (n) " / " (count) }
                         @if has_text || !settings.is_empty() {
-                            p tabindex=[has_text.then_some("0")] {
+                            p tabindex=[has_text.then_some("0")] lang=[language] {
                                 (caption)
                                 @if !description.is_empty() {
                                     @if !caption.is_empty() { br; }
@@ -332,9 +336,9 @@ impl<'a> Photo<'a> {
                                 }
                                 @if !copyright.is_empty() {
                                     @if !caption.is_empty() || !description.is_empty() { br; }
-                                    span.copyright { "Copyright · " (copyright) }
+                                    span.copyright lang=[english] { "Copyright · " (copyright) }
                                 }
-                                @if !settings.is_empty() { span.exif { (settings) } }
+                                @if !settings.is_empty() { span.exif lang=[english] { (settings) } }
                             }
                         }
                     }

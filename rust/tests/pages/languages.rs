@@ -339,12 +339,18 @@ async fn check_variants(app: &axum::Router) {
 #[ignore = "requires Node, Playwright and its browsers"]
 async fn multilingual_browsers() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
+    let config = root.path().join("config");
+    fs::create_dir(&config)?;
+    fs::write(
+        config.join("content.json"),
+        include_bytes!("../fixtures/translations.json"),
+    )?;
     for gallery in ["film", "urban"] {
         let folder = root.path().join("photos").join(gallery);
         fs::create_dir_all(&folder)?;
-        fs::write(folder.join("one.jpg"), JPEG)?;
+        fs::write(folder.join("a.jpg"), JPEG)?;
     }
-    fs::write(root.path().join("photos/film/two.jpg"), JPEG)?;
+    fs::write(root.path().join("photos/film/b.jpg"), JPEG)?;
     let mut env = Env::empty();
     env.set("GALLERIES", "film,urban")
         .set("HOME_PAGE", "covers")
@@ -357,7 +363,7 @@ async fn multilingual_browsers() -> std::io::Result<()> {
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
     let status = tokio::task::spawn_blocking(move || {
         std::process::Command::new("node")
-            .args(["tests/languages.cjs", &url])
+            .args(["tests/languages.cjs", &url, "--authored"])
             .status()
     })
     .await?;
