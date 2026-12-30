@@ -764,16 +764,11 @@ body:not(:has(:target)) .shot[autofocus] :is(.close,.controls) { visibility: vis
 @supports (view-timeline: --photo x) and (animation-timeline: --photo) {
   .viewer:has(:target), body:not(:has(:target)) .viewer:has([autofocus]) { overflow-x: auto; }
   .shot { view-timeline: --photo x; }
+  /* Keep the fragment or shared-link visibility above as the fallback.
+     WebKit can drop the timeline when reopening the same photo. */
   .shot :is(.close,.controls) {
-    visibility: hidden;
     animation: visible-controls step-end both;
     animation-timeline: --photo;
-  }
-  /* WebKit can drop the timeline on reopen. The single strip already
-     follows the visible slide, including after a swipe. */
-  .shot:has(> .filmstrip) :is(.close,.controls) {
-    visibility: visible;
-    animation: none;
   }
   /* A full-width shot crosses the viewport centre from 25% to 75% of
      its view timeline. Switch focusability without animating movement. */
