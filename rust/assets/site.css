@@ -799,6 +799,8 @@ body:not(:has(:target)) .shot[autofocus] :is(.close,.controls) { visibility: vis
 .prev svg { transform: scaleX(-1); }
 .photo-actions {
   position: absolute;
+  /* Keep the open language menu above the loading message on short screens. */
+  z-index: 2;
   top: 10px;
   left: 12px;
   display: flex;

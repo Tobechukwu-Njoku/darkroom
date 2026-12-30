@@ -175,15 +175,18 @@ async function checkKeyboard(browser) {
 async function checkLoading(browser) {
   const { page, requests } = await open(browser, { width: 390, height: 780 });
   const original = await page.locator(image).evaluate(e => e.src);
-  let release;
-  const pending = new Promise(resolve => { release = resolve; });
-  await page.route(original, async route => {
-    await pending;
-    await route.continue();
-  });
-  const request = page.waitForRequest(original, { timeout: 5000 });
+  // Navigation can cancel the first request. Hold its decoded result instead
+  // so the old continuation definitely runs while the next zoom is pending.
+  await page.evaluate(url => {
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = function () {
+      if (this.isConnected || this.src !== url) return decode.call(this);
+      HTMLImageElement.prototype.decode = decode;
+      return decode.call(this).then(() => new Promise(resolve => { window.finishFirst = resolve; }));
+    };
+  }, original);
   await page.locator(zoom).click();
-  await request;
+  await page.waitForFunction(() => !!window.finishFirst);
   const status = page.locator('.shot:target .photo-loading[role=status]');
   await status.waitFor();
   assert.equal(await status.innerText(), 'Loading more detail…');
@@ -202,7 +205,8 @@ async function checkLoading(browser) {
   });
   await page.locator('.shot:target .zoom').click();
   await status.waitFor();
-  release();
+  await page.evaluate(() => window.finishFirst());
+  assert.equal(await page.locator('.detail').count(), 0);
   assert.equal(await status.innerText(), 'Loading more detail…');
   fail();
   await status.waitFor({ state: 'detached' });

@@ -1445,9 +1445,10 @@ With reduced motion enabled, the larger photo replaces it without a fade.
 
 If a photo or a sharper zoom copy takes more than 300 milliseconds to load,
 a small message appears over the photo. Screen readers can announce it in
-the selected language. The message leaves the preview and controls in place
-and clears when loading finishes, fails or is no longer needed. This works
-automatically with JavaScript enabled and adds no image requests.
+the selected language. The message leaves the preview and controls in place,
+stays behind the language menu and clears when loading finishes, fails or
+is no longer needed. This works automatically with JavaScript enabled and
+adds no image requests.
 
 With JavaScript enabled, controls and captions fade after four seconds of
 inactivity. Tap the photo, move the pointer or use the keyboard to bring

@@ -70,6 +70,35 @@ async function checkActions(page, code, scripts) {
   }
 }
 
+async function checkLoadingMenu(page, origin) {
+  await page.setViewportSize({ width: 640, height: 348 });
+  // Keep the photograph pending until this page closes.
+  await page.route('**/images/**', () => {});
+  await page.goto(new URL('/film?lang=fr', origin).href, { waitUntil: 'domcontentloaded' });
+  await page.locator('#tile-1').press('Enter');
+  const shot = page.locator('.shot:target');
+  await shot.locator('.photo-loading:lang(fr)').waitFor();
+  await shot.locator('.photo-language summary').press('Enter');
+  const german = shot.locator('.photo-language a[hreflang=de]');
+  await german.waitFor();
+  assert(await german.evaluate(link => {
+    const status = link.closest('.shot').querySelector('.photo-loading');
+    const a = link.getBoundingClientRect();
+    const b = status.getBoundingClientRect();
+    const left = Math.max(a.left, b.left), right = Math.min(a.right, b.right);
+    const top = Math.max(a.top, b.top), bottom = Math.min(a.bottom, b.bottom);
+    if (left >= right || top >= bottom) return false;
+    // Include the normally click-through message in the browser's paint order.
+    status.style.pointerEvents = 'auto';
+    const stack = document.elementsFromPoint((left + right) / 2, (top + bottom) / 2);
+    status.style.removeProperty('pointer-events');
+    return link.contains(stack[0]) && stack.includes(status);
+  }), 'Deutsch must paint above the loading message in the overlap');
+  const box = await shot.locator('.close').boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.locator('#tile-1:target').waitFor();
+}
+
 module.exports = async function viewer(browser, origin, javaScriptEnabled) {
   const page = await browser.newPage({ javaScriptEnabled, viewport: { width: 320, height: 568 } });
   page.setDefaultTimeout(7000);
@@ -240,6 +269,7 @@ module.exports = async function viewer(browser, origin, javaScriptEnabled) {
       assert.equal(new URL(page.url()).search, query);
       assert.equal(new URL(page.url()).hash, second);
     }
+    if (javaScriptEnabled) await checkLoadingMenu(page, origin);
     assert.deepEqual(errors, []);
   } finally {
     await page.close();
