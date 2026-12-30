@@ -617,6 +617,7 @@ fn fit_inside_respects_both_limits_without_upscaling() {
         let photo = Photo {
             source,
             copy_id: None,
+            colour: Colour::Normal,
             id: String::new(),
             width,
             height,

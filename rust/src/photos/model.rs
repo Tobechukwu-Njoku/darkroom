@@ -744,6 +744,7 @@ mod responsive_tests {
     fn ladder(width: u32, webp: u32, avif: u32) -> io::Result<Photo> {
         let mut photo = Photo {
             copy_id: None,
+            colour: crate::photos::colour::Colour::Normal,
             source: Stamp::read(&tempfile::tempfile()?)?,
             id: "ab".repeat(16),
             width,
