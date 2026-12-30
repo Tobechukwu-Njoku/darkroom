@@ -15,7 +15,7 @@ use lettre::Address;
 use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 
-use crate::{AppState, Config, config::is_email, jsenv::js_trim};
+use crate::{AppState, Config, config::is_email, jsenv::js_trim, language::Language};
 use limit::Limiter;
 pub(crate) use limit::Proxies;
 use mail::Mailer;
@@ -294,7 +294,12 @@ impl Contact {
     }
 }
 
-pub(crate) async fn enquiry(state: &AppState, uri: &Uri, method: &Method) -> Option<Response> {
+pub(crate) async fn enquiry(
+    state: &AppState,
+    uri: &Uri,
+    method: &Method,
+    lang: &'static Language,
+) -> Option<Response> {
     let mut fields = Fields::default();
     for (key, value) in url::form_urlencoded::parse(uri.query()?.as_bytes()) {
         if key == "photo" {
@@ -304,7 +309,7 @@ pub(crate) async fn enquiry(state: &AppState, uri: &Uri, method: &Method) -> Opt
     if matches!(fields.selection, Selection::None) {
         return None;
     }
-    let html = state.contact_form(&fields, [false; 3], None).await;
+    let html = state.contact_form(lang, &fields, [false; 3], None).await;
     let length = html.len();
     let body = if method == Method::HEAD {
         String::new()
@@ -318,7 +323,12 @@ pub(crate) async fn enquiry(state: &AppState, uri: &Uri, method: &Method) -> Opt
     Some(response)
 }
 
-pub(crate) async fn handle(state: &AppState, mut request: Request, api: bool) -> Response {
+pub(crate) async fn handle(
+    state: &AppState,
+    mut request: Request,
+    api: bool,
+    lang: &'static Language,
+) -> Response {
     let mut fields = Fields::default();
     let result = if request.method() == Method::POST {
         // Router-only calls without listener metadata share one untrusted bucket.
@@ -370,9 +380,9 @@ pub(crate) async fn handle(state: &AppState, mut request: Request, api: bool) ->
             [false; 3]
         };
         let message = Some(error.detail().1);
-        Html(state.contact_form(&fields, invalid, message).await).into_response()
+        Html(state.contact_form(lang, &fields, invalid, message).await).into_response()
     } else {
-        Redirect::to("/thanks").into_response()
+        Redirect::to(&lang.url("/thanks")).into_response()
     };
     response
         .headers_mut()

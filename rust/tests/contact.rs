@@ -128,6 +128,36 @@ async fn methods_body_limits_and_malformed_input() {
 }
 
 #[tokio::test]
+async fn multilingual_form_keeps_language_on_errors_and_redirects() {
+    let mut env = Env::empty();
+    env.set("MULTILINGUAL", "true").set("GALLERIES", "film");
+    let site = app(&env);
+    let path = "/contact?lang=it&extra=discard";
+    let form = post(&site, path, "name=Sam&message=Print%3F").await;
+    assert_eq!(form.0, 200);
+    for expected in [
+        r#"<html lang="it">"#,
+        r#"<form action="/contact?lang=it" method="post">"#,
+        r#"<ul class="errors" role="alert" lang="en">"#,
+        r#"value="Sam""#,
+        "Print?</textarea>",
+        ">Invia</button>",
+    ] {
+        assert!(form.2.contains(expected), "{expected}");
+    }
+    assert!(!form.2.contains("discard"));
+    for (target, thanks) in [
+        (path, "/thanks?lang=it"),
+        ("/contact?lang=en", "/thanks"),
+        ("/contact?lang=de&lang=fr", "/thanks"),
+    ] {
+        let reply = post(&site, target, "company=bot").await;
+        assert_eq!(reply.0, 303);
+        assert_eq!(reply.1[header::LOCATION], thanks);
+    }
+}
+
+#[tokio::test]
 async fn inline_errors_preserve_escaped_fields_without_redirect() {
     let site = app(&Env::empty());
     let reply = post(
