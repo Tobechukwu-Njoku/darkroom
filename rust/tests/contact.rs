@@ -50,7 +50,7 @@ async fn request(router: &Router, request: Request<Body>) -> Reply {
 }
 
 async fn post(router: &Router, path: &str, data: &str) -> Reply {
-    let mime = if path == API {
+    let mime = if path.split('?').next() == Some(API) {
         "application/json"
     } else {
         "application/x-www-form-urlencoded; charset=UTF-8"
@@ -137,8 +137,8 @@ async fn multilingual_form_keeps_language_on_errors_and_redirects() {
     assert_eq!(form.0, 200);
     for expected in [
         r#"<html lang="it">"#,
-        r#"<form action="/contact?lang=it" method="post">"#,
-        r#"<ul class="errors" role="alert" lang="en">"#,
+        r#"<form action="/contact?lang=it" method="post" novalidate>"#,
+        r#"<li id="email-error">Inserisci un indirizzo email valido.</li>"#,
         r#"value="Sam""#,
         "Print?</textarea>",
         ">Invia</button>",
@@ -154,6 +154,128 @@ async fn multilingual_form_keeps_language_on_errors_and_redirects() {
         let reply = post(&site, target, "company=bot").await;
         assert_eq!(reply.0, 303);
         assert_eq!(reply.1[header::LOCATION], thanks);
+    }
+}
+
+#[tokio::test]
+async fn multilingual_failures_share_one_limit_and_keep_json_in_english() {
+    let mut env = Env::empty();
+    env.set("MULTILINGUAL", "true").set("GALLERIES", "film");
+    let site = app(&env);
+    let key = enquiry_key(&site).await;
+    let api = "/api/contact?lang=fr";
+    error(&post(&site, api, "{").await, 400, "Bad request");
+    error(
+        &post(&site, api, "{}").await,
+        400,
+        "Please fill in every field.",
+    );
+    for (code, malformed, unavailable, missing) in [
+        (
+            "en",
+            "Bad request",
+            "Messages can't be sent",
+            "Some favourites are unavailable",
+        ),
+        (
+            "fr",
+            "Requête incorrecte",
+            "L’envoi de messages",
+            "Certains favoris sont indisponibles",
+        ),
+        (
+            "es",
+            "Solicitud incorrecta",
+            "Ahora mismo no se pueden",
+            "Algunos favoritos no están disponibles",
+        ),
+        (
+            "de",
+            "Ungültige Anfrage",
+            "Der Nachrichtenversand",
+            "Einige Favoriten sind nicht verfügbar",
+        ),
+        (
+            "it",
+            "Richiesta non valida",
+            "Al momento non è possibile",
+            "Alcuni preferiti non sono disponibili",
+        ),
+    ] {
+        let path = format!("/contact?lang={code}");
+        let bad = post(&site, &path, &"x".repeat(20001)).await;
+        assert!(bad.2.contains(&format!("<li>{malformed}</li>")));
+        let stale = format!("{ENCODED}&favourite={key}&favourite=absent");
+        let partial = post(&site, &path, &stale).await;
+        assert_eq!(partial.2.matches(r#"role="alert""#).count(), 1);
+        let summary = partial
+            .2
+            .split_once(r#"<ul class="errors""#)
+            .expect("error summary")
+            .1
+            .split_once("</ul>")
+            .expect("end of summary")
+            .0;
+        assert!(summary.contains("autofocus") && summary.contains(missing));
+        assert_eq!(partial.2.matches(missing).count(), 1);
+        assert!(
+            partial
+                .2
+                .contains(&format!(r#"name="favourite" value="{key}""#))
+        );
+        assert!(!partial.2.contains("absent"));
+        let off = post(&site, &path, ENCODED).await;
+        assert!(off.2.contains(unavailable) && off.2.contains("Print?</textarea>"));
+    }
+    error(&post(&site, api, VALID).await, 429, LIMIT);
+    for (code, limited) in [
+        ("en", LIMIT),
+        ("fr", "Trop de messages."),
+        ("es", "Demasiados mensajes."),
+        ("de", "Zu viele Nachrichten."),
+        ("it", "Troppi messaggi."),
+    ] {
+        let path = format!("/contact?lang={code}");
+        assert!(post(&site, &path, ENCODED).await.2.contains(limited));
+    }
+}
+
+#[tokio::test]
+async fn multilingual_photo_enquiries_keep_identity_through_refusal_and_retry() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("loopback");
+    let mut env = smtp_env(&listener);
+    env.set("SMTP_SECURE", "false")
+        .set("MULTILINGUAL", "true")
+        .set("GALLERIES", "film");
+    let rejecting = app(&env);
+    let accepting = app(&env);
+    let key = enquiry_key(&accepting).await;
+    let data = format!("{ENCODED}&photo={key}");
+    for (suffix, failure) in [
+        ("", "Your message could not be sent."),
+        ("?lang=fr", "Impossible d’envoyer votre message."),
+        ("?lang=es", "No se ha podido enviar tu mensaje."),
+        ("?lang=de", "Deine Nachricht konnte nicht gesendet werden."),
+        (
+            "?lang=it",
+            "Non è stato possibile inviare il tuo messaggio.",
+        ),
+    ] {
+        let path = format!("/contact{suffix}");
+        let (failed, _) = exchange(&rejecting, &listener, &path, &data, true).await;
+        assert_eq!(failed.0, 200);
+        assert!(failed.2.contains(failure) && !failed.2.contains("private diagnostic"));
+        assert!(failed.2.contains(&format!(r#"name="photo" value="{key}""#)));
+        assert!(failed.2.contains(&format!(r#"<form action="{path}""#)));
+        let (sent, mail) = exchange(&accepting, &listener, &path, &data, false).await;
+        assert_eq!(sent.0, 303);
+        assert_eq!(sent.1[header::LOCATION], format!("/thanks{suffix}"));
+        let text = parse_mail(mail.as_bytes())
+            .expect("mail")
+            .get_body()
+            .expect("body");
+        assert!(text.starts_with(&format!("Photo enquiry: /{}\r\n", key.replace('.', "#"))));
+        assert!(text.contains("--- Visitor message ---\r\nPrint?"));
     }
 }
 
@@ -718,7 +840,11 @@ async fn favourites_send_together_or_preserve_the_draft() -> std::io::Result<()>
         reply = post(&site, FORM, &body) => reply,
         _ = listener.accept() => panic!("partially stale selection reached SMTP"),
     };
-    assert!(result.2.contains("Some favourites are unavailable"));
+    assert!(
+        result
+            .2
+            .contains(r#"<p class="errors" role="alert">Some favourites are unavailable"#)
+    );
     assert!(result.2.contains("Print?</textarea>") && result.2.contains("Send with listed photos"));
     assert!(result.2.contains(&first) && !result.2.contains(&second));
     assert_eq!(result.2.matches("name=\"favourite\"").count(), 1);
