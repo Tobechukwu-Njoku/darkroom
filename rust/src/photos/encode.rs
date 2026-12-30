@@ -48,7 +48,12 @@ impl Job {
             return Ok(());
         }
         let photo = &library.photos[&self.path];
-        let mut pixels = if let Some(codec) = super::heif::Codec::for_path(&self.path) {
+        let mut pixels = if super::jxl::matches(&self.path) {
+            let layout = (photo.width, photo.height, photo.orientation);
+            let source = super::jxl::decode(&bytes, Some(layout), 512 * 1024 * 1024)?;
+            let (width, height) = photo.fit(self.w);
+            resample(&source, width, height)?
+        } else if let Some(codec) = super::heif::Codec::for_path(&self.path) {
             let source = super::heif::decode(
                 codec,
                 &bytes,
@@ -328,7 +333,7 @@ fn eligible(path: &str, photo: &Photo, w: u32) -> bool {
         && photo.first_width(w) == w
         && (photo.requires_copy(path) || photo.fit(w) != (photo.width, photo.height))
         && path.rsplit_once('.').is_some_and(|(_, ext)| {
-            ["jpg", "jpeg", "png", "webp", "avif", "heic", "heif"]
+            ["jpg", "jpeg", "png", "webp", "avif", "heic", "heif", "jxl"]
                 .iter()
                 .any(|e| ext.eq_ignore_ascii_case(e))
         })
@@ -438,6 +443,9 @@ mod colour_tests;
 
 #[cfg(test)]
 mod heic_tests;
+
+#[cfg(test)]
+mod jxl_tests;
 
 #[cfg(test)]
 mod progress_tests;

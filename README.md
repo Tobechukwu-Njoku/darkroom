@@ -320,13 +320,13 @@ See [Watermarks and original protection](#watermarks-and-original-protection)
 to serve only display copies with or without a visible watermark.
 
 By default Darkroom can show JPEG, PNG, WebP and GIF originals immediately.
-It prepares display copies of JPEG, PNG, WebP, still AVIF and still HEIC/HEIF photos in the
+It prepares display copies of JPEG, PNG, WebP, still AVIF, HEIC/HEIF and JPEG XL photos in the
 background as WebP and then AVIF. Requested
 widths are 400, 800, 1200, 1600, 2000 and 2400 px with a 2400 px height limit
 and no enlargement. GIFs, inputs above 128 MiB or 100 megapixels and failed
 decodes receive no copies. Only display copies have metadata stripped.
 
-Drop **still AVIF, HEIC or HEIF** files into the same folders as other photos. Darkroom
+Drop **still AVIF, HEIC, HEIF or JPEG XL** files into the same folders as other photos. Darkroom
 waits for a verified WebP before showing each one, even for a tiny About
 portrait. Refresh the page after processing. Browsers that support WebP
 can display these photos without a native decoder for the source format or JavaScript. Shared previews
@@ -375,6 +375,20 @@ up to 4,194,304 coded pixels each. A single HEVC picture can have up to
 transformed tiles, conflicting tile profiles and HDR primary pictures are
 unsupported. HEIF is a container and can also carry other codecs. Use a
 JPEG or PNG export if a photo won't convert.
+
+For **JPEG XL** (`.jxl`), use a single full-frame SDR still. Darkroom reads
+raw codestreams and containers with a complete or split codestream. It
+applies the image orientation once and converts supported colours, including
+Display P3, linear sRGB and RGB ICC profiles, before rounding to 8 bits.
+Integer samples up to 16 bits and one straight alpha channel are supported.
+Export a flat still without animation, preview frames, layers, additional
+channels or premultiplied alpha.
+
+JPEG XL decoding runs serially within each worker. The limits are 26 million
+pixels, 32,768 pixels per side and 4 MiB for a colour profile. The output and
+tracked decoder buffers share 512 MiB per worker. Compressed data and other
+decoder working memory are separate. A complex image can exceed the memory
+budget even within the pixel limits.
 
 Darkroom does not tone-map HDR. Unsupported PNG cICP signals such as PQ and
 HLG prevent display copies. Where ICC supplies the colour space, an unsupported
@@ -464,7 +478,7 @@ choose **Var 48: Photo order** in Unraid's advanced settings or set
   editing photos can change this time.
 - `date-taken` puts the latest shots first using the camera clock to the second
   (EXIF `DateTimeOriginal`, without time zone conversion). Darkroom checks local
-  JPEG, PNG, still WebP, AVIF and HEIC/HEIF photos within the [inspection limits](#check-metadata-before-publishing).
+  JPEG, PNG, still WebP, AVIF, HEIC/HEIF and JPEG XL photos within the [inspection limits](#check-metadata-before-publishing).
   Photos with missing, invalid or unreadable dates come last in filename order.
 
 Ties use filename order. This sorts folder photos within each gallery.
@@ -682,8 +696,8 @@ special files and unrelated extensions. It walks up to 16 subfolder levels and
 100,000 entries, inspecting one file at a time up to 64 MiB and 50 megapixels.
 A PNG with more than 4,096 chunks exceeds the inspection limit. Try a smaller
 export or a different PNG encoder.
-It tries to decode JPEG, PNG, still WebP, AVIF and HEIC/HEIF. Inspection of
-AVIF and HEIC/HEIF files uses a 256 MiB decoded pixel budget. GIF and animated WebP get structure checks
+It tries to decode JPEG, PNG, still WebP, AVIF, HEIC/HEIF and JPEG XL. Inspection of
+AVIF, HEIC/HEIF and JPEG XL files uses a 256 MiB decoding budget. GIF and animated WebP get structure checks
 only. Some damage can go undetected. Review your photos and
 run the separate metadata check below for privacy.
 
@@ -716,10 +730,12 @@ filenames identify people or places.
 | `2` | Incomplete, even if other files were flagged. Check the errors and inspect any skipped files separately. |
 
 The check walks subfolders and inspects JPEG (`.jpg`, `.jpeg`), PNG, static
-WebP, still AVIF and HEIC/HEIF. It flags EXIF GPS, owner, artist, copyright, body and lens serial numbers,
+WebP, still AVIF, HEIC/HEIF and JPEG XL. It flags EXIF GPS, owner, artist, copyright, body and lens serial numbers,
 image IDs, timestamps, descriptions, comments and maker notes. It flags whole
 blocks such as XMP, IPTC/Photoshop, JPEG comments and PNG text without interpreting
-the contents. Presence alone can trigger a warning.
+the contents. For JPEG XL it also checks compressed EXIF, flags frame and
+channel names and reports unrecognised boxes as application metadata.
+Presence alone can trigger a warning.
 
 An empty folder, hidden entries, links, unreadable files, unsupported formats
 (including GIF), malformed metadata or an inspection limit give exit
@@ -786,7 +802,7 @@ Set `SHOW_EXIF=true` in the site's environment and recreate the container.
 Keep dropping photos into gallery folders as usual. The viewer shows the
 camera model, lens model, focal length, aperture, shutter speed and ISO
 when available. It skips missing or invalid fields. Local JPEG, PNG, still
-WebP, still AVIF and HEIC/HEIF originals within the inspection limits above are supported.
+WebP, still AVIF, HEIC/HEIF and JPEG XL originals within the inspection limits above are supported.
 
 The default is off. This setting is independent of photo captions. When enabled,
 review the model names in your exports before publishing. These are text
@@ -903,7 +919,7 @@ content, embedded captions, smart layout choices or encoded copies.
 It doesn't verify protection or which galleries are actually public.
 
 Studio skips files the browser can't open. Use JPEG, PNG, WebP, AVIF,
-HEIC, HEIF or GIF supported by your browser. If HEIC or HEIF preview fails,
+HEIC, HEIF, JPEG XL or GIF supported by your browser. If HEIC, HEIF or JPEG XL preview fails,
 you can still put supported stills in the site's photo folders and let
 Darkroom convert them. If a file becomes unavailable, choose the
 folder again. Photos load as you scroll and dense rows may use smaller
@@ -1462,7 +1478,7 @@ zoom. Browser zoom shortcuts and pinch outside the photo remain available.
 
 Zoom needs no setup. It enlarges the current picture immediately. Once you
 pause, it can request the original if the selected image has too few pixels
-for the enlarged view. AVIF, HEIC and HEIF photos and protected originals use a WebP
+for the enlarged view. AVIF, HEIC, HEIF and JPEG XL photos and protected originals use a WebP
 display copy for this step. It keeps the current picture until the
 higher-resolution image decodes. On touch devices or screens up to 768 CSS pixels wide,
 that extra request is limited to 12 megapixels and 8 MiB. Elsewhere the limits

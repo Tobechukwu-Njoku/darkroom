@@ -121,6 +121,7 @@ fn mime(path: &str) -> &'static str {
         "avif" => "image/avif",
         "heic" => "image/heic",
         "heif" => "image/heif",
+        "jxl" => "image/jxl",
         _ => "image/jpeg",
     }
 }

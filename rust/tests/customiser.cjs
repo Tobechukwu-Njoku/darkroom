@@ -604,6 +604,7 @@ async function checkPortfolio(page, load) {
   const quick = await load();
   const pictures = page.locator('#pictures');
   assert.match(await pictures.getAttribute('accept'), /image\/heic,image\/heif,.heic,.heif/);
+  assert.match(await pictures.getAttribute('accept'), /image\/jxl,\.jxl/);
   const phone = { name: 'phone.HEIF', mimeType: 'image/heif', buffer: Buffer.from('damaged') };
   const previous = () => quick.locator('.book img').evaluateAll(images => images.map(image => image.src));
   const originals = await previous();
@@ -614,6 +615,9 @@ async function checkPortfolio(page, load) {
   assert.deepEqual(await previous(), originals);
   await pictures.setInputFiles(phone);
   await page.locator('#notice').filter({ hasText: /HEIC or HEIF.*server.*unchanged/ }).waitFor();
+  await pictures.setInputFiles({ name: 'sky.JXL', mimeType: 'application/octet-stream', buffer: Buffer.from('damaged') });
+  await page.locator('#notice').filter({ hasText: /JPEG XL.*server.*unchanged/ }).waitFor();
+  assert.deepEqual(await previous(), originals);
   await pictures.setInputFiles([png('broken.png'), phone]);
   await page.locator('#notice').filter({ hasText: /Choose one to three photos/ }).waitFor();
   assert.deepEqual(await previous(), originals);
@@ -652,6 +656,7 @@ async function checkPortfolio(page, load) {
       add('featured', '1.png', replace ? 640 : 460);
       add('featured', 'broken.png', 0);
       add('featured', 'source.HEIC', 0);
+      add('featured', 'source.jxl', 0);
       add('broken', 'bad.png', 0);
       add('featured/nested', 'hidden.png', 650);
       if (!replace) for (let i = 1; i <= 32; i++) add('film', i + '.png', 300 + i);
@@ -661,6 +666,8 @@ async function checkPortfolio(page, load) {
     }, replace);
     await page.locator('#cancelFolder').waitFor({ state: 'hidden' });
     assert.match(await page.locator('#folderStatus').textContent(), /damaged or unsupported.*HEIC or HEIF.*server/);
+    assert.match(await page.locator('#folderStatus').textContent(), /JPEG XL.*server/);
+    assert.doesNotMatch(await page.locator('#folderStatus').textContent(), /Unsupported formats skipped/);
   };
   await page.evaluate(() => {
     window.localURLs = new Set();

@@ -1,7 +1,7 @@
 //! Bounded metadata extraction, independent of reporting and site configuration.
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::Cursor;
+use std::io::{self, Cursor, Read};
 use std::os::unix::fs::FileExt;
 
 use super::{captions, files::Stamp, metadata, quality, webp};
@@ -52,6 +52,11 @@ pub(super) fn extract(file: &File, source: Source) -> Result<Metadata> {
             confirm_large_vp8(&bytes)?;
         }
         result.chunks(&bytes[12..], false)?;
+    } else if super::jxl::signature(&bytes) {
+        super::jxl::inspect(&bytes, &mut result).map_err(|error| match error.kind() {
+            io::ErrorKind::FileTooLarge => LIMIT,
+            _ => INVALID,
+        })?;
     } else if bytes.get(4..8) == Some(b"ftyp") {
         result.heif(&bytes, source)?;
     } else {
@@ -143,6 +148,41 @@ fn grid_descriptors(file: &heifer::HeifFile<'_>, mut data: &[u8]) -> bool {
 }
 
 impl Metadata {
+    pub(super) fn jxl_box(&mut self, tag: &[u8], data: &[u8]) -> io::Result<()> {
+        let invalid = io::ErrorKind::InvalidData;
+        let mut decoded = Vec::new();
+        let (tag, data) = if tag == b"brob" {
+            let (kind, compressed) = data.split_at_checked(4).ok_or(invalid)?;
+            // Only EXIF requires reading values. Report the presence of
+            // other private blocks without inflating arbitrary payloads.
+            if kind == b"Exif" {
+                const MAX: u64 = 256 * 1024 + 10;
+                brotli::Decompressor::new(compressed, 4096)
+                    .take(MAX + 1)
+                    .read_to_end(&mut decoded)?;
+                if decoded.len() as u64 > MAX {
+                    return Err(io::ErrorKind::FileTooLarge.into());
+                }
+            }
+            (kind, decoded.as_slice())
+        } else {
+            (tag, data)
+        };
+        match tag {
+            b"Exif" => {
+                let tiff = heifer_isobmff::exif_tiff(data).ok_or(invalid)?;
+                self.exif(tiff).map_err(|_| invalid)?;
+            }
+            b"xml " => {
+                self.blocks.insert("XMP");
+            }
+            _ => {
+                self.blocks.insert("application metadata");
+            }
+        }
+        Ok(())
+    }
+
     // Check all metadata items, including those attached to thumbnails or
     // lacking a reference. Only the primary's EXIF belongs in a gallery.
     fn heif(&mut self, bytes: &[u8], source: Source) -> Result<()> {

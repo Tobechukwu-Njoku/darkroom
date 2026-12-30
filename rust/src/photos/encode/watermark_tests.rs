@@ -263,6 +263,41 @@ async fn heic_public_protected_and_replaced_grid() -> io::Result<()> {
     compatibility_routes("HEIC", heic_tests::blue_grid()).await
 }
 
+#[tokio::test]
+async fn jxl_public_protected_and_replaced_still() -> io::Result<()> {
+    compatibility_routes("JXL", jxl_tests::private_blue()).await
+}
+
+#[tokio::test]
+async fn jxl_about_waits_for_verified_webp() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = "about/portrait.jxl";
+    let mut env = Env::empty();
+    env.set("ABOUT_PHOTO", path);
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    fs::create_dir_all(cfg.photos_dir.join("about"))?;
+    fs::write(cfg.photos_dir.join(path), jxl_tests::private_blue())?;
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let cold = get(&app, "/about", StatusCode::OK).await;
+    assert!(!String::from_utf8_lossy(&cold).contains(path));
+    let library = Library::scan(&cfg, None, None)?;
+    job(&library, path, 400, "webp").run(&library)?;
+    state.refresh(&cfg, content, 2026)?;
+    let hot = get(&app, "/about", StatusCode::OK).await;
+    assert!(String::from_utf8_lossy(&hot).contains("portrait.jxl?w=400&amp;format=webp&amp;hash="));
+    let warm = Library::scan(&cfg, None, None)?;
+    let file = &warm.photos[path].variants[0].file;
+    fs::remove_file(cfg.cache_dir.join(file))?;
+    get(
+        &app,
+        "/images/about/portrait.jxl?w=400&format=webp",
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    Ok(())
+}
+
 async fn check_cold_gallery(app: &Router, path: &str) {
     let home = get(app, "/", StatusCode::OK).await;
     assert!(!String::from_utf8_lossy(&home).contains(path));

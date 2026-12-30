@@ -31,6 +31,10 @@ pub(super) fn complete(file: &std::fs::File, size: u64) -> bool {
         tail.ends_with(b";") && gif_complete(file, size).unwrap_or(false)
     } else if webp_header(&head, size) {
         super::webp::complete(file, size)
+    } else if super::jxl::signature(&head) {
+        let mut source = file;
+        let complete = super::jxl::probe(&mut source, true).is_ok();
+        source.rewind().is_ok() && complete
     } else {
         let mut source = file;
         &head[4..8] == b"ftyp"
@@ -256,6 +260,9 @@ pub(super) fn dimensions(input: impl Read + Seek) -> io::Result<Option<Dimension
 fn parse(input: impl Read + Seek) -> Option<Dimensions> {
     // Limit read-ahead when large chunks force a seek on every header.
     let mut reader = BufReader::with_capacity(1024, input);
+    if super::jxl::signature(reader.fill_buf().ok()?) {
+        return super::jxl::probe(reader, false).ok();
+    }
     let kind = imagesize::reader_type(&mut reader).ok()?;
     if matches!(kind, ImageType::Heif(_)) {
         return Some(heif::geometry(&mut reader, Check::Header).ok()??.display);
