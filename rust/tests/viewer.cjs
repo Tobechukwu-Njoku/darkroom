@@ -81,6 +81,8 @@ async function checkExif(browser, javaScriptEnabled) {
       const shot = page.locator('.shot').first();
       const second = page.locator('.shot').nth(1);
       await shot.locator('.exif').waitFor();
+      if (javaScriptEnabled) await shot.locator('.filmstrip [aria-current]').waitFor();
+      else assert.equal(await page.locator('.filmstrip').count(), 0);
       assert.match(await shot.locator('.legend').textContent(), /Evening light.*Last light over the harbour.*ISO 400/);
       const geometry = await shot.evaluate(el => {
         const img = el.querySelector('img');
@@ -98,7 +100,7 @@ async function checkExif(browser, javaScriptEnabled) {
       });
       assert(geometry.fits && Math.abs(geometry.dx) <= 1 && Math.abs(geometry.dy) <= 1,
         JSON.stringify(geometry));
-      await shot.locator('img').tap();
+      await shot.locator('picture img').tap();
       assert.equal(await shot.locator('.zoom').count(), Number(javaScriptEnabled));
       assert.equal(await shot.locator('.thumbnails').count(), Number(javaScriptEnabled));
       assert.equal(await shot.locator('.exhibit').count(), Number(javaScriptEnabled));
@@ -109,7 +111,6 @@ async function checkExif(browser, javaScriptEnabled) {
         await shot.locator('.end-exhibition').tap();
         await page.waitForFunction(() => !document.fullscreenElement);
         await shot.locator('.legend p').waitFor();
-        await shot.locator('.thumbnails').tap();
         const strip = await shot.locator('.filmstrip').boundingBox();
         const caption = await shot.locator('.legend p').boundingBox();
         const photo = await shot.locator('picture img').boundingBox();
@@ -157,7 +158,7 @@ async function checkLetterbox(browser) {
     await page.locator('#tile-2').tap();
     await page.locator(shot(2) + ' .next').tap();
     await page.locator(shot(3) + ' .close').waitFor();
-    await page.locator(shot(3) + ' img').tap();
+    await page.locator(shot(3) + ' picture img').tap();
     assert(await page.locator(shot(3) + ':target').isVisible());
     await page.touchscreen.tap(206, 194);
     await page.locator('#tile-3:focus').waitFor({ timeout: 5000 });
@@ -179,7 +180,7 @@ async function checkSwipe(browser, action) {
     await page.goto(new URL('/urban', process.argv[2]).href);
     await page.locator('#tile-1').tap();
     await page.locator(shot(1) + ' .close').waitFor();
-    if (action === 'share') await page.locator(shot(1) + ' .thumbnails').tap();
+    if (action === 'share') await page.locator(shot(1) + ' .filmstrip [aria-current]').waitFor();
     if (action === 'slideshow') {
       await page.locator(shot(1) + ' .play').tap();
       await page.clock.fastForward(3000);
@@ -283,6 +284,7 @@ async function checkImmersive(browser) {
     await page.goto(new URL('/film#shot-1', process.argv[2]).href);
     const first = page.locator(shot(1));
     await first.locator('.zoom:enabled').waitFor();
+    await first.locator('.filmstrip [aria-current]').waitFor();
     const image = first.locator('picture img');
     const fit = await image.boundingBox();
     const opacity = selector => first.locator(selector).evaluate(el => getComputedStyle(el).opacity);
@@ -291,6 +293,7 @@ async function checkImmersive(browser) {
       await page.locator('.viewer.idle').waitFor();
       assert.equal(await opacity('.photo-actions'), '0');
       assert.equal(await opacity('.zoom'), '0');
+      assert.equal(await opacity('.filmstrip'), '0');
     };
     await idle();
     assert.equal(await opacity('.legend p'), '0');
@@ -300,6 +303,7 @@ async function checkImmersive(browser) {
     const tap = () => page.touchscreen.tap(fit.x + fit.width / 2, fit.y + fit.height / 2);
     await tap();
     assert.equal(await opacity('.legend p'), '1');
+    assert.equal(await opacity('.filmstrip'), '1');
     assert.equal(await opacity('.photo-actions'), '1');
     assert.deepEqual(await image.boundingBox(), fit);
     assert.equal(new URL(page.url()).hash, '#shot-1');
@@ -419,6 +423,9 @@ async function checkShared(browser) {
     const shared = new URL(permalink(fragment), gallery);
     await page.goto(shared.origin + shared.pathname);
     const slide = page.locator(shot(5) + '[autofocus]');
+    const current = slide.locator('.filmstrip [aria-current]');
+    assert.equal(await current.getAttribute('href'), fragment);
+    await slide.and(page.locator(':focus')).waitFor();
     await slide.locator('.zoom:enabled').tap();
     await page.locator(shot(5) + '.magnified').waitFor();
     await slide.locator('.favourite').tap();
@@ -429,6 +436,8 @@ async function checkShared(browser) {
     assert.equal(await page.locator('#favourites li a').getAttribute('href'), '/urban' + fragment);
     await page.goto('about:blank');
     await page.goto(shared.href);
+    assert.equal(await current.getAttribute('href'), fragment);
+    await slide.and(page.locator(':focus')).waitFor();
     await slide.locator('.favourite[aria-pressed=true]').waitFor();
     await slide.locator('.enquire').tap();
     await checkEnquiry(page, gallery.href + fragment);

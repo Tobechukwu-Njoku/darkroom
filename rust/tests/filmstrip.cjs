@@ -35,7 +35,7 @@ module.exports = async function filmstrip(browser, base) {
   try {
     await page.goto(new URL('/fauna#shot-1', base).href);
     await page.locator('.zoom:enabled').waitFor();
-    assert.equal(await page.locator('.thumbnails, .exhibit').count(), 0);
+    assert.equal(await page.locator('.thumbnails, .filmstrip, .exhibit').count(), 0);
     // Record attempted downloads too, including those satisfied from cache.
     await page.addInitScript(() => {
       window.added = [];
@@ -45,9 +45,6 @@ module.exports = async function filmstrip(browser, base) {
       });
     });
     await page.goto(new URL('/film', base).href);
-    await page.locator('#tile-6').tap();
-    await shot.locator('.zoom:enabled').waitFor();
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     assert.equal(await strip.count(), 0);
     assert.deepEqual(await page.evaluate(() => window.added), []);
     // Simulate two distant, still unloaded tiles independently of each
@@ -60,10 +57,12 @@ module.exports = async function filmstrip(browser, base) {
       }
       return document.querySelector('#tile-3 source').srcset.split(' ')[0];
     });
-    await toggle.focus();
-    await key('Space');
+    await page.locator('#tile-6').scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => document.querySelector('#tile-6 img').naturalWidth > 0);
+    await page.locator('#tile-6').tap();
     await current(6);
-    await strip.locator('a[aria-current]:focus-visible').waitFor();
+    assert.equal(await toggle.getAttribute('aria-label'), 'Hide thumbnails');
+    assert.equal(await strip.locator(':focus').count(), 0);
     await strip.locator('a:first-child img').waitFor();
     const added = await page.evaluate(() => window.added);
     const allowed = await page.locator('.frame source').evaluateAll(sources =>
@@ -75,6 +74,22 @@ module.exports = async function filmstrip(browser, base) {
     const red = await strip.locator('[aria-current] canvas').evaluate(c =>
       Array.from(c.getContext('2d').getImageData(c.width / 2, c.height / 2, 1, 1).data));
     assert(red[0] > 180 && red[1] < 60 && red[2] < 60, 'Missing thumbnail watermark');
+    await toggle.tap();
+    await strip.waitFor({ state: 'detached' });
+    assert.equal(await toggle.getAttribute('aria-label'), 'Show thumbnails');
+    await shot.locator('.next').tap();
+    await shot.locator('#shot-7').waitFor();
+    assert.equal(await strip.count(), 0);
+    await shot.locator('.close').tap();
+    await page.locator('#tile-7:focus').waitFor();
+    await page.locator('#tile-6').tap();
+    await shot.locator('#shot-6').waitFor();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await strip.count(), 0);
+    await toggle.focus();
+    await key('Space');
+    await current(6);
+    await strip.locator('a[aria-current]:focus-visible').waitFor();
     await key('ArrowRight');
     await strip.locator('a[aria-current] + a:focus-visible').waitFor();
     await key('Enter');
@@ -96,14 +111,13 @@ module.exports = async function filmstrip(browser, base) {
     await key('Enter');
     await key('Escape');
     await shot.locator('.thumbnails:focus[aria-expanded=false]').waitFor();
-    await toggle.tap();
-    const selected = await strip.locator('[aria-current]').getAttribute('href');
+    const selected = await page.locator('#tile-9').getAttribute('href');
     await shot.locator('.close').tap();
     await page.locator('#tile-9:focus').waitFor();
     await strip.waitFor({ state: 'detached' });
 
-    // A fresh visit should offer the photo selected in the strip without
-    // reopening either the viewer or the strip until requested.
+    // Hide applies only to the old document. Resume opens the new strip
+    // without taking focus away from the photo.
     await page.goto(new URL('/fauna', base).href);
     await page.goto(new URL('/film', base).href);
     assert.equal(await page.locator('.viewer:visible, .filmstrip').count(), 0);
@@ -111,6 +125,7 @@ module.exports = async function filmstrip(browser, base) {
     await page.locator('.skip').press('Enter');
     await key('Tab');
     await page.locator('.resume:focus').press('Enter');
+    await current(9);
     await page.locator('.shot:target:focus:has(#shot-9)').waitFor();
     // Scroll timelines can reveal the controls after fragment focus lands.
     await shot.locator('.close').waitFor();
@@ -118,8 +133,9 @@ module.exports = async function filmstrip(browser, base) {
     await shot.locator('.close:focus').press('Enter');
     await page.locator('#tile-9:focus').waitFor();
     await key('Enter');
-    await shot.locator('.thumbnails[aria-expanded=false]').waitFor();
-    assert.equal(await strip.count(), 0);
+    await current(9);
+    await shot.locator('.close').tap();
+    await strip.waitFor({ state: 'detached' });
     assert(requests.length && requests.every(url => url.searchParams.get('w') === '400'));
     assert.deepEqual(errors, []);
   } finally {
