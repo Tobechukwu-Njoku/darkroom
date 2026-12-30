@@ -89,7 +89,10 @@ module.exports = async function viewerGrid(browser, base) {
 
     await expand.tap();
     await focused(39);
+    // WebKit can update layout before delivering the viewer's resize event.
+    await page.evaluate(() => window.addEventListener('resize', () => { window.gridResized = true; }, { once: true }));
     await page.setViewportSize({ width: 568, height: 280 });
+    await page.waitForFunction(() => window.gridResized);
     await focused(39);
     await dialog.getByRole('button', { name: 'Back to photo' }).tap();
     await shot.locator('.show-grid:focus').waitFor();
