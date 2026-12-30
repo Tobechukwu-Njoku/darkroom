@@ -1,9 +1,11 @@
-// node tests/languages.cjs ORIGIN
+// cargo test --locked --test pages multilingual_browsers -- --ignored
+// Or node tests/languages.cjs ORIGIN
 // MULTILINGUAL=true HOME_PAGE=covers GALLERIES=film,urban PUBLIC_URL set.
 // Use two synthetic photos in film and one in urban.
 // For --authored, use film/a.jpg, film/b.jpg and fixtures/translations.json
 // as config/content.json. Wait for both photographs before starting.
 const assert = require('node:assert/strict');
+const favourites = require('./favourites-languages.cjs');
 const { chromium, firefox, webkit } = require('playwright');
 const origin = process.argv[2];
 const authored = process.argv.includes('--authored') && require('./fixtures/translations.json').translations;
@@ -101,6 +103,7 @@ async function check(browser, javaScriptEnabled) {
     const browser = await engine.launch();
     try {
       for (const scripts of [false, true]) await check(browser, scripts);
+      await favourites(browser, origin);
     } catch (error) {
       throw new Error(engine.name(), { cause: error });
     } finally {

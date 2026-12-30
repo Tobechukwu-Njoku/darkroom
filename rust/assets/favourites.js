@@ -4,7 +4,12 @@
   const open = document.querySelector('#show-favourites');
   const dialog = document.querySelector('#favourites');
   if (!dialog.showModal) return;
-  const limit = Number(dialog.dataset.limit);
+  const openLabel = open.querySelector('span').textContent;
+  const messages = dialog.dataset;
+  const limit = Number(messages.limit);
+  // The server resolves unsupported, repeated and disabled choices to English.
+  const lang = document.documentElement.lang;
+  const query = lang === 'en' ? '' : '?lang=' + encodeURIComponent(lang);
   const hearts = document.querySelectorAll('.favourite');
   const list = dialog.querySelector('ol');
   const close = dialog.querySelector('.close');
@@ -48,7 +53,7 @@
 
   function update() {
     open.hidden = false;
-    open.setAttribute('aria-label', 'Favourites (' + items.length + ')');
+    open.setAttribute('aria-label', openLabel + ' (' + items.length + ')');
     open.querySelector('.count').textContent = items.length || '';
     for (const heart of hearts) {
       heart.hidden = false;
@@ -67,20 +72,20 @@
     return true;
   }
 
-  const failure = 'Could not update favourites. Check browser storage.';
+  const failure = messages.failure;
   function toggle(heart) {
     const key = heart.dataset.key;
     let current;
     try { current = read(); } catch { return failure; }
     const rest = current.filter(item => item.key !== key);
-    if (rest.length < current.length) return save(rest) ? 'Removed from favourites' : failure;
-    if (rest.length >= limit) return 'Favourites full. Remove a photo first.';
+    if (rest.length < current.length) return save(rest) ? messages.removed : failure;
+    if (rest.length >= limit) return messages.full;
     const shot = heart.closest('.shot');
     const img = shot.querySelector('img');
     const title = document.querySelector('.intro h1').textContent;
     const label = title.slice(0, 80) + ' · ' + (img.alt.trim().slice(0, 100) || key.split('photo-')[1].slice(0, 8));
     rest.push({ key, label, preview: snapshot(img) });
-    return save(rest) ? 'Saved to favourites' : failure;
+    return save(rest) ? messages.saved : failure;
   }
 
   function remove(index) {
@@ -97,12 +102,12 @@
     form.querySelectorAll('input[name="favourite"]').forEach(input => input.remove());
     clear.hidden = details.hidden = !items.length;
     status.textContent = items.length
-      ? items.length + ' of ' + limit + ' saved in this browser. Links open in a new tab.'
-      : 'Tap the heart on a photograph to save it in this browser.';
+      ? messages.count.replace('{count}', items.length).replace('{limit}', limit)
+      : messages.empty;
     items.forEach(({ key, label, preview }, index) => {
       const row = document.createElement('li');
       const link = document.createElement('a');
-      link.href = '/' + key.replace('.', '#');
+      link.href = '/' + key.replace('.', query + '#');
       link.target = '_blank';
       link.rel = 'noopener';
       if (typeof preview === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(preview)) {
@@ -112,12 +117,12 @@
         link.append(image);
       }
       link.append(label);
-      const name = 'Favourite ' + (index + 1) + ', ' + label;
-      link.setAttribute('aria-label', name);
+      const position = ' ' + (index + 1) + ', ' + label;
+      link.setAttribute('aria-label', messages.item + position);
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = 'Remove';
-      button.setAttribute('aria-label', 'Remove ' + name);
+      button.textContent = messages.remove;
+      button.setAttribute('aria-label', messages.removeItem + position);
       button.addEventListener('click', () => remove(index));
       row.append(link, button);
       list.append(row);
