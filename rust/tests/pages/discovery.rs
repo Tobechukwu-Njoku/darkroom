@@ -21,6 +21,7 @@ async fn gallery_update_browsers() -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let folder = root.path().join("photos/film");
     fs::create_dir_all(&folder)?;
+    fs::create_dir(root.path().join("photos/urban"))?;
     fs::create_dir(root.path().join("config"))?;
     fs::create_dir(root.path().join("cache"))?;
     fs::write(
@@ -28,7 +29,8 @@ async fn gallery_update_browsers() -> std::io::Result<()> {
         r#"[{"gallery":"film","default":"original"}]"#,
     )?;
     let mut env = Env::empty();
-    env.set("GALLERIES", "film")
+    env.set("GALLERIES", "film,urban")
+        .set("SHOW_PLACEHOLDERS", "false")
         .set("MULTILINGUAL", "true")
         .set("DOWNLOADS", "true")
         .set("PROTECT_ORIGINALS", "unmarked")

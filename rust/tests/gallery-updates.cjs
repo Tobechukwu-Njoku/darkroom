@@ -1,7 +1,7 @@
 // cargo test --locked --test pages gallery_update_browsers -- --ignored
 // The Rust test supplies a fresh, private folder and runs the real watcher.
 const assert = require('node:assert/strict');
-const { copyFileSync, unlinkSync } = require('node:fs');
+const { copyFileSync, renameSync, unlinkSync } = require('node:fs');
 const { join } = require('node:path');
 const { chromium, firefox, webkit } = require('playwright');
 const [, , base, folder] = process.argv;
@@ -9,16 +9,23 @@ const path = '/film?lang=fr';
 const add = name => copyFileSync(join(__dirname, 'fixtures/wide.jpeg'), join(folder, name + '.jpg'));
 const remove = name => unlinkSync(join(folder, name + '.jpg'));
 
-async function published(names) {
+async function waitForPage(route, ready) {
   for (let attempt = 0; attempt < 150; attempt++) {
-    const html = await (await fetch(base + path)).text();
-    const files = Array.from(html.matchAll(/class="frame"[^>]*>.*?<img [^>]*src="\/images\/film\/(\w+)\.jpg/g), match => match[1]);
-    const downloads = html.match(/class="download" href="\/download\/web\//g) || [];
-    if (files.join() === names.join() && downloads.length === names.length &&
-        (files.length || html.includes('src="/assets/tile-'))) return;
+    const response = await fetch(base + route);
+    if (ready(response.status, await response.text())) return;
     await new Promise(resolve => setTimeout(resolve, 200));
   }
-  throw new Error('Publication did not reach ' + names);
+  throw new Error('Publication did not reach the expected state on ' + route);
+}
+
+function published(names) {
+  return waitForPage(path, (status, html) => {
+    if (names === null) return status === 404;
+    const files = Array.from(html.matchAll(/class="frame"[^>]*>.*?<img [^>]*src="\/images\/film\/(\w+)\.jpg/g), match => match[1]);
+    const downloads = html.match(/class="download" href="\/download\/web\//g) || [];
+    return status === 200 && files.join() === names.join() && downloads.length === names.length &&
+      (files.length || html.includes('src="/assets/tile-'));
+  });
 }
 
 async function check(engine) {
@@ -57,8 +64,8 @@ async function check(engine) {
       await published(names);
       await page.evaluate(() => window.poll());
       assert.deepEqual(errors, []);
-      assert.equal(await page.locator('.gallery .frame img[src*="/images/"]').count(), names.length);
-      assert.equal(await page.locator('.shot .download').count(), names.length);
+      assert.equal(await page.locator('.gallery .frame img[src*="/images/"]').count(), names?.length || 0);
+      assert.equal(await page.locator('.shot .download').count(), names?.length || 0);
       assert.equal(await page.locator('[href^="/download/original/"]').count(), 0);
     };
     await published([]);
@@ -130,9 +137,26 @@ async function check(engine) {
     await page.locator('.shot:target:has(#shot-3) .playing').waitFor();
     // A stationary pointer leaves the controls idle during the show.
     await shot.locator('.play').press('Enter');
-    await shot.locator('.show-grid').press('Enter');
+    // The strip and overview detach and reattach the very same buttons.
+    // Press the keyboard without letting a locator refocus either one.
+    await shot.locator('.show-grid').focus();
+    add('e');
+    await poll(['a', 'b', 'c', 'd', 'e']);
+    await shot.locator('.show-grid:focus').waitFor();
+    await page.keyboard.press('Enter');
+    await page.locator('.overview[open] .back-to-photo').focus();
+    add('f');
+    await poll(['a', 'b', 'c', 'd', 'e', 'f']);
+    await page.locator('.overview[open] .back-to-photo:focus').waitFor();
+    await page.keyboard.press('Enter');
+    await shot.locator('.show-grid:focus').waitFor();
+    await page.keyboard.press('Enter');
     await page.keyboard.press('End');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
     remove('a');
+    remove('e');
+    remove('f');
     await poll(['b', 'c', 'd']);
     assert.equal(await page.locator('.overview[open] a').count(), 3);
     assert.equal(await page.locator('.overview a:focus').getAttribute('data-number'), '3');
@@ -188,9 +212,36 @@ async function check(engine) {
     assert(Math.abs(await top() - y) < 2);
     const link = await page.locator('.shot').last().locator('.permalink').getAttribute('href');
     await page.goto(base + link.split('#')[0]);
-    await page.locator('.shot[autofocus] .zoom:enabled').waitFor();
-    const activeDownload = await page.locator('.shot[autofocus] .download').getAttribute('href');
-    remove('d');
+    const selected = page.locator(link.slice(link.indexOf('#')));
+    await selected.locator('.zoom:enabled').waitFor();
+    const activeDownload = await selected.locator('.download').getAttribute('href');
+    const canonical = await page.locator('link[rel="canonical"]').getAttribute('href');
+    await selected.locator('.close').press('Enter');
+    await page.locator('#tile-4:focus').waitFor();
+    add('aa');
+    await poll(['a', 'aa', 'b', 'c', 'd']);
+    await page.locator('.viewer').waitFor({ state: 'hidden' });
+    await page.goBack();
+    await selected.locator('.filmstrip [aria-current]').waitFor();
+    assert.equal(await page.evaluate(() => location.hash), '');
+    assert(await selected.evaluate(el => el === document.activeElement && Math.abs(el.getBoundingClientRect().left) < 1));
+    // Rename the shared file while the viewer is on another photo. Its
+    // canonical and card must still belong to the shared photo.
+    await selected.locator('.next').press('Enter');
+    await page.locator('.shot:target:has(#shot-1)').waitFor();
+    renameSync(join(folder, 'd.jpg'), join(folder, 'bb.jpg'));
+    await poll(['a', 'aa', 'b', 'bb', 'c']);
+    assert.equal(await page.locator('link[rel="canonical"]').getAttribute('href'), canonical);
+    assert.equal(await page.locator('meta[property="og:url"]').getAttribute('content'), canonical);
+    const preview = await page.locator('#tile-4').evaluate(frame =>
+      frame.closest('figure').querySelector('link[itemprop="contentUrl"]').href);
+    assert.match(preview, /\/film\/bb\.jpg\?photo=.+&mark=unmarked-v1/);
+    assert.equal(await page.locator('meta[property="og:image"]').getAttribute('content'), preview);
+    assert.equal(await page.locator('meta[name="twitter:image"]').getAttribute('content'), preview);
+    await page.goBack();
+    await selected.locator('.filmstrip [aria-current]').waitFor();
+    remove('bb');
+    remove('aa');
     await poll(['a', 'b', 'c']);
     await page.locator('.viewer').waitFor({ state: 'hidden' });
     assert.equal(new URL(page.url()).pathname, '/film');
@@ -198,21 +249,36 @@ async function check(engine) {
     assert.equal(await page.locator('meta[property="og:url"]').getAttribute('content'), 'https://photos.example/?lang=fr');
     assert.equal(await page.locator('[autofocus].shot, [href*="' + link.split('#')[1] + '"]').count(), 0);
     assert.equal((await fetch(base + activeDownload)).status, 404);
+    await page.route(base + path, route => route.fulfill({ status: 503 }), { times: 1 });
+    await page.evaluate(() => poll());
+    assert.equal(await page.locator('.frame').count(), 3);
+    // With placeholders disabled, only populated galleries survive
+    // discovery while another gallery is available.
+    const links = page.locator('.site-header a.nav__link[aria-current], body > .languages a');
+    const destinations = () => links.evaluateAll(nodes => nodes.map(a => a.getAttribute('href')));
+    const beforeRemoval = await destinations();
+    assert.equal(beforeRemoval.length, 7);
+    assert(beforeRemoval.includes('/film') && beforeRemoval.includes(path));
+    add('../urban/still');
+    await waitForPage('/urban', status => status === 200);
     remove('a');
     remove('b');
     remove('c');
+    await poll(null);
+    assert.equal(await page.locator('.frame, .shot').count(), 0);
+    assert.match(await page.locator('.intro').textContent(), /Pas encore de photos/);
+    assert((await destinations()).every(href => href === null));
+    assert.equal(await page.locator('[aria-disabled="true"]').count(), 7);
+    add('a');
+    await poll(['a']);
+    assert.deepEqual(await destinations(), beforeRemoval);
+    assert.equal(await page.locator('[aria-disabled="true"]').count(), 0);
+    for (const href of new Set(beforeRemoval)) assert((await fetch(base + href)).ok);
+    remove('../urban/still');
+    remove('a');
     await poll([]);
     assert.equal(await page.locator('.frame').count(), placeholders);
     assert.equal(await page.locator('.gallery img[src*="/images/"], .viewer img[src*="/images/"]').count(), 0);
-    await page.route(base + path, route => route.fulfill({ status: 503 }), { times: 1 });
-    await page.evaluate(() => poll());
-    assert.equal(await page.locator('.frame').count(), placeholders);
-    await page.route(base + path, route => route.fulfill({ status: 404 }), { times: 1 });
-    await page.evaluate(() => poll());
-    assert.equal(await page.locator('.frame, .shot').count(), 0);
-    assert.match(await page.locator('.intro').textContent(), /Pas encore de photos/);
-    await poll([]);
-    assert.equal(await page.locator('.frame').count(), placeholders);
     assert.deepEqual(errors, []);
     for (const request of requests) {
       if (request.resourceType() === 'fetch') assert.equal(request.url(), base + path);

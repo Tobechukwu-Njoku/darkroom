@@ -1089,6 +1089,30 @@
   const lang = document.documentElement.lang;
   const path = '/' + id + (lang === 'en' ? '' : '?lang=' + encodeURIComponent(lang));
   const main = gallery.parentElement;
+  const galleryLinks = new Map();
+  for (const link of document.querySelectorAll('.site-header a, body > .languages a')) {
+    if (link.pathname === '/' + id) galleryLinks.set(link, link.getAttribute('href'));
+  }
+
+  // The share URL identifies its own photo even after a swipe or Close.
+  // Only use an ID still present in this published viewer.
+  function sharedShot() {
+    const prefix = '/photo/' + id + '.';
+    if (!location.pathname.startsWith(prefix)) return;
+    const shot = document.getElementById(location.pathname.slice(prefix.length));
+    if (shot?.parentElement === viewer) return shot;
+  }
+
+  // After rebuilding a closed viewer, wait until Back actually returns
+  // to the fragment-free share before restoring its autofocus snap point.
+  window.addEventListener('hashchange', () => {
+    if (location.hash) return;
+    const shot = sharedShot();
+    if (!shot) return;
+    shot.autofocus = true;
+    viewer.scrollLeft = Array.prototype.indexOf.call(viewer.children, shot) * viewer.clientWidth;
+    shot.focus({ preventScroll: true });
+  }, true);
 
   function scrollAnchor(find) {
     if (!scrollY) return;
@@ -1150,6 +1174,7 @@
     const multi = shots.length > 1;
     const running = !!playing;
     const focused = document.activeElement;
+    const viewerFocus = viewer.contains(focused);
     const byHash = new Map(frames.map(frame => [frame.getAttribute('href'), frame]));
     const find = hash => byHash.get(hash);
     const anchor = scrollAnchor(find);
@@ -1174,12 +1199,20 @@
     if (next) {
       intro.replaceWith(next.querySelector('.intro'));
       gallery.setAttribute('aria-label', tiles.getAttribute('aria-label'));
+      for (const [link, href] of galleryLinks) {
+        link.setAttribute('href', href);
+        link.removeAttribute('aria-disabled');
+      }
     } else {
       // A hidden or unpublished gallery returns 404. Keep checking the
       // same named route so republishing can restore it.
       const empty = document.createElement('p');
       empty.textContent = labels.empty;
       intro.replaceChildren(intro.querySelector('h1'), empty);
+      for (const link of galleryLinks.keys()) {
+        link.removeAttribute('href');
+        link.setAttribute('aria-disabled', 'true');
+      }
     }
     gallery.replaceChildren(...(resume ? [resume] : []), ...Array.from(tiles?.children || []));
 
@@ -1200,9 +1233,16 @@
 
     // A share page has its own canonical and preview even when the
     // visitor has already navigated to a different photo in the viewer.
-    const shared = location.pathname.startsWith('/photo/');
-    if (!shared || !shots.some(shot => location.pathname === '/photo/' + id + '.' + shot.id)) {
-      if (shared) history.replaceState(history.state, '', path + location.hash);
+    const shared = sharedShot();
+    const preview = shared && find('#' + shared.id).closest('figure').querySelector('link[itemprop="contentUrl"]');
+    if (preview) {
+      // The tile and the social card use the same public image URL.
+      // A rename changes that URL without changing the share identity.
+      for (const tag of document.head.querySelectorAll('meta[property$=":image"], meta[name$=":image"]')) {
+        tag.content = preview.href;
+      }
+    } else {
+      if (location.pathname.startsWith('/photo/')) history.replaceState(history.state, '', path + location.hash);
       const metadata = 'link[rel="canonical"], meta[property^="og:"], meta[name^="twitter:"]';
       for (const tag of document.head.querySelectorAll(metadata)) tag.remove();
       if (next) document.head.append(...next.getRootNode().querySelectorAll(metadata));
@@ -1224,13 +1264,15 @@
     }
 
     document.dispatchEvent(new Event('gallerychange'));
-    if (!focused.isConnected && (!current || index >= 0)) {
+    // Reused controls can be connected again but lose focus on detach.
+    if (document.activeElement !== focused && (!current || index >= 0)) {
       let restore;
       if (oldTile) restore = find(oldTile.hash) || nearest(Number(oldTile.id.slice(5)) - 1);
-      else if (current) {
-        if (wasOpen && overview.open) {
+      else if (current && viewerFocus) {
+        if (focused === back && overview.open) restore = back;
+        else if (wasOpen && overview.open) {
           restore = Array.from(grid.children).find(link => link.hash === focused.hash) ||
-            (focused === back ? back : grid.querySelector('[aria-current]'));
+            grid.querySelector('[aria-current]');
           revealGridLink(restore);
         } else if (focused.dataset.thumbnailLabel) {
           restore = Array.from(nearby.children).find(link => link.hash === focused.hash);
