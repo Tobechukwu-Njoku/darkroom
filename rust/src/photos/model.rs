@@ -96,7 +96,7 @@ impl Photos for Library {
                     && entries.iter().any(|(name, _)| {
                         self.photos
                             .get(&format!("{folder}/{name}"))
-                            .is_some_and(|photo| self.displayable(photo))
+                            .is_some_and(|photo| self.displayable(name, photo))
                     })
             })
             .map(|(folder, _)| folder.clone())
@@ -110,6 +110,10 @@ impl Photos for Library {
 }
 
 impl Library {
+    pub(crate) fn has_compatibility_inputs(&self) -> bool {
+        self.photos.keys().any(|path| super::needs_webp(path))
+    }
+
     fn ordered_images(&self, folder: &str, order: PhotoOrder) -> Vec<String> {
         let Some(entries) = self.directories.get(folder) else {
             return vec![];
@@ -118,7 +122,8 @@ impl Library {
             .iter()
             .filter_map(|(name, _)| {
                 let photo = self.photos.get(&format!("{folder}/{name}"))?;
-                (!self.protected() || self.displayable(photo)).then_some((name, photo))
+                (!self.needs_display_copy(name) || self.displayable(name, photo))
+                    .then_some((name, photo))
             })
             .collect();
         let locale = DirPhotos::with_locale(&self.root, self.locale.as_deref());
@@ -136,9 +141,13 @@ impl Library {
         names.into_iter().map(|(name, _)| name.clone()).collect()
     }
 
-    fn displayable(&self, photo: &Photo) -> bool {
+    pub(super) fn needs_display_copy(&self, path: &str) -> bool {
+        self.protected() || super::needs_webp(path)
+    }
+
+    fn displayable(&self, path: &str, photo: &Photo) -> bool {
         photo.width > 0
-            && (!self.protected()
+            && (!self.needs_display_copy(path)
                 || photo
                     .variants
                     .iter()
@@ -304,7 +313,7 @@ impl Library {
                 ImageRoute::Rejected => return false,
                 ImageRoute::Local(path) => {
                     let source = &self.photos[&path];
-                    source.populate(photo, &path, self.protected());
+                    source.populate(photo, &path, self.needs_display_copy(&path));
                     let (parent, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
                     prepare(kept, name, source, photo, filename_alt(name, None));
                     // Keep stand-ins in the deduplication set, but never let
@@ -326,13 +335,13 @@ impl Library {
         for name in names {
             let path = format!("{folder}/{name}");
             let photo = &self.photos[&path];
-            if !self.displayable(photo) || configured.contains(&path) {
+            if !self.displayable(&path, photo) || configured.contains(&path) {
                 continue;
             }
             let mut tile = json!({
                 "src": format!("images/{}?{}", encoded(&path), photo.version_query(&path)),
             });
-            photo.populate(&mut tile, &path, self.protected());
+            photo.populate(&mut tile, &path, self.needs_display_copy(&path));
             let fallback = filename_alt(&name, Some(&mut tile));
             prepare(photos.len(), &name, photo, &mut tile, fallback);
             photos.push(tile);
@@ -380,7 +389,7 @@ impl Library {
         let ImageRoute::Local(path) = &route else {
             return route;
         };
-        let Some(photo) = self.photos.get(path).filter(|p| self.displayable(p)) else {
+        let Some(photo) = self.photos.get(path).filter(|p| self.displayable(path, p)) else {
             return ImageRoute::Rejected;
         };
         let (url, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
@@ -463,7 +472,7 @@ impl Photo {
         format!("v={}&photo={}", &self.revision(path)[..32], self.id)
     }
 
-    fn populate(&self, tile: &mut Value, path: &str, protected: bool) {
+    fn populate(&self, tile: &mut Value, path: &str, copy_only: bool) {
         tile["photoId"] = json!(self.id);
         if std::path::Path::new(path)
             .file_stem()
@@ -473,8 +482,8 @@ impl Photo {
             tile["namedCover"] = json!(true);
         }
         tile["sources"] = self.sources(path);
-        let (width, height) = if protected {
-            // The viewer's existing memory limits apply to the protected detail,
+        let (width, height) = if copy_only {
+            // The viewer's existing memory limits apply to the WebP detail,
             // even when the original is far too large to load in a browser.
             let size = self.fit(DETAIL);
             if let Some(detail) = self.variants.iter().rev().find(|v| v.format == "webp")
@@ -509,6 +518,12 @@ impl Photo {
             .max()
             .unwrap_or(0);
         let url = format!("/images/{}", encoded(path));
+        let variant_url = |v: &super::manifest::Variant| {
+            format!(
+                "{url}?w={}&format={}&hash={}&photo={}",
+                v.w, v.format, v.hash, self.id
+            )
+        };
         for format in ["avif", "webp"] {
             let mut candidates = Vec::new();
             let mut last = 0;
@@ -522,10 +537,7 @@ impl Photo {
                 // descriptors name real pixels and must be unique.
                 let width = self.fit(v.w).0;
                 if width > last {
-                    detail = format!(
-                        "{url}?w={}&format={format}&hash={}&photo={}",
-                        v.w, v.hash, self.id
-                    );
+                    detail = variant_url(v);
                     candidates.push(format!("{detail} {width}w"));
                     last = width;
                 }
@@ -537,7 +549,7 @@ impl Photo {
             }
             // For a source inside the largest box, the last step is the
             // original itself. A larger source still observes the height cap.
-            if self.copy_id.is_none()
+            if !self.requires_copy(path)
                 && last < self.width
                 && self.fit(2400) == (self.width, self.height)
             {
@@ -545,9 +557,21 @@ impl Photo {
                 candidates.push(format!("{detail} {}w", self.width));
             }
             // Only encoded paths and verified hashes reach the viewer's CSS.
-            sources.push(json!({
+            let mut source = json!({
                 "type":format!("image/{format}"), "srcset":candidates.join(", "), "detail":detail
-            }));
+            });
+            // The last responsive candidate is also the script-free detail.
+            // Only the fallback/zoom URL may use the separate larger WebP.
+            if format == "webp" && super::needs_webp(path) {
+                let best = self
+                    .variants
+                    .iter()
+                    .rev()
+                    .find(|v| v.format == "webp")
+                    .expect("at least one responsive WebP");
+                source["fallback"] = json!(variant_url(best));
+            }
+            sources.push(source);
         }
         Value::Array(sources)
     }

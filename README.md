@@ -252,13 +252,17 @@ service is used. If you cache HTML at a proxy, keep the query string in the
 cache key. Enabling this builds five versions of each page and uses more
 memory. The XML sitemap keeps the default links.
 
-This translates navigation, page headings, form labels and common controls.
+The language choice covers navigation, page headings, common controls and
+the contact form. Field errors, unavailable photo notices, delivery failures
+and the thank-you page use the selected language even without JavaScript.
+Choose a language before typing a message. Switching loads a new page and
+keeps a single photo enquiry, but discards form drafts and does not carry a
+list of favourites in the address.
+
 Your own text stays as written unless you [add translations](#translate-your-portfolio-text).
-Viewer controls, scripted favourites, generated descriptions and contact
-messages still use English. Links from the saved favourites list and links in
-mail open in English. Choose a language before typing a message. Switching
-loads a new page and keeps a single photo enquiry, but discards form drafts
-and does not carry a list of favourites in the address.
+Viewer controls, scripted favourites, generated descriptions and notification
+emails still use English. Links from the saved favourites list and links in
+mail open in English.
 
 ### Translate your portfolio text
 
@@ -374,13 +378,21 @@ download the original files by default. Treat the entire photos directory as pub
 See [Watermarks and original protection](#watermarks-and-original-protection)
 to serve only display copies with or without a visible watermark.
 
-By default Darkroom serves originals immediately and prepares smaller copies of JPEG,
-PNG, WebP and still AVIF photos in the background as WebP and then AVIF. Requested
+By default Darkroom can show JPEG, PNG, WebP and GIF originals immediately.
+It prepares display copies of JPEG, PNG, WebP and still AVIF photos in the
+background as WebP and then AVIF. Requested
 widths are 400, 800, 1200, 1600, 2000 and 2400 px with a 2400 px height limit
 and no enlargement. GIFs, inputs above 128 MiB or 100 megapixels and failed
-decodes keep their originals.
-Tiles and the viewer can also use the original for detail between sizes.
-Only derivatives have metadata stripped.
+decodes receive no copies. Only display copies have metadata stripped.
+
+Drop **still AVIF** files into the same folders as other photos. Darkroom
+waits for a verified WebP before showing each one, even for a tiny About
+portrait. Refresh the page after processing. Browsers that support WebP
+can display these photos without AVIF support or JavaScript. Shared previews
+and the site map use WebP too. Zoom can load a larger WebP up to 3840 px
+on the long side. If conversion fails, the photo stays off the pages.
+The original file, name and photo ID stay intact. Direct `?original` links
+still expose the file and its metadata unless you enable original protection.
 
 Display copies use **8-bit SDR sRGB**. Darkroom converts supported RGB ICC profiles
 (including Display P3 and Adobe RGB) before resizing or watermarking. For 16-bit
@@ -441,7 +453,7 @@ the unlisted file at its exact generated destination.
 
 Look for `verified photo cache usage` in the container logs at startup and
 when the encoding queue empties with changed totals. `files` and `bytes`
-cover the current verified WebP and AVIF copies, including protected zoom.
+cover the current verified WebP and AVIF copies, including zoom copies.
 These are file lengths. The total excludes originals, the manifest, unverified
 files and filesystem overhead.
 
@@ -467,7 +479,7 @@ skipped=2 remaining=1` means one photo still needs work.
   unsupported formats and files still being written.
 - `remaining` includes photos with failed or missing copies. Darkroom retries
   missing copies automatically. `variants_ready` and `variants_required` count
-  individual copies by size and format, including protected zoom.
+  individual copies by size and format, including zoom copies.
 
 Larger batches report progress in steps. Unchanged scans stay quiet.
 
@@ -1198,7 +1210,8 @@ Darkroom still validates it but omits it from every photo, including zoom.
 2. Restart Darkroom. It adds the mark near the bottom right of generated
    WebP and AVIF copies, including copies of small photos. Your files stay
    untouched. **A watermark alone leaves originals public.** Visitors can
-   still see unmarked originals during processing, on failure and when zooming.
+   still download unmarked originals. Other than AVIF, photos may also show
+   the original during processing, on failure and when zooming.
 3. To keep originals off public photo routes, set `PROTECT_ORIGINALS=true`
    in the container environment before publishing and recreate the container.
    Or put `{"protectOriginals":true}` in `appearance.json` and restart.
@@ -1318,9 +1331,14 @@ messages per 15 minutes. Keep implicit TLS enabled. Use `SMTP_SECURE=false` only
 isolated test server because it sends credentials and messages over plain TCP.
 
 Darkroom accepts a native form at `/contact`. A successful submission redirects
-to `/thanks`. Errors appear with the submitted values on the contact page. JSON clients
-can still post `name`, `email` and `message` to `/api/contact`. Both paths share a sliding
-limit per IP address. Valid attempts count even if delivery fails or the limit is reached.
+to `/thanks`. With `MULTILINGUAL=true`, the server shows validation errors in
+the selected language instead of browser prompts. It keeps the draft and
+available photos on the form. Only the language travels to the thank-you
+page, for example `/thanks?lang=it`.
+
+JSON clients can still post `name`, `email` and `message` to `/api/contact`.
+API errors stay in English. Both paths share a sliding limit per IP address
+across all languages. Valid attempts count even if delivery fails or the limit is reached.
 At 4,096 active addresses, new addresses must wait until a slot expires.
 
 ## Upgrading from Node
@@ -1488,14 +1506,15 @@ double-click also reset the view. Changing photos, closing or resizing resets
 zoom. Browser zoom shortcuts and pinch outside the photo remain available.
 
 Zoom needs no setup. It enlarges the current picture immediately. Once you
-pause, it can request the original (a display copy under protection) if the selected image has too
-few pixels for the enlarged view. It keeps the current picture until the
+pause, it can request the original if the selected image has too few pixels
+for the enlarged view. AVIF photos and protected originals use a WebP
+display copy for this step. It keeps the current picture until the
 higher-resolution image decodes. On touch devices or screens up to 768 CSS pixels wide,
 that extra request is limited to 12 megapixels and 8 MiB. Elsewhere the limits
 are 24 megapixels and 16 MiB. Either way, neither side can exceed 8192 pixels.
 Above these limits or if loading fails, you can still zoom the current picture.
 These limits apply only to extra zoom requests. Normal responsive image
-selection can use the original before encoding completes unless protection is on.
+selection can use an unprotected JPEG, PNG, WebP or GIF original before encoding completes.
 
 Choose **Enquire** beside **Share** to ask about the photo on screen.
 Contact shows a thumbnail and a link back to that photo. If you need to

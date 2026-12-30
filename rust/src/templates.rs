@@ -157,7 +157,17 @@ fn picture(data: &Value, sizes: &str, fallback: &Html) -> Html {
     }
 }
 
-fn original(data: &Value, key: &str) -> String {
+fn compatibility_source(data: &Value) -> Option<&Value> {
+    // Only the verified library can populate sources, including on About.
+    items(data, "sources")
+        .iter()
+        .find(|s| s["fallback"].is_string())
+}
+
+fn fallback(data: &Value, key: &str) -> String {
+    if let Some(webp) = compatibility_source(data) {
+        return text(webp, "fallback").to_owned();
+    }
     let mut url = image_url(text(data, key));
     if !items(data, "sources").is_empty() {
         url.insert_str(url.find('?').expect("versioned photo") + 1, "original&");
@@ -434,7 +444,7 @@ impl<'a> Site<'a> {
                 details {
                     summary { (self.lang.ask) }
                     (self.form(&Fields::default(), [false; 3], None, Some(html! {
-                        p lang=[self.lang.fallback()] { "Send all the photos listed above with one message." }
+                        p { (self.lang.send_together) }
                     })))
                 }
             }
@@ -489,7 +499,7 @@ impl<'a> Site<'a> {
             .peekable();
         html! {
             (picture(about, "160px", &html! {
-            img.portrait loading="lazy" src=(original(about, "photo")) alt=(self.lang.portrait)
+            img.portrait loading="lazy" src=(fallback(about, "photo")) alt=(self.lang.portrait)
                 style=[about["h"].as_u64().map(|_| "height:auto")] width=[about["w"].as_u64()] height=[about["h"].as_u64()];
             }))
             h2 { (self.lang.text(self.model, "name")) }
@@ -518,11 +528,13 @@ impl<'a> Site<'a> {
         photos: &[(&String, &PublishedPhoto)],
     ) -> Html {
         let multiple = matches!(fields.selection, Selection::Favourites(_));
+        let partial = !photos.is_empty() && photos.len() < fields.selection.keys().len();
+        // Autofocus can scroll past a long list of previews. Announce a changed
+        // selection in the focused summary, or above the previews when unfocused.
+        let focus_warning = partial && self.multilingual() && error.is_some();
         let preview = (!photos.is_empty()).then(|| html! {
-            @if photos.len() < fields.selection.keys().len() {
-                p.errors role="alert" lang=[self.lang.fallback()] {
-                    "Some favourites are unavailable. Review the remaining photos before sending again."
-                }
+            @if partial && !focus_warning {
+                p.errors role="alert" { (self.lang.partial_favourites) }
             }
             @for (key, photo) in photos {
                 @let gallery = self.galleries[photo.gallery];
@@ -531,10 +543,21 @@ impl<'a> Site<'a> {
                 input type="hidden" name=(if multiple { "favourite" } else { "photo" }) value=(key);
                 a.enquiry href=(self.lang.url(&photo.link)) {
                     (picture(data, "80px", &html! {
-                        img src=(original(data, "src")) alt=(if content["contextualAlt"] == true { "" } else { text(content, "alt") });
+                        img src=(fallback(data, "src")) alt=(if content["contextualAlt"] == true { "" } else { text(content, "alt") });
                     }))
                     span { (self.lang.text(gallery, "title")) " · " (self.lang.photo) " " (photo.index + 1) }
                 }
+            }
+        });
+        let summary = error.map(|error| html! {
+            @let [name, email, message] = invalid;
+            ul.errors role="alert" tabindex=[self.multilingual().then_some("-1")] autofocus[self.multilingual()]
+                aria-labelledby=[focus_warning.then_some("selection-warning")] {
+                @if focus_warning { li #selection-warning { (self.lang.partial_favourites) } }
+                @if name { li #name-error { (self.lang.name_error) } }
+                @if email { li #email-error { (self.lang.email_error) } }
+                @if message { li #message-error { (self.lang.message_error) } }
+                @if !name && !email && !message { li { (error) } }
             }
         });
         self.page(
@@ -548,7 +571,7 @@ impl<'a> Site<'a> {
             &html! {
                 div.panel.glass {
                     h1.intro__title { @if preview.is_some() { (self.lang.enquiry) } @else { (self.lang.hello) } }
-                    (self.form(fields, invalid, error, preview))
+                    (self.form(fields, invalid, summary, preview))
                 }
             },
         )
@@ -558,34 +581,28 @@ impl<'a> Site<'a> {
         &self,
         fields: &Fields,
         [name, email, message]: [bool; 3],
-        error: Option<&str>,
+        summary: Option<Html>,
         preview: Option<Html>,
     ) -> Html {
         let missing = !matches!(fields.selection, Selection::None) && preview.is_none();
         html! {
-            form action=(self.lang.url("/contact")) method="post" {
+            // Browser validation bubbles follow the browser locale. Let the server
+            // report errors in the visitor's chosen language, even without scripts.
+            form action=(self.lang.url("/contact")) method="post" novalidate[self.multilingual()] {
                 @if let Some(preview) = preview {
                     (preview)
                 } @else if missing {
-                    p.errors role="alert" lang=[self.lang.fallback()] {
+                    p.errors role="alert" {
                         @if matches!(fields.selection, Selection::Favourites(_)) {
-                            "These favourites are unavailable."
+                            (self.lang.missing_favourites)
                         } @else {
-                            "This photo is unavailable."
+                            (self.lang.missing_photo)
                         }
-                        " You can still send a general message."
                     }
                 } @else {
-                    p lang=[self.lang.fallback()] { "Prints, commissions, collaborations, or just a kind word." }
+                    p { (self.lang.contact_intro) }
                 }
-                @if let Some(error) = error {
-                    ul.errors role="alert" lang=[self.lang.fallback()] {
-                        @if name { li #name-error { "Enter your name." } }
-                        @if email { li #email-error { "Enter a valid email address." } }
-                        @if message { li #message-error { "Enter a message." } }
-                        @if !name && !email && !message { li { (error) } }
-                    }
-                }
+                @if let Some(summary) = summary { (summary) }
                 fieldset {
                     label { (self.lang.visitor) input name="name" autocomplete="name" required maxlength="100"
                         value=(fields.name) aria-invalid=[name.then_some("true")] aria-describedby=[name.then_some("name-error")]; }
@@ -619,7 +636,7 @@ impl<'a> Site<'a> {
             &html! {
                 article.panel.glass {
                     h1.intro__title { (self.lang.thanks) }
-                    p lang=[self.lang.fallback()] { "Your message is on its way. I’ll get back to you soon." }
+                    p { (self.lang.confirmation) }
                     a href=(self.lang.url("/")) { (self.lang.back) }
                 }
             },
@@ -642,7 +659,7 @@ impl<'a> Site<'a> {
                         a.cover href=(self.lang.url(id)) {
                             @if let Some(photo) = self.cover(category) {
                                 (picture(photo, sizes, &html! {
-                                    img loading="lazy" decoding="async" src=(original(photo, "src"))
+                                    img loading="lazy" decoding="async" src=(fallback(photo, "src"))
                                         alt="" width=(photo["w"]) height=(photo["h"]) style=[photo["cropStyle"].as_str()];
                                 }))
                                 @if self.model["markPlaceholders"] == true && photo["placeholder"] == true {
