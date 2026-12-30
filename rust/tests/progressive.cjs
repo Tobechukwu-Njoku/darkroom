@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { chromium, firefox, webkit } = require('playwright');
 const filmstrip = require('./filmstrip.cjs');
 const exhibition = require('./exhibition.cjs');
+const transitions = require('./transitions.cjs');
 const url = new URL('/urban', process.argv[2]).href;
 
 async function checkPreview(page, n) {
@@ -46,9 +47,11 @@ async function check(browser, reducedMotion, success = true) {
     }
     await page.evaluate(() => {
       window.fades = 0;
+      window.crossfades = 0;
       const animate = Element.prototype.animate;
       Element.prototype.animate = function (...args) {
         if (this.matches('.preview')) window.fades++;
+        if (this.matches('.crossfade')) window.crossfades++;
         return animate.apply(this, args);
       };
     });
@@ -58,6 +61,15 @@ async function check(browser, reducedMotion, success = true) {
     await checkPreview(page, 2);
     release[1](true);
     await page.locator('.shot:has(#shot-1) .zoom:enabled').waitFor({ state: 'attached' });
+    await checkPreview(page, 2);
+    // The first photo is now ready. Return to the still pending second
+    // photo and verify the fade can reveal its preview before delivery.
+    await page.locator('.shot:target .prev').click();
+    await page.locator('.shot:target #shot-1').waitFor();
+    await page.locator('.shot:target .next').click();
+    await checkPreview(page, 2);
+    await page.locator('.crossfade').waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => window.crossfades), Number(reducedMotion !== 'reduce'));
     await checkPreview(page, 2);
     await page.locator('.shot:target .close').click();
     await page.locator('.preview').waitFor({ state: 'detached' });
@@ -84,6 +96,7 @@ async function check(browser, reducedMotion, success = true) {
   for (const engine of [chromium, firefox, webkit]) {
     const browser = await engine.launch();
     try {
+      await transitions(browser, url);
       await exhibition(browser, url);
       await filmstrip(browser, url);
       for (const motion of ['no-preference', 'reduce']) await check(browser, motion);

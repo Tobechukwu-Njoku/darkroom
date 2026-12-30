@@ -11,10 +11,12 @@
 
   // Only copy pixels the gallery already has. drawImage reads the whole
   // selected source, including the sides of a cropped panorama.
+  const motion = matchMedia('(prefers-reduced-motion: no-preference)');
   let preview;
   function clearPreview() {
     if (!preview) return;
     preview.tile.removeEventListener('load', paintPreview);
+    preview.animation?.cancel();
     preview.layer.remove();
     preview = null;
   }
@@ -30,9 +32,17 @@
     }
     return canvas;
   }
+  function previewTile(shot, img) {
+    // The return link identifies the exact occurrence, even after a swipe
+    // leaves the fragment pointing at a different photo.
+    const link = document.getElementById(shot.querySelector('.close').hash.slice(1));
+    const tile = link?.querySelector('img');
+    if (tile && link.hash === '#' + shot.id && tile.src === img.src) return tile;
+  }
+  const readyTile = tile => tile?.complete && tile.naturalWidth && tile.currentSrc !== tile.src;
   function paintPreview() {
     const { tile, img, layer } = preview;
-    if (img.complete || !tile.naturalWidth || tile.currentSrc === tile.src) return;
+    if (img.complete || !readyTile(tile)) return;
     const canvas = copyPixels(tile, 640);
     if (!canvas) return;
     layer.className = 'preview';
@@ -47,11 +57,8 @@
     if (!shot) return;
     const img = shot.querySelector('picture img');
     if (img.complete) return;
-    // The return link identifies the exact occurrence, even after a swipe
-    // leaves the fragment pointing at a different photo.
-    const link = document.getElementById(shot.querySelector('.close').hash.slice(1));
-    const tile = link?.querySelector('img');
-    if (!tile || link.hash !== '#' + shot.id || tile.src !== img.src) return;
+    const tile = previewTile(shot, img);
+    if (!tile) return;
     preview = { shot, tile, img, layer: document.createElement('div') };
     if (tile.complete) paintPreview();
     else tile.addEventListener('load', paintPreview, { once: true });
@@ -61,9 +68,9 @@
     if (view?.img !== event.target) return;
     try {
       await view.img.decode();
-      if (preview === view && view.layer.isConnected && !view.shot.matches('.magnified') &&
-          matchMedia('(prefers-reduced-motion: no-preference)').matches) {
-        await view.layer.animate({ opacity: [1, 0] }, 120).finished;
+      if (preview === view && view.layer.isConnected && !view.shot.matches('.magnified') && motion.matches) {
+        view.animation = view.layer.animate({ opacity: [1, 0] }, 120);
+        await view.animation.finished;
       }
     } catch {
       // Source selection can change during decode.
@@ -80,6 +87,58 @@
   window.addEventListener('pageshow', previewVisible);
   window.addEventListener('resize', previewVisible);
   window.addEventListener('pagehide', clearPreview);
+
+  // Put just the outgoing pixels in the destination's photo row before
+  // native fragment navigation. Never intercept the link or a snap scroll.
+  let fade;
+  function clearFade() {
+    if (!fade) return;
+    fade.animation?.cancel();
+    fade.layer.remove();
+    fade = null;
+  }
+  async function crossfade(next) {
+    clearFade();
+    const shot = visible();
+    if (!motion.matches || !motion.addEventListener || !viewer.animate ||
+        !shot || shot === next || shot.matches('.magnified')) return;
+    const img = shot.querySelector('picture img');
+    if (!img.complete || !img.naturalWidth) return;
+    // Start before the jump, which can happen after the next animation
+    // frame. Never wait for a download or fade into an empty frame.
+    const target = next.querySelector('picture img');
+    if (target.complete ? !target.naturalWidth : !readyTile(previewTile(next, target))) return;
+    const canvas = copyPixels(img, 2048);
+    if (!canvas) return;
+    const layer = document.createElement('div');
+    layer.className = 'crossfade';
+    layer.setAttribute('aria-hidden', 'true');
+    layer.style.setProperty('--r', shot.style.getPropertyValue('--r'));
+    layer.append(canvas);
+    next.querySelector('.controls').before(layer);
+    fade = { next, layer };
+    try {
+      fade.animation = layer.animate({ opacity: [1, 0] }, { duration: 160, fill: 'forwards' });
+      await fade.animation.finished;
+    } catch {
+      // Interrupted navigation or unavailable animation support.
+    } finally {
+      if (fade?.layer === layer) clearFade();
+    }
+  }
+  function checkFade() {
+    if (fade && visible() !== fade.next) clearFade();
+  }
+  viewer.addEventListener('scroll', checkFade);
+  window.addEventListener('hashchange', checkFade);
+  window.addEventListener('resize', clearFade);
+  window.addEventListener('pagehide', clearFade);
+  document.addEventListener('visibilitychange', clearFade);
+  motion.addEventListener?.('change', () => {
+    if (motion.matches) return;
+    clearFade();
+    preview?.animation?.cancel();
+  });
 
   function rememberGallery() {
     const gallery = document.querySelector('.gallery[data-gallery]');
@@ -317,6 +376,7 @@
     if (active && active.shot !== shot) leave();
     // Balanced keyboard steps can round to just above 1 and trap the arrow keys.
     if (scale <= 1 + 1e-12) return fitPhoto();
+    clearFade();
     if (!active) {
       const img = shot.querySelector('img');
       const fit = img.getBoundingClientRect();
@@ -540,6 +600,15 @@
 
   if (viewer.childElementCount < 2) return;
 
+  viewer.addEventListener('click', e => {
+    if (e.defaultPrevented || e.button || modified(e) || e.shiftKey) return;
+    const link = e.target.closest('a[href^="#"]');
+    if (!link) return;
+    const next = document.getElementById(link.hash.slice(1));
+    if (next?.parentElement === viewer) crossfade(next);
+    else clearFade();
+  });
+
   // Keep the controls on each shot, like Next and Close. Swiping does not
   // necessarily change the URL, and the viewer can open without a fragment.
   function button(name, icon, title) {
@@ -744,6 +813,7 @@
     // Native fragment navigation also selects the right controls without
     // scroll timelines. Replace so Back won't replay the whole show.
     const next = shot.nextElementSibling || viewer.firstElementChild;
+    crossfade(next);
     location.replace('#' + next.id);
     select(next);
   }

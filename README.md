@@ -1208,6 +1208,11 @@ gallery, even from the home page.
 Use Previous, Next and Close, or tap the empty space around the photo to close.
 Swipe and arrow scrolling depend on browser support. Escape does not close the viewer.
 
+With JavaScript enabled, Previous, Next, thumbnail selections and slideshow
+advances briefly crossfade between photos when both views have pixels ready.
+The viewer reuses the displayed image without another download. Swipes keep
+their natural scrolling, and turning on reduced motion stops the fade.
+
 With JavaScript enabled, the viewer can show a temporary preview while the
 larger photo loads. It uses the matching gallery tile already in the browser,
 including any watermark and the full width of a cropped panorama. The preview
@@ -1266,7 +1271,7 @@ automatically.
 Each photo fits the display against black, with the same protection and
 watermark as the viewer. Captions and thumbnails stay hidden. The cursor
 and controls disappear when idle. Move the pointer to show the controls.
-Slide changes are instant and the viewer respects reduced motion.
+Exhibition uses the same brief crossfade and reduced motion setting as the viewer.
 
 Choose **Pause**, tap the photo or press Space to pause. Choose **Resume**
 or press Space again to continue. Switching tabs pauses the show too.
