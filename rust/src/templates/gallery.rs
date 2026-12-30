@@ -110,6 +110,7 @@ pub(crate) type PhotoIndex = HashMap<String, PublishedPhoto>;
 
 struct Photo<'a> {
     data: &'a Value,
+    content: &'a Value,
     n: usize,
     id: String,
     ratio: f64,
@@ -143,6 +144,7 @@ impl<'a> Photo<'a> {
         let metadata = site.image_metadata(data);
         Self {
             data,
+            content: site.lang.photo_text(data),
             n: index + 1,
             id,
             ratio,
@@ -173,9 +175,9 @@ impl<'a> Photo<'a> {
         };
         let attr = sizes_attr(&sizes);
         self.sizes.set(sizes).expect("one tile per photo");
-        let alt = text(self.data, "alt");
-        let contextual = self.data["contextualAlt"] == true;
-        let caption = text(self.data, "caption");
+        let alt = text(self.content, "alt");
+        let contextual = self.content["contextualAlt"] == true;
+        let caption = text(self.content, "caption");
         let image = self.metadata.is_some();
         html! {
             figure.ph.panorama[self.panorama] style={"--r:" (self.ratio) ";" (style)}
@@ -263,20 +265,20 @@ impl<'a> Photo<'a> {
     fn shot(&self, site: &Site<'_>, gallery: &str, photos: &[Self], enquiry: Option<&str>) -> Html {
         let count = photos.len();
         let n = self.n;
-        let position = format!("Photo {n} of {count}");
+        let position = self.lang.photo_position(n, count, "");
         // Focus lands on the group. Keep its position on the image for
         // favourites, but announce the contextual label only on the group.
-        let contextual = self.data["contextualAlt"] == true;
+        let contextual = self.content["contextualAlt"] == true;
         let (group, alt) = if contextual {
-            (text(self.data, "alt"), position.as_str())
+            (text(self.content, "alt"), position.as_str())
         } else {
-            (position.as_str(), text(self.data, "alt"))
+            (position.as_str(), text(self.content, "alt"))
         };
         let prev = &photos[if n == 1 { count - 1 } else { n - 2 }];
         let next = &photos[n % count];
-        let caption = text(self.data, "caption");
+        let caption = text(self.content, "caption");
         let settings = text(self.data, "viewerExif");
-        let description = text(self.data, "viewerDescription");
+        let description = text(self.content, "viewerDescription");
         let copyright = text(self.data, "copyright").trim();
         let has_text = !caption.is_empty() || !description.is_empty() || !copyright.is_empty();
         // Several gallery slots can share one SVG. Only its painted area
@@ -305,24 +307,28 @@ impl<'a> Photo<'a> {
                 format!("--detail:image-set(url(\"{url}\") type(\"image/avif\"),url(\"{webp}\") type(\"image/webp\"))")
             }
         });
+        // The viewer region and controls still have English names. Restore
+        // the page language for the focused group, image and authored legend.
+        let english = self.lang.fallback();
+        let language = english.map(|_| self.lang.code);
         html! {
-            div.shot id=(&self.id) tabindex="-1" role="group" aria-label=(group) style={"--r:" (ratio)} {
+            div.shot id=(&self.id) tabindex="-1" role="group" aria-label=(group) lang=[language] style={"--r:" (ratio)} {
                 span.shot-alias id={"shot-" (n)} tabindex="-1" {}
-                a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" {
+                a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" lang=[english] {
                     span.backdrop {}
                 }
                 (picture(self.data, &viewer, &html! {
                     img loading="lazy" fetchpriority="low" style=[detail] data-zoom=[zoom] src=(&self.src) alt=(alt)
                         aria-hidden=[contextual.then_some("true")];
                 }))
-                div.controls {
+                div.controls lang=[english] {
                     @if count > 1 {
                         a.prev href={"#" (&prev.id)} aria-label="Previous photograph" { (chevron()) }
                     }
                     div.legend {
                         span aria-hidden=[contextual.then_some("true")] { (n) " / " (count) }
                         @if has_text || !settings.is_empty() {
-                            p tabindex=[has_text.then_some("0")] {
+                            p tabindex=[has_text.then_some("0")] lang=[language] {
                                 (caption)
                                 @if !description.is_empty() {
                                     @if !caption.is_empty() { br; }
@@ -330,9 +336,9 @@ impl<'a> Photo<'a> {
                                 }
                                 @if !copyright.is_empty() {
                                     @if !caption.is_empty() || !description.is_empty() { br; }
-                                    span.copyright { "Copyright · " (copyright) }
+                                    span.copyright lang=[english] { "Copyright · " (copyright) }
                                 }
-                                @if !settings.is_empty() { span.exif { (settings) } }
+                                @if !settings.is_empty() { span.exif lang=[english] { (settings) } }
                             }
                         }
                     }
@@ -390,7 +396,7 @@ pub(super) fn render(
     (
         preload,
         html! {
-            section.gallery data-gallery=(id) aria-label={(text(category,"title")) " " (site.lang.gallery)} { (tiles) }
+            section.gallery data-gallery=(id) aria-label={(site.lang.text(category,"title")) " " (site.lang.gallery)} { (tiles) }
             @if !photos.is_empty() {
                 div.viewer role="region" aria-label="Photo viewer" lang=[site.lang.fallback()] {
                     @for photo in &photos {

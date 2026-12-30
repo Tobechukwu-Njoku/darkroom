@@ -255,7 +255,7 @@ impl<'a> Site<'a> {
         };
         html! {
             ul.nav__list {
-                @for category in &self.galleries { (link(text(category, "id"), text(category, "title"))) }
+                @for category in &self.galleries { (link(text(category, "id"), self.lang.text(category, "title"))) }
                 (link("about", self.lang.about))
                 (link("contact", self.lang.contact))
             }
@@ -286,7 +286,7 @@ impl<'a> Site<'a> {
         enquiry: Option<&str>,
         body: &Html,
     ) -> Html {
-        let name = text(self.model, "name");
+        let name = self.lang.text(self.model, "name");
         let category = gallery.as_ref().map(|(data, _)| *data);
         let is_gallery = category.is_some();
         let viewer = category.is_some_and(has_viewer);
@@ -387,8 +387,8 @@ impl<'a> Site<'a> {
     }
 
     fn header(&self, id: &str, viewer: bool) -> Html {
-        let name = text(self.model, "name");
-        let slogan = text(self.model, "slogan");
+        let name = self.lang.text(self.model, "name");
+        let slogan = self.lang.text(self.model, "slogan");
         html! {
             header.site-header {
                 div.site-header__glass.glass {
@@ -457,9 +457,9 @@ impl<'a> Site<'a> {
     }
 
     pub fn gallery(&self, index: usize, category: &Value, published: &mut PhotoIndex) -> Html {
-        let title = text(category, "title");
-        let tagline = text(category, "tagline");
-        let introduction = text(category, "folderIntroduction");
+        let title = self.lang.text(category, "title");
+        let tagline = self.lang.text(category, "tagline");
+        let introduction = self.lang.text(category, "folderIntroduction");
         let (preload, gallery) = gallery::render(category, self, index, published);
         self.page(
             text(category, "id"),
@@ -507,9 +507,9 @@ impl<'a> Site<'a> {
             img.portrait loading="lazy" src=(fallback(about, "photo")) alt=(self.lang.portrait)
                 style=[about["h"].as_u64().map(|_| "height:auto")] width=[about["w"].as_u64()] height=[about["h"].as_u64()];
             }))
-            h2 { (text(self.model, "name")) }
-            p { (text(about, "location")) }
-            p.bio { (text(about, "bio")) }
+            h2 { (self.lang.text(self.model, "name")) }
+            p { (self.lang.text(about, "location")) }
+            p.bio { (self.lang.text(about, "bio")) }
             @if socials.peek().is_some() {
                 ul.socials role="list" {
                     @for (kind, url) in socials {
@@ -544,12 +544,13 @@ impl<'a> Site<'a> {
             @for (key, photo) in photos {
                 @let gallery = self.galleries[photo.gallery];
                 @let data = &gallery["photos"][photo.index];
+                @let content = self.lang.photo_text(data);
                 input type="hidden" name=(if multiple { "favourite" } else { "photo" }) value=(key);
                 a.enquiry href=(self.lang.url(&photo.link)) {
                     (picture(data, "80px", &html! {
-                        img src=(fallback(data, "src")) alt=(if data["contextualAlt"] == true { "" } else { text(data, "alt") });
+                        img src=(fallback(data, "src")) alt=(if content["contextualAlt"] == true { "" } else { text(content, "alt") });
                     }))
-                    span { (text(gallery, "title")) " · " (self.lang.photo) " " (photo.index + 1) }
+                    span { (self.lang.text(gallery, "title")) " · " (self.lang.photo) " " (photo.index + 1) }
                 }
             }
         });
@@ -658,7 +659,7 @@ impl<'a> Site<'a> {
             ul.covers.covers--pair[pair] role="list" {
                 @for category in &self.galleries {
                     @let id = text(category, "id");
-                    @let title = text(category, "title").trim();
+                    @let title = self.lang.text(category, "title").trim();
                     li {
                         a.cover href=(self.lang.url(id)) {
                             @if let Some(photo) = self.cover(category) {

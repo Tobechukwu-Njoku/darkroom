@@ -164,6 +164,8 @@ pub struct Content {
     pub(crate) folders: HashMap<String, String>,
     /// A supplied categories list replaces every generated layout, even for built-in IDs.
     pub(crate) authored_categories: bool,
+    /// Keep unpublished translations out of the legacy content-js export.
+    pub(crate) translations: Value,
 }
 
 impl Content {
@@ -207,7 +209,15 @@ pub fn load(cfg: &Config, photos: &dyn Photos) -> Result<Content, ContentError> 
             path: path.clone(),
             source,
         })?;
-    let Value::Object(fields) = parsed else {
+    let invalid = |(field, expected)| ContentError::InvalidField {
+        path: path.clone(),
+        field,
+        expected,
+    };
+    if cfg.multilingual {
+        validate_translations(&parsed).map_err(invalid)?;
+    }
+    let Value::Object(mut fields) = parsed else {
         return Err(ContentError::NotAnObject { path });
     };
     let authored_categories = fields.contains_key("categories");
@@ -216,16 +226,13 @@ pub fn load(cfg: &Config, photos: &dyn Photos) -> Result<Content, ContentError> 
             .get("autoScanFolders")
             .is_none_or(|flag| flag == true);
     let mut content = generate(cfg, photos, allow_discovery);
+    content.translations = fields.shift_remove("translations").unwrap_or_default();
     content.authored_categories = authored_categories;
     let Value::Object(model) = &mut content.model else {
         unreachable!("the generated model is always an object")
     };
     model.extend(fields);
-    validate_model(&content.model).map_err(|(field, expected)| ContentError::InvalidField {
-        path: path.clone(),
-        field,
-        expected,
-    })?;
+    validate_model(&content.model).map_err(invalid)?;
     content
         .diagnostics
         .push(Diagnostic::ContentJsonApplied(path));
@@ -329,6 +336,64 @@ fn optional_strings(value: &Value, path: &str, keys: &[&str]) -> Result<(), Inva
     for &key in keys {
         if let Some(field) = value.get(key) {
             require(field.is_string(), format!("{path}.{key}"), "a string")?;
+        }
+    }
+    Ok(())
+}
+
+// The keys of these maps are private settings, including unpublished filenames.
+// Keep them out of diagnostics and never interpret them as paths.
+fn validate_translations(model: &Value) -> Result<(), InvalidField> {
+    fn entries<'a>(
+        value: &'a Value,
+        key: &str,
+    ) -> Result<impl Iterator<Item = (&'a String, &'a Value)>, InvalidField> {
+        let map = value
+            .get(key)
+            .map(|v| {
+                v.as_object()
+                    .ok_or_else(|| (format!("translations.{key}"), "an object"))
+            })
+            .transpose()?;
+        Ok(map.into_iter().flat_map(Map::iter))
+    }
+    for (code, site) in entries(model, "translations")? {
+        require(
+            crate::language::LANGUAGES[1..]
+                .iter()
+                .any(|l| l.code == code)
+                && site.is_object(),
+            "translations",
+            "an object with language objects keyed by fr, es, de or it",
+        )?;
+        optional_strings(site, "translations", &["name", "slogan"])?;
+        if let Some(about) = site.get("about") {
+            require(about.is_object(), "translations.about", "an object")?;
+            optional_strings(about, "translations.about", &["bio", "location"])?;
+        }
+        for (id, gallery) in entries(site, "galleries")? {
+            require(
+                crate::appearance::valid_gallery_id(id) && gallery.is_object(),
+                "translations.galleries",
+                "an object keyed by gallery ID",
+            )?;
+            optional_strings(
+                gallery,
+                "translations.galleries",
+                &["title", "tagline", "introduction", "description"],
+            )?;
+            for (file, photo) in entries(gallery, "photos")? {
+                require(
+                    crate::appearance::photo_name(file).is_ok() && photo.is_object(),
+                    "translations.photos",
+                    "an object keyed by photo filename",
+                )?;
+                optional_strings(
+                    photo,
+                    "translations.photos",
+                    &["caption", "description", "alt"],
+                )?;
+            }
         }
     }
     Ok(())
@@ -447,6 +512,7 @@ fn generate(cfg: &Config, photos: &dyn Photos, allow_discovery: bool) -> Content
         diagnostics,
         folders,
         authored_categories: false,
+        translations: Value::Null,
     }
 }
 

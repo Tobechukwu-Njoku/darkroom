@@ -209,7 +209,7 @@ pub(crate) struct Gallery {
     pub rank: usize,
 }
 
-fn photo_name(name: &str) -> io::Result<String> {
+pub(crate) fn photo_name(name: &str) -> io::Result<String> {
     if !crate::photos::is_image(name)
         || name.contains(['/', '\\'])
         || name.chars().any(char::is_control)
@@ -245,7 +245,7 @@ fn focal_points<'de, D: Deserializer<'de>>(d: D) -> Result<HashMap<String, [u8; 
     d.deserialize_map(Points)
 }
 
-fn valid_gallery_id(id: &str) -> bool {
+pub(crate) fn valid_gallery_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .bytes()
