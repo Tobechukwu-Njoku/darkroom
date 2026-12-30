@@ -239,7 +239,9 @@ byId('browse').onclick = () => {
       area.className = 'photo-area';
       area.append(figure.firstChild);
       const legend = doc.createElement('figcaption');
-      legend.textContent = [text?.caption, text?.description].filter(Boolean).join('\n') || photo.name;
+      const credit = text?.copyright?.trim();
+      legend.textContent = [text?.caption, text?.description, credit && 'Copyright · ' + credit]
+        .filter(Boolean).join('\n') || photo.name;
       legend.tabIndex = 0;
       const bar = doc.createElement('div');
       bar.className = 'bar';

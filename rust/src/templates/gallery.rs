@@ -4,7 +4,7 @@ use maud::{Html, html};
 use serde_json::Value;
 
 use super::{Site, fallback, items, picture, text};
-use crate::{photos, placeholders};
+use crate::{language::Language, photos, placeholders};
 use std::{cell::OnceCell, collections::HashMap};
 
 // (minimum viewport width, CSS slot width), in ascending breakpoint order.
@@ -117,6 +117,7 @@ struct Photo<'a> {
     marked: bool,
     panorama: bool,
     share: bool,
+    lang: &'static Language,
     metadata: Option<Html>,
     sizes: OnceCell<Sizes>,
 }
@@ -149,6 +150,7 @@ impl<'a> Photo<'a> {
             sizes: OnceCell::new(),
             marked: site.model["markPlaceholders"] == true && data["placeholder"] == true,
             panorama: site.model["mobilePanorama"] == true && ratio >= PANORAMA_RATIO,
+            lang: site.lang,
             share: site.public_url.configured() && metadata.is_some(),
             metadata,
         }
@@ -183,10 +185,10 @@ impl<'a> Photo<'a> {
                 a.frame id={"tile-" (self.n)} href={"#" (&self.id)}
                     aria-label={
                         @if contextual {
-                            @if self.panorama { "View full panorama, " } @else { "View " }
+                            @if self.panorama { (self.lang.panorama) ", " } @else { (self.lang.view) " " }
                             (alt)
                         } @else {
-                            @if self.panorama { "View full panorama " } @else { "View photo " }
+                            @if self.panorama { (self.lang.panorama) " " } @else { (self.lang.view_photo) " " }
                             (self.n) @if !alt.is_empty() { ", " (alt) }
                         }
                     } {
@@ -194,7 +196,7 @@ impl<'a> Photo<'a> {
                         img loading=(loading) src=(&self.src) alt=(alt) width=(self.data["w"]) height=(self.data["h"])
                             style=[self.data["cropStyle"].as_str().filter(|_| self.panorama)];
                     }))
-                    @if self.marked { span.ph__tag { "Placeholder" } }
+                    @if self.marked { span.ph__tag { (self.lang.placeholder) } }
                 }
                 @if numbered { span.num aria-hidden="true" { (format!("{:02}", self.n)) } }
                 @if !caption.is_empty() { figcaption { (caption) } }
@@ -220,7 +222,44 @@ impl<'a> Photo<'a> {
         Some(key)
     }
 
-    fn shot(&self, gallery: &str, photos: &[Self], enquiry: Option<&str>) -> Html {
+    fn actions(&self, site: &Site<'_>, gallery: &str, enquiry: Option<&str>) -> Html {
+        let permalink = if self.share {
+            format!("/photo/{gallery}.{}#{}", self.id, self.id)
+        } else {
+            format!("/{gallery}#{}", self.id)
+        };
+        html! {
+            div.photo-actions {
+                a.permalink href=(self.lang.url(&permalink)) {
+                    svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round" aria-hidden="true" {
+                        path d="M12 15V3m-5 5 5-5 5 5M4 12v9h16v-9" {}
+                    }
+                    "Share"
+                }
+                span.share-status role="status" {}
+                @if let Some(key) = enquiry {
+                    a.enquire href=(self.lang.url(&format!("/contact?photo={key}"))) { "Enquire" }
+                    @if key.len() <= crate::contact::MAX_KEY {
+                        button.favourite hidden type="button" data-key=(key)
+                            aria-label="Favourite this photograph" aria-pressed="false" title="Favourite" {
+                            (super::heart())
+                        }
+                        span.saved role="status" {}
+                    }
+                }
+                @if site.multilingual() {
+                    details.photo-language lang=(self.lang.code) {
+                        summary aria-label={(self.lang.switch_label) " · " (self.lang.name)} { (self.lang.code) }
+                        (site.languages(&permalink))
+                    }
+                }
+            }
+        }
+    }
+
+    fn shot(&self, site: &Site<'_>, gallery: &str, photos: &[Self], enquiry: Option<&str>) -> Html {
         let count = photos.len();
         let n = self.n;
         let position = format!("Photo {n} of {count}");
@@ -237,6 +276,8 @@ impl<'a> Photo<'a> {
         let caption = text(self.data, "caption");
         let settings = text(self.data, "viewerExif");
         let description = text(self.data, "viewerDescription");
+        let copyright = text(self.data, "copyright").trim();
+        let has_text = !caption.is_empty() || !description.is_empty() || !copyright.is_empty();
         // Several gallery slots can share one SVG. Only its painted area
         // should intercept taps in the viewer.
         let ratio = placeholders::by_path(text(self.data, "src")).map_or(self.ratio, |tile| {
@@ -279,12 +320,16 @@ impl<'a> Photo<'a> {
                     }
                     div.legend {
                         span aria-hidden=[contextual.then_some("true")] { (n) " / " (count) }
-                        @if !caption.is_empty() || !description.is_empty() || !settings.is_empty() {
-                            p tabindex=[(!caption.is_empty() || !description.is_empty()).then_some("0")] {
+                        @if has_text || !settings.is_empty() {
+                            p tabindex=[has_text.then_some("0")] {
                                 (caption)
                                 @if !description.is_empty() {
                                     @if !caption.is_empty() { br; }
                                     (description)
+                                }
+                                @if !copyright.is_empty() {
+                                    @if !caption.is_empty() || !description.is_empty() { br; }
+                                    span.copyright { "Copyright · " (copyright) }
                                 }
                                 @if !settings.is_empty() { span.exif { (settings) } }
                             }
@@ -293,31 +338,7 @@ impl<'a> Photo<'a> {
                     @if count > 1 {
                         a.next href={"#" (&next.id)} aria-label="Next photograph" { (chevron()) }
                     }
-                    div.photo-actions {
-                        a.permalink href={
-                            @if self.share { "/photo/" (gallery) "." (&self.id) }
-                            @else { "/" (gallery) }
-                            "#" (&self.id)
-                        } {
-                            svg width="16" height="16" viewBox="0 0 24 24" fill="none"
-                                stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                                stroke-linejoin="round" aria-hidden="true" {
-                                path d="M12 15V3m-5 5 5-5 5 5M4 12v9h16v-9" {}
-                            }
-                            "Share"
-                        }
-                        span.share-status role="status" {}
-                        @if let Some(key) = enquiry {
-                            a.enquire href={"/contact?photo=" (key)} { "Enquire" }
-                            @if key.len() <= crate::contact::MAX_KEY {
-                                button.favourite hidden type="button" data-key=(key)
-                                    aria-label="Favourite this photograph" aria-pressed="false" title="Favourite" {
-                                    (super::heart())
-                                }
-                                span.saved role="status" {}
-                            }
-                        }
-                    }
+                    (self.actions(site, gallery, enquiry))
                 }
             }
         }
@@ -368,11 +389,11 @@ pub(super) fn render(
     (
         preload,
         html! {
-            section.gallery data-gallery=(id) aria-label={(text(category,"title")) " gallery"} { (tiles) }
+            section.gallery data-gallery=(id) aria-label={(text(category,"title")) " " (site.lang.gallery)} { (tiles) }
             @if !photos.is_empty() {
-                div.viewer role="region" aria-label="Photo viewer" {
+                div.viewer role="region" aria-label="Photo viewer" lang=[site.lang.fallback()] {
                     @for photo in &photos {
-                        (photo.shot(id, &photos, photo.publish(id, gallery, published).as_deref()))
+                        (photo.shot(site, id, &photos, photo.publish(id, gallery, published).as_deref()))
                     }
                 }
                 script { (Html::from_already_escaped_const(include_str!("../../assets/viewer.js"))) }

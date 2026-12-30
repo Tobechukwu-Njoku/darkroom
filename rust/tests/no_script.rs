@@ -408,6 +408,7 @@ async fn discovered_names_are_data_in_the_gallery_and_directory_inventory() -> s
     )?;
     let mut env = darkroom::jsenv::Env::empty();
     env.set("PUBLIC_URL", "https://photos.example")
+        .set("MULTILINGUAL", "true")
         .set("HOME_PAGE", "covers")
         .set("GALLERY_FEATURED_TAGLINE", "java\tscript:alert(1)")
         .set("SITE_NAME", "</title><script>alert(1)</script>");
@@ -417,6 +418,7 @@ async fn discovered_names_are_data_in_the_gallery_and_directory_inventory() -> s
     assert!(paths.contains(&"/images/featured/".to_owned()));
     assert!(paths.contains(&"/sitemap.xml".to_owned()));
     assert!(paths.contains(&"/robots.txt".to_owned()));
+    assert!(paths.contains(&"/featured?lang=es".to_owned()));
     let page = darkroom::router_with(state.clone())
         .oneshot(
             Request::get("/featured")
@@ -435,6 +437,7 @@ async fn discovered_names_are_data_in_the_gallery_and_directory_inventory() -> s
         .expect("photo reference")
         .0;
     paths.push(link.to_owned());
+    paths.push(format!("{link}&lang=it"));
     check_inventory(state, paths).await;
     Ok(())
 }

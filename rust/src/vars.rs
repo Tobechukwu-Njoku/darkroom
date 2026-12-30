@@ -206,6 +206,11 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
+        name: "MULTILINGUAL",
+        default: "false",
+        exempt: &[],
+    },
+    Var {
         name: "SMART_LAYOUTS",
         default: "false",
         exempt: &[],

@@ -1,0 +1,46 @@
+/* Keep language links outside the sticky header so they wrap at large text sizes. */
+.languages {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  padding: 4px 12px 0;
+  font-size: 14px;
+}
+.languages a { padding: 8px 10px; }
+.languages :is(a:hover, [aria-current]) { text-decoration: underline; text-underline-offset: 4px; }
+body:has(.viewer :target) > .languages,
+body:not(:has(:target)):has(.shot[autofocus]) > .languages { visibility: hidden; }
+
+/* Each slide knows its own permalink, including without a fragment on a shared page. */
+.photo-language { pointer-events: auto; }
+.photo-language summary {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #16161c;
+  border: 1px solid var(--line-strong);
+  cursor: pointer;
+  font-size: 13px;
+  text-transform: uppercase;
+}
+.photo-language summary::-webkit-details-marker { display: none; }
+.photo-language .languages {
+  position: absolute;
+  right: 0;
+  top: 48px;
+  padding: 4px;
+  width: 9rem;
+  max-height: calc(100dvh - 70px);
+  overflow-y: auto;
+  background: #16161c;
+  border-radius: var(--radius-sm);
+}
+.photo-language .languages a { width: 100%; border: 0; border-radius: var(--radius-sm); }
+.viewer.idle .photo-language .languages a { pointer-events: none; }
+@media (width <= 390px) {
+  .photo-actions { gap: 4px; }
+  .photo-actions a { padding-inline: 7px; font-size: 13px; }
+  .permalink svg { display: none; }
+}

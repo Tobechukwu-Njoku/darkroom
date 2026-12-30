@@ -39,7 +39,9 @@ const positions = Object.fromEntries([...position.options].map(option => [option
 const watermarkKeys = ['watermarkPosition', ...Object.keys(percentages), 'protectOriginals'];
 const title = text => text[0].toUpperCase() + text.slice(1);
 const maxBytes = 16 * 1024;
-const textLabels = { caption: 'Title', description: 'Description', alt: 'Alt text for screen readers' };
+const textLabels = {
+  caption: 'Title', description: 'Description', alt: 'Alt text for screen readers', copyright: 'Copyright',
+};
 const validText = value => typeof value === 'string' && !/[\p{Cs}\p{Cc}]/u.test(value.replaceAll('\n', ''));
 let settings = {};
 const layouts = ['featured', 'fauna', 'people', 'landscape', 'urban', 'film'];

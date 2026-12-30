@@ -201,7 +201,7 @@ summary { color: var(--ink); padding: .8rem; background: #edf5f1; border-radius:
 #covers .actions { grid-column: 2 / -1; margin: 0; }
 #covers .actions button { flex: 1 1 auto; font-size: .9rem; }
 #covers .saved { color: var(--ink); background: #e4f1eb; }
-#focal, #captionEditor {
+#focal, #captionEditor, #bulkEditor {
   width: min(94vw, 46rem);
   max-height: 94svh;
   padding: 1.2rem;
@@ -219,7 +219,15 @@ dialog::backdrop { background: #0c161acc; }
 }
 #captionFields label { display: flex; align-items: center; min-height: 44px; gap: .55rem; }
 #captionFields input { width: 18px; height: 18px; }
-#captionFields textarea { display: block; width: 100%; resize: vertical; font-size: 16px; }
+#captionFields textarea, #bulkEditor textarea { display: block; width: 100%; resize: vertical; font-size: 16px; }
+#bulkEditor select { max-width: 100%; }
+#bulkEditor .position { margin: .6rem 0; }
+#bulkPhotos { list-style: none; padding: 0; }
+#bulkEditor li { border-top: 1px solid #cedad6; padding: .6rem 0; }
+#bulkPhotos input, #bulkPhotos canvas { flex: none; }
+#bulkPhotos canvas { width: 64px; height: 56px; object-fit: contain; }
+#bulkReview p { white-space: pre-wrap; }
+#bulkError { color: #79290c; }
 .textPreview { background: #edf3f1; border-radius: 9px; padding: 1rem; }
 #captionPhoto { display: block; width: 100%; max-height: 25svh; object-fit: contain; margin-bottom: .8rem; }
 #captionEditor .actions { justify-content: end; }

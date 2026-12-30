@@ -50,8 +50,9 @@ impl Site<'_> {
         description: &str,
     ) -> Html {
         let name = self.photographer().and_then(Self::preview_text);
-        let mut title = Self::preview_text(gallery.map_or("Galleries", |g| text(g, "title")))
-            .unwrap_or_else(|| "Photography".into());
+        let mut title =
+            Self::preview_text(gallery.map_or(self.lang.galleries, |g| text(g, "title")))
+                .unwrap_or_else(|| "Photography".into());
         if let Some(name) = &name {
             title.push_str(" · ");
             title.push_str(name);
@@ -105,9 +106,9 @@ impl Site<'_> {
 
     pub(super) fn canonical(&self, id: &str) -> String {
         if !self.covers_home && self.galleries.first().is_some_and(|g| text(g, "id") == id) {
-            self.public_url.path("/")
+            self.public_url.path(&self.lang.url("/"))
         } else {
-            self.public_url.path(id)
+            self.public_url.path(&self.lang.url(id))
         }
     }
 

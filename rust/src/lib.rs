@@ -8,6 +8,7 @@ pub mod dotenv;
 mod favicon;
 pub mod hints;
 pub mod jsenv;
+mod language;
 mod pages;
 pub mod photos;
 pub mod placeholders;
