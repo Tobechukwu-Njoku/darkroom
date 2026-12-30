@@ -43,6 +43,7 @@ module.exports = async function exhibition(browser, url) {
       await key('Tab');
       const begin = last.locator('.exhibit');
       if (mode === 'native') {
+        await last.getByRole('button', { name: 'Hide thumbnails' }).click();
         await begin.click();
         await pause.waitFor();
         const full = last.locator('.fullscreen');
@@ -69,7 +70,7 @@ module.exports = async function exhibition(browser, url) {
           await start.waitFor();
         }
       } else {
-        await last.locator('.thumbnails').click();
+        await last.locator('.filmstrip [aria-current]').waitFor();
         await last.locator('.zoom').click();
         if (touch) await begin.tap();
         else {
@@ -91,6 +92,7 @@ module.exports = async function exhibition(browser, url) {
         await page.clock.fastForward(4100);
         await shot.locator('#shot-1').waitFor();
         await shot.locator('.exhibition-controls .play:focus').waitFor();
+        assert.equal(await page.locator('.filmstrip').count(), 0);
         await page.locator('.exhibition.idle').waitFor();
         const red = await shot.locator('picture img').evaluate(async img => {
           await img.decode();
