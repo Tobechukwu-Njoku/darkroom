@@ -426,6 +426,11 @@ async function checkShared(browser) {
     const current = slide.locator('.filmstrip [aria-current]');
     assert.equal(await current.getAttribute('href'), fragment);
     await slide.and(page.locator(':focus')).waitFor();
+    await slide.locator('.show-grid').tap();
+    await slide.locator('.photo-grid [aria-current]:focus').waitFor();
+    await page.keyboard.press('Escape');
+    await slide.locator('.show-grid:focus').waitFor();
+    assert.equal(new URL(page.url()).hash, '');
     await slide.locator('.zoom:enabled').tap();
     await page.locator(shot(5) + '.magnified').waitFor();
     await slide.locator('.favourite').tap();

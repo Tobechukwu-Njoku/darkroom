@@ -413,7 +413,7 @@
     viewer.classList.remove('idle');
     if (exhibition && !playing) return;
     idle = setTimeout(() => {
-      if (!viewer.clientWidth) return;
+      if (!viewer.clientWidth || viewer.querySelector('dialog[open]')) return;
       if (!playing && viewer.querySelector('.close:focus-visible, .controls :focus-visible, .filmstrip :focus-visible')) return;
       viewer.classList.add('idle');
     }, playing ? 2000 : 4000);
@@ -642,11 +642,16 @@
     legend.append(start);
   }
 
-  // One strip follows the visible slide. Never build a second gallery of
-  // images or request the viewer's fallback (which can be an original).
+  // One strip follows the visible slide. Keep the grid button in reach
+  // even when the nearby links need to scroll horizontally.
   const strip = document.createElement('nav');
   strip.className = 'filmstrip';
   strip.setAttribute('aria-label', 'Nearby photographs');
+  const nearby = document.createElement('div');
+  nearby.className = 'nearby';
+  const expand = button('show-grid', '<path d="M2 2h8v8H2zM14 2h8v8h-8zM2 14h8v8H2zM14 14h8v8h-8z"/>', 'Show all photos');
+  expand.setAttribute('aria-haspopup', 'dialog');
+  strip.append(expand, nearby);
   // Closing the viewer or starting an exhibition only detaches the strip.
   // Only the visitor's toggle changes the preference for this document.
   let showThumbnails = true;
@@ -667,13 +672,18 @@
     const tile = document.getElementById(shot.querySelector('.close').hash.slice(1));
     link.dataset.thumbnailLabel = tile.getAttribute('aria-label');
     updateThumbnail(link, shot);
+    return link;
+  }
+  function loadThumbnail(link, shot) {
+    const tile = document.getElementById(shot.querySelector('.close').hash.slice(1));
     const img = tile.querySelector('img');
     const loaded = img.naturalWidth ? img : shot.querySelector('picture img');
     if (loaded.naturalWidth) {
       const canvas = copyPixels(loaded, 160);
       if (canvas) link.replaceChildren(canvas);
     } else {
-      // The server lists each format's encoded sizes in ascending order.
+      // Published copies are in ascending order. Never request the
+      // viewer's fallback, which can be an original.
       const source = tile.querySelector('source[type="image/webp"]') || tile.querySelector('source');
       if (source) {
         const thumb = new Image();
@@ -681,6 +691,7 @@
         thumb.fetchPriority = 'low';
         thumb.hidden = true;
         thumb.addEventListener('load', () => {
+          if (thumb.parentElement !== link) return;
           thumb.hidden = false;
           link.replaceChildren(thumb);
         });
@@ -688,33 +699,37 @@
         thumb.src = source.srcset.split(' ')[0];
       }
     }
-    return link;
   }
   function centreCurrent() {
     const current = strip.querySelector('[aria-current]');
-    if (current) strip.scrollLeft = current.offsetLeft + (current.offsetWidth - strip.clientWidth) / 2;
+    if (current) nearby.scrollLeft = current.offsetLeft + (current.offsetWidth - nearby.clientWidth) / 2;
   }
   function moveStrip(shot) {
     const old = strip.parentElement;
     if (old === shot) return;
     if (old) {
+      closeGrid(false);
       const toggle = old.querySelector('.thumbnails');
       toggle.setAttribute('aria-expanded', 'false');
       setLabel(toggle, 'Show thumbnails');
       strip.remove();
     }
-    const links = new Map(Array.from(strip.children, link => [link.hash, link]));
-    strip.replaceChildren();
+    const links = new Map(Array.from(nearby.children, link => [link.hash, link]));
+    nearby.replaceChildren();
     const count = viewer.childElementCount;
     const index = shot && Math.round(viewer.scrollLeft / viewer.clientWidth);
     const start = Math.max(0, Math.min(index - 3, count - 7));
     for (let i = start; shot && i < Math.min(start + 7, count); i++) {
       const target = viewer.children[i];
-      const link = links.get('#' + target.id) || thumbnail(target, i);
+      let link = links.get('#' + target.id);
+      if (!link) {
+        link = thumbnail(target, i);
+        loadThumbnail(link, target);
+      }
       links.delete(link.hash);
       if (target === shot) link.setAttribute('aria-current', 'true');
       else link.removeAttribute('aria-current');
-      strip.append(link);
+      nearby.append(link);
     }
     for (const link of links.values()) link.querySelector('img')?.removeAttribute('src');
     if (shot) {
@@ -762,11 +777,96 @@
       toggle.click();
       toggle.focus({ preventScroll: true });
       e.preventDefault();
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    } else if (e.target.matches('a') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       const link = e.key === 'ArrowLeft' ? e.target.previousElementSibling : e.target.nextElementSibling;
       link?.focus();
       e.preventDefault();
     }
+  });
+
+  // The modal belongs to the visible slide so it works in fullscreen
+  // without adding a snap point. Only visible links own preview pixels.
+  const overview = document.createElement('dialog');
+  overview.className = 'overview';
+  const heading = document.createElement('h2');
+  heading.id = 'overview-title';
+  heading.textContent = 'All photos';
+  overview.setAttribute('aria-labelledby', heading.id);
+  const back = textButton('back-to-photo', 'Back to photo');
+  const grid = document.createElement('div');
+  grid.className = 'photo-grid';
+  overview.append(heading, back, grid);
+  expand.hidden = !overview.showModal || !window.IntersectionObserver;
+  let previews;
+  function closeGrid(restore = true) {
+    if (!overview.open) return;
+    previews.disconnect();
+    overview.close();
+    overview.remove();
+    for (const img of grid.querySelectorAll('img')) img.removeAttribute('src');
+    grid.replaceChildren();
+    if (restore) expand.focus({ preventScroll: true });
+    reveal();
+  }
+  function revealGridLink(link) {
+    link.focus({ preventScroll: true });
+    grid.scrollTop = link.offsetTop + (link.offsetHeight - grid.clientHeight) / 2;
+  }
+  expand.addEventListener('click', () => {
+    const current = visible();
+    if (!current || current !== strip.parentElement || exhibition) return;
+    previews = new IntersectionObserver((entries, observer) => {
+      if (!overview.open || observer !== previews) return;
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) {
+          loadThumbnail(target, document.getElementById(target.hash.slice(1)));
+        } else if (target.firstElementChild) {
+          target.querySelector('img')?.removeAttribute('src');
+          target.textContent = target.dataset.number;
+        }
+      }
+    }, { root: grid });
+    for (const [index, shot] of Array.from(viewer.children).entries()) {
+      const link = thumbnail(shot, index);
+      link.dataset.number = index + 1;
+      if (shot === current) link.setAttribute('aria-current', 'true');
+      grid.append(link);
+      previews.observe(link);
+    }
+    current.append(overview);
+    overview.showModal();
+    revealGridLink(grid.querySelector('[aria-current]'));
+  });
+  back.addEventListener('click', () => closeGrid());
+  overview.addEventListener('cancel', e => {
+    e.preventDefault();
+    closeGrid();
+  });
+  grid.addEventListener('click', e => {
+    const link = e.target.closest('a');
+    if (!link || e.defaultPrevented || e.button || modified(e) || e.shiftKey) return;
+    // Let the same fragment navigation as the strip select and focus
+    // another shot. Returning to this one should keep its zoom and URL.
+    if (link.hasAttribute('aria-current')) e.preventDefault();
+    closeGrid();
+  });
+  grid.addEventListener('keydown', e => {
+    if (modified(e) || !e.target.matches('a')) return;
+    const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+    const index = Number(e.target.dataset.number) - 1;
+    const last = grid.childElementCount - 1;
+    const destinations = {
+      ArrowLeft: index - 1, ArrowRight: index + 1, ArrowUp: index - columns,
+      ArrowDown: index + columns, Home: 0, End: last,
+    };
+    if (!Object.hasOwn(destinations, e.key)) return;
+    e.preventDefault();
+    const link = grid.children[destinations[e.key]];
+    if (link) link.focus();
+  });
+  window.addEventListener('resize', () => {
+    const focused = grid.querySelector(':focus');
+    if (focused) revealGridLink(focused);
   });
 
   // Move one pair of controls with the show. Keep the ordinary controls

@@ -106,9 +106,9 @@ async fn protected_viewer_preview_browsers() -> io::Result<()> {
     for (path, color) in photos {
         fs::write(cfg.photos_dir.join(path), solid(1000, 800, color))?;
     }
-    // Exercise the filmstrip window and the single-photo exception.
+    // Exercise several screens of thumbnails and the single-photo exception.
     let blue = solid(440, 330, [0, 0, 255, 255]);
-    for (gallery, count) in [("film", 12), ("fauna", 1)] {
+    for (gallery, count) in [("film", 48), ("fauna", 1)] {
         let folder = cfg.photos_dir.join(gallery);
         fs::create_dir_all(&folder)?;
         for n in 1..=count {
