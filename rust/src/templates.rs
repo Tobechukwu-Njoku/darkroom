@@ -435,7 +435,12 @@ impl<'a> Site<'a> {
     fn favourites(&self) -> Html {
         html! {
             dialog.panel.glass #favourites aria-labelledby="favourites-title"
-                data-limit=(MAX_FAVOURITES) data-key-limit=(MAX_KEY) {
+                data-limit=(MAX_FAVOURITES) data-key-limit=(MAX_KEY)
+                data-item=(self.lang.favourite) data-remove=(self.lang.remove)
+                data-remove-item=(self.lang.remove_favourite)
+                data-saved=(self.lang.saved) data-removed=(self.lang.removed)
+                data-full=(self.lang.favourites_full) data-failure=(self.lang.storage_error)
+                data-empty=(self.lang.favourites_empty) data-count=(self.lang.favourites_count) {
                 button.close type="button" aria-label=(self.lang.close_favourites) autofocus {}
                 h2 #favourites-title { (self.lang.favourites) }
                 p role="status" {}

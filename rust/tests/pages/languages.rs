@@ -18,6 +18,11 @@ async fn multilingual_routes_and_english_fallback() -> std::io::Result<()> {
     let original = get(&app, "/").await;
     assert_eq!(get(&app, "/film?lang=fr").await.body, original.body);
     assert!(!original.text().contains(r#"class="languages""#));
+    assert!(
+        original
+            .text()
+            .contains(r#"aria-label="Favourite this photograph""#)
+    );
 
     env.set("MULTILINGUAL", "true");
     let (cfg, model) = startup_at(&env, root.path()).expect("enabled");
@@ -92,6 +97,13 @@ async fn check_variants(app: &axum::Router) {
         assert_eq!(page.headers["cache-control"], "no-cache");
         assert_eq!(page.body, get(app, &format!("/film{suffix}")).await.body);
         let html = page.text();
+        let (favourites, heart) = match code {
+            "fr" => ("Favoris", "Ajouter cette photo aux favoris"),
+            "es" => ("Favoritos", "Añadir esta foto a favoritos"),
+            "de" => ("Favoriten", "Dieses Foto zu den Favoriten hinzufügen"),
+            "it" => ("Preferiti", "Aggiungi questa foto ai preferiti"),
+            _ => ("Favourites", "Favourite this photograph"),
+        };
         for expected in [
             format!(r#"<html lang="{code}">"#),
             format!(r#"rel="canonical" href="/{suffix}""#),
@@ -99,6 +111,10 @@ async fn check_variants(app: &axum::Router) {
             format!(r#"href="/sitemap{suffix}">{map}</a>"#),
             format!(r##"href="#page">{skip}</a>"##),
             format!(">{send}</button>"),
+            format!("<span>{favourites}</span>"),
+            format!(r#"lang="{code}" aria-label="{heart}""#),
+            format!(r#"class="saved" role="status" lang="{code}""#),
+            format!(r#"action="/contact{suffix}" method="post""#),
             format!(r#"class="permalink" href="/film{suffix}#photo-"#),
             format!(r#"hreflang="{code}" href="/film{suffix}" aria-current="page""#),
         ] {
@@ -116,6 +132,37 @@ async fn check_variants(app: &axum::Router) {
             assert_eq!(request(app, "GET", "/", &condition).await.code, 200);
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "requires Node, Playwright and its browsers"]
+async fn multilingual_browsers() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    for gallery in ["film", "urban"] {
+        let folder = root.path().join("photos").join(gallery);
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("one.jpg"), JPEG)?;
+    }
+    fs::write(root.path().join("photos/film/two.jpg"), JPEG)?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "film,urban")
+        .set("HOME_PAGE", "covers")
+        .set("MULTILINGUAL", "true")
+        .set("PUBLIC_URL", "https://photos.example");
+    let (cfg, model) = startup_at(&env, root.path()).expect("config");
+    let app = router_with(AppState::new(&cfg, model, 2026)?);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node")
+            .args(["tests/languages.cjs", &url])
+            .status()
+    })
+    .await?;
+    server.abort();
+    assert!(status?.success());
+    Ok(())
 }
 
 #[tokio::test]
