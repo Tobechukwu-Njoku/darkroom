@@ -131,6 +131,7 @@ async fn downloads_use_only_verified_web_copies_in_every_protection_mode() -> io
         }
         let mut env = Env::empty();
         env.set("DOWNLOADS", "true")
+            .set("JXL_OUTPUT", "true")
             .set("GALLERIES", "featured")
             .set("PROTECT_ORIGINALS", mode)
             .set("WATERMARK_POSITION", "center")
@@ -145,6 +146,13 @@ async fn downloads_use_only_verified_web_copies_in_every_protection_mode() -> io
         let id = &library.photos[PATH].id;
         let url = format!("/download/web/featured.photo-{id}");
         get(&app, &url, StatusCode::NOT_FOUND).await;
+        if watermark || mode == "unmarked" {
+            job(&library, PATH, 400, "jxl").run(&library)?;
+            state.refresh(&cfg, content.clone(), 2026)?;
+            let jxl = get(&app, &format!("{URL}?w=400&format=jxl"), StatusCode::OK).await;
+            assert!(jxl.starts_with(&[0xff, 0x0a]));
+            get(&app, &url, StatusCode::NOT_FOUND).await;
+        }
         job(&library, PATH, 400, "webp").run(&library)?;
         state.refresh(&cfg, content.clone(), 2026)?;
         let html = String::from_utf8(get(&app, "/", StatusCode::OK).await.to_vec()).expect("page");
@@ -163,6 +171,10 @@ async fn downloads_use_only_verified_web_copies_in_every_protection_mode() -> io
         )
         .await;
         assert_ne!(copy, original);
+        assert_eq!(
+            get(&app, &format!("{url}?format=jxl"), StatusCode::OK).await,
+            copy
+        );
         if watermark {
             check_mark(&copy, 200);
         } else {

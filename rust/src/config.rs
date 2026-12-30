@@ -185,6 +185,8 @@ pub struct Config {
     pub cache_dir: PathBuf,
     /// Maximum number of low-priority image workers.
     pub encode_concurrency: usize,
+    /// Generate additional lossless JPEG XL display copies.
+    pub jxl_output: bool,
     /// `SITE_NAME`.
     pub site_name: String,
     pub(crate) public_url: PublicUrl,
@@ -300,6 +302,7 @@ impl Config {
             photo_locale: env.process_locale().map(str::to_owned),
             config_dir: resolve_dir(env.get_or_empty("CONFIG_DIR"), app_root, "config"),
             cache_dir: resolve_dir(env.get_or_empty("CACHE_DIR"), app_root, ".cache"),
+            jxl_output: env.exact_true_dialect("JXL_OUTPUT"),
             encode_concurrency: match env.get("ENCODE_CONCURRENCY", "profile") {
                 "profile" => match env.get("RESOURCE_PROFILE", "balanced") {
                     "low-power" => 1,
@@ -593,6 +596,15 @@ mod tests {
             assert!(!url.configured(), "{raw:?}");
             assert_eq!(url.path("gallery"), "/gallery");
         }
+    }
+
+    #[test]
+    fn jxl_output_requires_an_explicit_opt_in() {
+        assert!(!config(&[]).jxl_output);
+        for value in ["", "false", "1", "TRUE", "true ", "false|true"] {
+            assert!(!config(&[("JXL_OUTPUT", value)]).jxl_output);
+        }
+        assert!(config(&[("JXL_OUTPUT", "true")]).jxl_output);
     }
 
     #[test]

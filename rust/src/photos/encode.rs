@@ -28,6 +28,9 @@ struct Job {
 
 impl Job {
     fn missing(&self, library: &Library) -> bool {
+        if self.format == "jxl" && !library.jxl_output {
+            return false;
+        }
         library.photos.get(&self.path).is_some_and(|p| {
             p.source == self.source
                 && (!p.download_slot(&self.path, self.w, self.format)
@@ -81,10 +84,10 @@ impl Job {
             && output == bytes
             && !matches!(library.copies, crate::appearance::Copies::Marked(_))
         {
-            output = if self.format == "webp" {
-                encode_webp(&pixels, 75.)?
-            } else {
-                encode_avif(&pixels, 75.)?
+            output = match self.format {
+                "webp" => encode_webp(&pixels, 75.)?,
+                "avif" => encode_avif(&pixels, 75.)?,
+                _ => output,
             };
         }
         if distinct && output == bytes {
@@ -218,19 +221,18 @@ impl Pipeline {
         // Reconciled photos contain only verified variants. Even a successful
         // worker return can mean the source changed and nothing was published.
         let mut copies = vec![Copies::default(); library.photos.len()];
-        for format in ["webp", "avif"] {
+        for format in ["webp", "avif"]
+            .into_iter()
+            .chain(library.jxl_output.then_some("jxl"))
+        {
             let zoom = (format == "webp").then_some(DETAIL);
             for w in LADDER.into_iter().chain(zoom) {
                 for ((path, photo), count) in library.photos.iter().zip(&mut copies) {
                     if w == DETAIL && !library.needs_display_copy(path) {
                         continue;
                     }
-                    // A selected public photo may fit entirely inside the web
-                    // box. Produce that one WebP even with no normal resizes.
-                    let download = format == "webp"
-                        && library.downloads.web.contains(path)
-                        && photo.web_width() == w;
-                    if !eligible(path, photo, w, download) {
+                    let selected = library.downloads.web.contains(path);
+                    if !eligible(path, photo, w, format, selected) {
                         continue;
                     }
                     let job = Job {
@@ -343,12 +345,25 @@ const MAX_PIXELS: u64 = 100_000_000;
 
 // Bound the snapshot, decoded pixels and working buffers per worker.
 // Marked, protected and compatibility images need copies even at full size.
-fn eligible(path: &str, photo: &Photo, w: u32, download: bool) -> bool {
-    photo.width > 0
+fn eligible(path: &str, photo: &Photo, w: u32, format: &str, selected: bool) -> bool {
+    if photo.width == 0 {
+        return false;
+    }
+    let size = photo.fit(w);
+    // JPEG XL requires both sides to be at least two pixels. Encode the
+    // final original-sized candidate too, but only for photos with a ladder.
+    let full = (photo.width, photo.height);
+    let needed = if format == "jxl" {
+        size.0.min(size.1) >= 2 && (photo.requires_copy(path) || photo.fit(LADDER[0]) != full)
+    } else {
+        photo.requires_copy(path)
+            || size != full
+            || (selected && photo.download_slot(path, w, format))
+    };
+    needed
         && photo.source.size <= 128 * 1024 * 1024
         && u64::from(photo.width) * u64::from(photo.height) <= MAX_PIXELS
         && photo.first_width(w) == w
-        && (download || photo.requires_copy(path) || photo.fit(w) != (photo.width, photo.height))
         && path.rsplit_once('.').is_some_and(|(_, ext)| {
             ["jpg", "jpeg", "png", "webp", "avif", "heic", "heif", "jxl"]
                 .iter()
@@ -432,10 +447,24 @@ fn encode_webp(image: &RgbaImage, quality: f32) -> io::Result<Vec<u8>> {
 }
 
 fn encode(image: &RgbaImage, format: &str) -> io::Result<Vec<u8>> {
-    if format == "webp" {
-        return encode_webp(image, 80.);
+    match format {
+        "webp" => encode_webp(image, 80.),
+        "avif" => encode_avif(image, 80.),
+        "jxl" => encode_jxl(image),
+        _ => Err(io::ErrorKind::InvalidInput.into()),
     }
-    encode_avif(image, 80.)
+}
+
+fn encode_jxl(image: &RgbaImage) -> io::Result<Vec<u8>> {
+    use zune_core::{bit_depth::BitDepth, colorspace::ColorSpace, options::EncoderOptions};
+    let (w, h) = image.dimensions();
+    let options = EncoderOptions::new(w as usize, h as usize, ColorSpace::RGBA, BitDepth::Eight)
+        .set_num_threads(0);
+    let mut bytes = Vec::new();
+    zune_jpegxl::JxlSimpleEncoder::new(image, options)
+        .encode(&mut bytes)
+        .map_err(|_| io::Error::other("JPEG XL encoding failed"))?;
+    Ok(bytes)
 }
 
 fn encode_avif(image: &RgbaImage, quality: f32) -> io::Result<Vec<u8>> {
@@ -460,6 +489,9 @@ mod colour_tests;
 
 #[cfg(test)]
 mod heic_tests;
+
+#[cfg(test)]
+mod jxl_output_tests;
 
 #[cfg(test)]
 mod jxl_tests;

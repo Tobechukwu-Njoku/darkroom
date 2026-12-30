@@ -2355,6 +2355,32 @@ async fn watcher_publishes_only_finished_variants_and_repairs_a_missing_rung() -
 
 #[tokio::test]
 async fn downloads_leave_native_detail_and_avif_intact_across_restarts() -> std::io::Result<()> {
+    check_download_cache(false).await
+}
+
+#[tokio::test]
+async fn downloads_stay_separate_from_jxl_output_across_restarts() -> std::io::Result<()> {
+    check_download_cache(true).await
+}
+
+const FULL_JXL: &str = "799--full.png?w=800&amp;format=jxl";
+
+async fn wait_for_display_copies(app: &axum::Router, jxl: bool) {
+    for format in ["webp", "avif"] {
+        wait_for(
+            app,
+            "/",
+            &format!("799--full.png?w=400&amp;format={format}"),
+        )
+        .await;
+    }
+    if jxl {
+        wait_for(app, "/", "799--full.png?w=400&amp;format=jxl").await;
+        wait_for(app, "/", FULL_JXL).await;
+    }
+}
+
+async fn check_download_cache(jxl: bool) -> std::io::Result<()> {
     let root = tempfile::tempdir()?;
     let dir = root.path().join("photos/featured");
     fs::create_dir_all(&dir)?;
@@ -2364,7 +2390,9 @@ async fn downloads_leave_native_detail_and_avif_intact_across_restarts() -> std:
         .expect("fixture");
     let original = fs::read(&source)?;
     let mut env = Env::empty();
-    env.set("GALLERIES", "featured").set("DOWNLOADS", "true");
+    env.set("GALLERIES", "featured")
+        .set("DOWNLOADS", "true")
+        .set("JXL_OUTPUT", if jxl { "true" } else { "false" });
     let (cfg, model) = startup_at(&env, root.path()).expect("startup");
     fs::create_dir_all(&cfg.config_dir)?;
     let settings = cfg.config_dir.join("downloads.json");
@@ -2373,14 +2401,7 @@ async fn downloads_leave_native_detail_and_avif_intact_across_restarts() -> std:
     let state = AppState::new(&cfg, model.clone(), year)?;
     let app = router_with(state.clone());
     let watch = tokio::spawn(state.clone().watch(cfg.clone())?);
-    for format in ["webp", "avif"] {
-        wait_for(
-            &app,
-            "/",
-            &format!("799--full.png?w=400&amp;format={format}"),
-        )
-        .await;
-    }
+    wait_for_display_copies(&app, jxl).await;
     let baseline = get(&app, "/").await;
     assert!(baseline.text().contains("?original&amp;"));
     fs::write(&settings, r#"[{"gallery":"featured","default":"web"}]"#)?;
@@ -2403,7 +2424,7 @@ async fn downloads_leave_native_detail_and_avif_intact_across_restarts() -> std:
     let files = manifest["featured/799--full.png"]["variants"]
         .as_array()
         .expect("copies");
-    assert_eq!(files.len(), 3);
+    assert_eq!(files.len(), if jxl { 5 } else { 3 });
     let download = files
         .iter()
         .map(|v| v["file"].as_str().expect("file"))
@@ -2421,7 +2442,8 @@ async fn downloads_leave_native_detail_and_avif_intact_across_restarts() -> std:
             baseline.text().matches("?original&amp;").count()
         );
         assert!(page.text().contains("799--full.png?w=400&amp;format=avif"));
-        assert!(!page.text().contains("799--full.png?w=800"));
+        assert_eq!(page.text().contains(FULL_JXL), jxl);
+        assert!(!page.text().contains("799--full.png?w=800&amp;format=webp"));
         assert_eq!(
             get(site, "/images/featured/799--full.png?w=800&format=webp")
                 .await
@@ -2442,7 +2464,10 @@ async fn downloads_leave_native_detail_and_avif_intact_across_restarts() -> std:
     }
     fs::remove_file(source)?;
     state.refresh(&cfg, model, year)?;
-    assert!(!download.exists());
+    for variant in files {
+        let name = variant["file"].as_str().expect("file");
+        assert!(!cfg.cache_dir.join(name).exists(), "{name}");
+    }
     Ok(())
 }
 
