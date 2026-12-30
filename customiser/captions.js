@@ -5,8 +5,8 @@ const captionPhoto = byId('captionPhoto');
 const captionError = byId('captionError');
 const missingText = byId('missingText');
 
-function savedText(name) {
-  return settings.photoText?.find(entry => entry.gallery === activeGallery.id && entry.file === name);
+function savedText(name, gallery = activeGallery) {
+  return settings.photoText?.find(entry => entry.gallery === gallery.id && entry.file === name);
 }
 
 function describeText(container, text) {
@@ -40,7 +40,7 @@ function showMissingText(listed) {
     ...others.map(({ file }, index) => textButton({ name: file }, missingText, index)));
 }
 
-function textButton({ name, src }, list, index) {
+function textButton({ name, file }, list, index) {
   const button = document.createElement('button');
   const saved = savedText(name);
   button.className = saved ? 'editText saved' : 'editText';
@@ -51,8 +51,8 @@ function textButton({ name, src }, list, index) {
     const gallery = activeGallery.id;
     byId('captionTitle').textContent = gallery + ' / ' + name;
     captionError.textContent = '';
-    captionPhoto.hidden = !src;
-    if (src) captionPhoto.src = src;
+    captionPhoto.hidden = !file;
+    if (file) captionPhoto.src = URL.createObjectURL(file);
     const fields = byId('captionFields');
     fields.replaceChildren();
     const draft = { ...saved, gallery, file: name };
@@ -124,6 +124,7 @@ byId('cancelText').onclick = () => captionEditor.close();
 captionEditor.onclose = () => {
   if (captionEditor.open) return;
   byId('applyText').onclick = null;
+  release([captionPhoto]);
   captionPhoto.removeAttribute('src');
   byId('captionFields').replaceChildren();
   byId('captionPreview').replaceChildren();

@@ -2,7 +2,8 @@
 const assert = require('node:assert/strict');
 
 module.exports = async function favourites(browser, base, exif, checkIcon) {
-  const page = await browser.newPage({ viewport: { width: 320, height: 568 }, hasTouch: true });
+  const context = await browser.newContext({ viewport: { width: 320, height: 568 }, hasTouch: true });
+  const page = await context.newPage();
   page.setDefaultTimeout(5000);
   const errors = [], requests = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -12,6 +13,14 @@ module.exports = async function favourites(browser, base, exif, checkIcon) {
   const open = page.locator('#show-favourites');
   const panel = page.locator('#favourites');
   const heart = page.locator('.favourite:visible');
+  const firstThumb = page.locator('.filmstrip a').first();
+  const marked = page.locator('.filmstrip .saved-thumbnail');
+  async function checkFirst(saved) {
+    const label = await page.locator('#tile-1').getAttribute('aria-label');
+    assert.equal(await firstThumb.getAttribute('aria-label'), label + (saved ? ', saved to favourites' : ''));
+    assert.equal(await marked.count(), Number(saved));
+    assert.equal(await firstThumb.evaluate(a => getComputedStyle(a, '::after').content.includes('♥')), saved);
+  }
   const field = name => panel.locator('[name="' + name + '"]');
   const choice = async () => {
     await page.locator('.shot:target picture img').evaluate(img => img.decode());
@@ -32,8 +41,10 @@ module.exports = async function favourites(browser, base, exif, checkIcon) {
     }
     await key('Space');
     assert.equal(await heart.getAttribute('aria-pressed'), 'true');
+    await checkFirst(true);
     await key('Enter');
     assert.equal(await heart.getAttribute('aria-pressed'), 'false');
+    await checkFirst(false);
     await key('+');
     await page.locator('.shot:target.magnified').waitFor();
     const first = await choice();
@@ -48,11 +59,39 @@ module.exports = async function favourites(browser, base, exif, checkIcon) {
     await page.locator('.magnified').waitFor({ state: 'detached' });
     await page.reload();
     await page.locator('.favourite:visible[aria-pressed=true]').waitFor();
+    await checkFirst(true);
+    await page.locator('.shot:target .next').tap();
+    await page.locator('#shot-2 ~ .filmstrip').waitFor();
+    await checkFirst(true);
+    assert.equal(await firstThumb.getAttribute('aria-current'), null);
+    // A second tab can change a non-current, reused thumbnail.
+    const other = await context.newPage();
+    await other.goto(new URL('/urban', base).href);
+    await other.locator('#tile-1 img').evaluate(img => img.decode());
+    await other.evaluate(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+    await other.locator('#tile-1').tap();
+    assert.equal(await other.locator('.filmstrip .saved-thumbnail').textContent(), '1');
+    const saved = await other.evaluate(() => {
+      const value = localStorage.getItem('darkroom.favourites.v1');
+      localStorage.removeItem('darkroom.favourites.v1');
+      return value;
+    });
+    await marked.waitFor({ state: 'detached' });
+    await checkFirst(false);
+    await other.evaluate(value => localStorage.setItem('darkroom.favourites.v1', value), saved);
+    await marked.waitFor();
+    await other.close();
+    await checkFirst(true);
+    const width = await firstThumb.evaluate(a => a.offsetWidth);
+    await firstThumb.tap({ position: { x: width / 2, y: 7 } });
+    await page.locator('#shot-1 ~ .filmstrip .saved-thumbnail[aria-current]').waitFor();
+    assert.equal(await heart.getAttribute('aria-pressed'), 'true');
     await page.locator('.close:visible').click();
 
     await go('/film');
     await page.setViewportSize({ width: 568, height: 280 });
     await page.locator('#tile-1').tap();
+    await checkFirst(false);
     if (exif) await page.locator('.shot:target .exif').waitFor();
     const second = await choice();
     await page.locator('.shot:target .close').tap();
@@ -140,6 +179,7 @@ module.exports = async function favourites(browser, base, exif, checkIcon) {
     await heart.tap();
     assert.equal(await heart.getAttribute('aria-pressed'), 'false');
     assert.match(await page.locator('.shot:target .saved').innerText(), /storage/);
+    await checkFirst(false);
     await page.addInitScript(() => {
       Object.defineProperty(window, 'localStorage', { get() { throw new Error('denied'); } });
     });
@@ -147,6 +187,7 @@ module.exports = async function favourites(browser, base, exif, checkIcon) {
     assert(await open.isHidden());
     await page.locator('#tile-1').tap();
     assert.equal(await heart.count(), 0);
+    await checkFirst(false);
     await page.locator('.shot:target .zoom').tap();
     await page.locator('.shot:target.magnified .zoom').tap();
     await page.locator('.shot:target .next').tap();
@@ -156,6 +197,6 @@ module.exports = async function favourites(browser, base, exif, checkIcon) {
   } catch (cause) {
     throw new Error(browser.browserType().name() + ' favourites ' + errors, { cause });
   } finally {
-    await page.close();
+    await context.close();
   }
 };

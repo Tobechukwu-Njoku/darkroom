@@ -17,6 +17,7 @@
   <script defer src="customiser/profiles.js"></script>
   <script defer src="customiser/folders.js"></script>
   <script defer src="customiser/captions.js"></script>
+  <script defer src="customiser/portfolio.js"></script>
   <script defer src="customiser/organiser.js"></script>
 </head>
 <body>
@@ -38,6 +39,7 @@
     <section class="preview" aria-label="Live preview">
       <div class="toolbar">
         <h2>Live preview</h2>
+        <button id="browse" class="primary" aria-haspopup="dialog" hidden>Browse portfolio</button>
         <div class="devices" role="group" aria-label="Preview size">
           <button id="desktop" aria-pressed="true">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>
@@ -126,6 +128,7 @@
             For custom IDs or if folders aren’t supported, enter a gallery link and choose photos below.</p>
           <p id="folderStatus" role="status"></p>
           <button id="cancelFolder" hidden>Cancel folder import</button>
+          <p>Use <strong>Browse portfolio</strong> above to explore all readable local galleries. Studio previews JPEG, PNG, WebP, AVIF and GIF where supported. Other formats and unreadable files are skipped.</p>
         </div>
         <details id="organiser">
           <summary>Organise galleries</summary>
@@ -151,7 +154,7 @@
             <label class="position" for="layout">Layout
               <select id="layout"><option value="">Site default</option></select>
             </label>
-            <p>Try Desktop and Mobile. The preview estimates the layout using the first three available local photos.</p>
+            <p>Try Desktop and Mobile. The quick preview estimates the layout using the first three available local photos.</p>
             <h3>Photos &amp; cover</h3>
             <p>Choose photos from this gallery. Select a thumbnail for the cover. Photos stay in this tab. Keep the exact filenames on the site.</p>
             <div class="actions">
@@ -185,7 +188,7 @@
       </section>
       <section class="group" id="style" hidden>
         <h2 tabindex="-1">Style your site</h2>
-        <p>Compare Desktop and Mobile as you edit. The preview uses sample galleries and up to three photos.</p>
+        <p>Compare Desktop and Mobile as you edit. The quick preview uses up to three photos. Add local galleries in Galleries to browse the full set.</p>
         <section id="templates" aria-labelledby="templates-title">
           <h3 id="templates-title">Portfolio templates</h3>
           <label class="position" for="template">Preview
@@ -303,6 +306,19 @@
     </section>
   </main>
 
+  <dialog id="fullPreview" aria-label="Local portfolio preview" aria-describedby="previewLimits">
+    <div class="toolbar">
+      <select id="browseGallery" aria-label="Local gallery" autocomplete="off"></select>
+      <div class="devices" role="group" aria-label="Portfolio size">
+        <button id="widePreview">Desktop</button>
+        <button id="phonePreview">Mobile</button>
+      </div>
+      <button id="exitPreview" class="primary" autofocus>Exit preview</button>
+    </div>
+    <p id="previewLimits">Local files only, including unpublished galleries. Layout, colours and marks are estimates. Site content, encoding and protection aren’t checked.</p>
+    <div id="browseStage"></div>
+  </dialog>
+
   <dialog id="captionEditor" aria-labelledby="captionTitle" aria-describedby="captionHelp">
     <h2 id="captionTitle"></h2>
     <p id="captionHelp">All text here is public once installed. Typing checks a field. Uncheck to keep the site’s own text. Check and leave blank to clear that field.</p>
@@ -373,6 +389,21 @@
       .watermark { position: absolute; background: center / 100% 100% no-repeat; pointer-events: none; }
       .strip .frame { container-type: size; display: grid; place-items: center; }
       .strip .exposure { position: relative; width: min(100cqw, 100cqh * var(--r)); aspect-ratio: var(--r); }
+      .browsing button.frame { width: 100%; }
+      .browsing .nav__list { max-height: 18vh; overflow: auto; }
+      .browsing .menu { cursor: pointer; }
+      .browsing .frame { background-color: var(--glass-bg); }
+      .browsing .crop { display: block; container-type: size; aspect-ratio: 1.5; overflow: hidden; border-radius: var(--radius-md); }
+      .browsing .crop .frame { width: max(100%, 100cqh * var(--r)); left: var(--x); top: var(--y); translate: calc(-1 * var(--x)) calc(-1 * var(--y)); }
+      .browsing .crop img { border-radius: 0; aspect-ratio: var(--r); }
+      .unavailable::after { content: 'Photo unavailable'; position: absolute; inset: 0; display: grid; place-items: center; background: var(--bg-2); }
+      .single { height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 8px 16px; }
+      .single .bar { display: flex; gap: 12px; justify-content: center; align-items: center; }
+      .single button { min-height: 44px; padding: 0 8px; }
+      .single .photo-area { container-type: size; display: grid; place-items: center; }
+      .single .frame { width: min(100cqw, 100cqh * var(--r)); aspect-ratio: var(--r); }
+      .single:not(.film) img { border-radius: min(8px, var(--corner-radius, 8px)); }
+      .single figcaption { max-height: 23dvh; overflow: auto; white-space: pre-line; }
     </style>
     <div class="ambient" aria-hidden="true">
       <span class="blob blob--1"></span><span class="blob blob--2"></span><span class="blob blob--3"></span>

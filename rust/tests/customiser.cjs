@@ -1,6 +1,7 @@
 // From the project root, with Playwright and its browsers installed:
 // node rust/tests/customiser.cjs rust/target/debug/darkroom
 // node rust/tests/customiser.cjs --settings-only  (no server binary needed)
+// node rust/tests/customiser.cjs --portfolio-only (local gallery preview)
 // Run in an isolated network. Only the renderer round trip needs loopback.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -578,7 +579,7 @@ async function checkFolders(page, load) {
     await drop(101);
     assert.deepEqual(await buttons.allTextContents(), ['film', 'manual', 'featured', 'Wildlife']);
     assert.deepEqual(await names(), Array.from({ length: 101 }, (_, i) => i + '.png'));
-    assert.equal(await live(), 101);
+    assert.equal(await live(), 3);
     assert.deepEqual(JSON.parse(await download(page, null)), expected);
     await page.locator('#earlier').press('Enter');
     expected.galleries.splice(2, 0, { id: 'Wildlife' });
@@ -591,6 +592,210 @@ async function checkFolders(page, load) {
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+}
+
+async function checkPortfolio(page, load) {
+  const quick = await load();
+  const press = id => page.locator('#' + id).press('Enter');
+  const full = page.frameLocator('#browseStage iframe');
+  const open = async () => {
+    await press('browse');
+    await full.locator('.cover').first().waitFor();
+  };
+  const live = () => page.evaluate(() => window.localURLs.size);
+  const choose = id => page.locator('#browseGallery').selectOption(id);
+  const background = () => full.locator('body').evaluate(body => getComputedStyle(body).backgroundColor);
+  const original = async (selector, width) => {
+    const image = full.locator(selector);
+    await image.waitFor();
+    await image.evaluate(img => img.decode());
+    assert.equal(await image.evaluate(img => img.naturalWidth), width);
+  };
+  const folder = async (replace = false) => {
+    // Feed the picker handler a synthetic directory listing. This also
+    // exercises engines without native directory automation.
+    await page.evaluate(replace => {
+      const files = [];
+      function add(folder, name, width) {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = 240;
+        const context = canvas.getContext('2d');
+        context.fillStyle = folder === 'featured' ? 'blue' : name === '4.png' ? 'red' : 'gray';
+        context.fillRect(0, 0, width, 240);
+        const bytes = width ? Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), c => c.charCodeAt(0)) : 'bad';
+        const file = new File([bytes], name, { type: 'image/png' });
+        Object.defineProperty(file, 'webkitRelativePath', { value: 'Photos/' + folder + '/' + name });
+        files.push(file);
+      }
+      add('featured', '1.png', replace ? 640 : 460);
+      add('featured', 'broken.png', 0);
+      add('featured', 'source.HEIC', 0);
+      add('broken', 'bad.png', 0);
+      add('featured/nested', 'hidden.png', 650);
+      if (!replace) for (let i = 1; i <= 32; i++) add('film', i + '.png', 300 + i);
+      Object.defineProperty(folderPicker, 'files', { configurable: true, value: files });
+      folderPicker.onchange();
+      delete folderPicker.files;
+    }, replace);
+    await page.locator('#cancelFolder').waitFor({ state: 'hidden' });
+    assert.match(await page.locator('#folderStatus').textContent(), /damaged or unsupported.*HEIC/);
+  };
+  await page.evaluate(() => {
+    window.localURLs = new Set();
+    const { createObjectURL, revokeObjectURL } = URL;
+    URL.createObjectURL = file => {
+      const url = createObjectURL(file.name === window.unavailableName && file instanceof File ? new Blob(['bad']) : file);
+      if (file instanceof File) window.localURLs.add(url);
+      return url;
+    };
+    URL.revokeObjectURL = url => {
+      window.localURLs.delete(url);
+      revokeObjectURL(url);
+    };
+  });
+  assert.ok(await page.locator('#browse').isHidden());
+  await page.locator('#siteName').fill('Winter');
+  await page.locator('#siteSlogan').fill('Local work');
+  await importSettings(page, {
+    ...protectedFile, typography: 'gallery', theme: 'ocean', gallerySpacing: 21, useGalleryOrder: true,
+    galleries: [{ id: 'film', photoOrder: ['missing.png', '4.png'], focalPoints: { '4.png': [25, 75] } }],
+  });
+  await page.getByText(/Imported appearance/).waitFor();
+  await step(page, 'galleries');
+  await folder();
+  assert.equal(await live(), 3);
+  assert.equal(await quick.locator('.frame img').count(), 3);
+  await page.locator('#layout').selectOption('urban');
+  await page.locator('#covers .cover').nth(1).press('Enter');
+  await page.locator('#covers .editText').last().press('Enter');
+  assert.equal(await page.locator('#captionPhoto').evaluate(async img => {
+    await img.decode();
+    return img.naturalWidth;
+  }), 332);
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill('<b>Last</b>');
+  await page.getByRole('textbox', { name: 'Description', exact: true }).fill('Winter light');
+  await page.getByRole('textbox', { name: /Alt text/ }).fill('Snow on a roof');
+  await press('applyText');
+  const before = await download(page, null, 'downloadBundle');
+  await open();
+  assert.deepEqual(await full.locator('.cover > span:last-child').allTextContents(), ['film', 'featured']);
+  await original('.cover:first-child img[src^="blob:"]', 304);
+  assert.equal(await full.locator('.crop').first().evaluate(node => node.style.getPropertyValue('--x')), '25%');
+  assert.equal(await full.locator('.brand__name').textContent(), 'Winter');
+  assert.equal(await full.locator('.brand__slogan').textContent(), 'Local work');
+  await full.locator('.cover').first().press('Enter');
+  assert.equal(await full.locator('.urban .ph').count(), 32);
+  assert.equal(await background(), 'rgb(5, 17, 29)');
+  assert.equal(await full.locator('.urban').evaluate(node => getComputedStyle(node).gap), '21px');
+  await original('.urban .ph:first-child img[src^="blob:"] >> nth=0', 304);
+  assert.ok(await live() <= 11);
+  const last = full.locator('.urban .frame').last();
+  assert.equal(await last.locator('img').getAttribute('src'), null);
+  await last.scrollIntoViewIfNeeded();
+  await last.locator('.watermark:not([hidden])').waitFor();
+  await last.press('Enter');
+  await original('.single img[src^="blob:"]', 332);
+  assert.equal(await full.locator('.single img').getAttribute('alt'), 'Snow on a roof');
+  assert.equal(await full.locator('.single figcaption').textContent(), '<b>Last</b>\nWinter light');
+  assert.equal(await full.locator('.single b').count(), 0);
+  assert.equal(await live(), 4);
+  await page.keyboard.press('ArrowRight');
+  await original('.single img[src^="blob:"]', 304);
+  await full.getByRole('button', { name: 'Previous' }).click();
+  await original('.single img[src^="blob:"]', 332);
+  // A decoded original can still collapse to zero inside a short viewport.
+  for (const [width, height, device] of [
+    [1440, 450, 'widePreview'], [1280, 360, 'widePreview'], [667, 320, 'phonePreview'],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await press(device);
+    const bounds = await full.locator('.single').evaluate(async figure => {
+      const image = figure.querySelector('img');
+      await image.decode();
+      const { width, height, bottom } = image.getBoundingClientRect();
+      const caption = figure.querySelector('figcaption').getBoundingClientRect();
+      return { width, height, bottom, captionTop: caption.top, captionHeight: caption.height, viewport: innerHeight };
+    });
+    assert.ok(bounds.viewport < height && bounds.width > 0 && bounds.height > 0 &&
+      bounds.captionHeight > 0 && bounds.bottom <= bounds.captionTop + 1, JSON.stringify(bounds));
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await full.locator('.single button').first().press('Escape');
+  assert.ok(await last.evaluate(node => node === node.ownerDocument.activeElement));
+  await press('phonePreview');
+  await page.evaluate(() => { window.unavailableName = '1.png'; });
+  await choose('featured');
+  await full.locator('.featured .unavailable').waitFor();
+  await page.evaluate(() => { delete window.unavailableName; });
+  await choose('');
+  await choose('featured');
+  await original('.featured img[src^="blob:"]', 460);
+  assert.equal(await background(), 'rgb(5, 17, 29)');
+  assert.equal(await full.locator('body').evaluate(node => node.ownerDocument.defaultView.innerWidth), 390);
+  assert.equal(await full.locator('figcaption').count(), 0);
+  await full.locator('.frame').tap();
+  await original('.single img[src^="blob:"]', 460);
+  await press('exitPreview');
+  assert.equal(await page.locator('#browseStage iframe').count(), 0);
+  assert.equal(await live(), 3);
+  assert.equal(await page.locator('#editing').textContent(), 'Editing film');
+  assert.equal(await download(page, null, 'downloadBundle'), before);
+  await step(page, 'style');
+  await page.locator('input[value=auto]').press('Space');
+  await open();
+  assert.equal(await background(), 'rgb(6, 6, 8)');
+  await choose('film');
+  assert.equal(await background(), 'rgb(24, 8, 8)');
+  await choose('featured');
+  assert.equal(await background(), 'rgb(8, 8, 24)');
+  await full.locator('.frame').press('Enter');
+  assert.equal(await background(), 'rgb(8, 8, 24)');
+  await choose('film');
+  assert.equal(await background(), 'rgb(24, 8, 8)');
+  await choose('');
+  assert.equal(await background(), 'rgb(6, 6, 8)');
+  await press('exitPreview');
+  await step(page, 'galleries');
+  await page.setViewportSize({ width: 320, height: 740 });
+  await open();
+  await press('phonePreview');
+  assert.ok(await page.locator('#fullPreview').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await full.locator('.cover').first().press('Escape');
+  assert.equal(await page.locator('#browse:focus').count(), 1);
+  await folder(true);
+  await open();
+  assert.equal(await full.locator('.cover').count(), 1);
+  await original('.cover img[src^="blob:"]', 640);
+  await page.locator('#exitPreview').tap();
+  await page.locator('#fullPreview').waitFor({ state: 'hidden' });
+  assert.equal(await live(), 1);
+  await step(page, 'identity');
+  await page.locator('#profiles summary').press('Enter');
+  await page.locator('#profileName').fill('Winter');
+  await press('saveProfile');
+  await open();
+  // Release an old decode after the settings replacement has closed the modal.
+  await page.evaluate(() => {
+    const view = document.querySelector('#browseStage iframe').contentWindow;
+    const gate = new Promise(resolve => { window.resumePhoto = resolve; });
+    view.HTMLImageElement.prototype.decode = function () {
+      window.pendingPhoto = gate;
+      return gate;
+    };
+  });
+  await choose('featured');
+  await page.waitForFunction(() => Boolean(window.pendingPhoto));
+  page.once('dialog', dialog => dialog.accept());
+  await page.evaluate(() => switchProfile('Winter'));
+  await page.evaluate(() => { window.resumePhoto(); return window.pendingPhoto; });
+  assert.equal(await page.locator('#browseStage iframe, #browseGallery option').count(), 0);
+  assert.ok(await page.locator('#browse').isHidden());
+  assert.equal(await live(), 0);
+  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await Promise.all([page.waitForEvent('download'), press('backupProfiles')]);
+  await press('confirmBackup');
 }
 
 async function checkFolderEdits(page, load) {
@@ -1555,6 +1760,15 @@ async function check(browser, screenshots) {
     await page.frameLocator('iframe').locator('.book img').first().waitFor();
     return page.frames()[1];
   };
+  await checkPortfolio(page, load);
+  if (process.argv[2] === '--portfolio-only') {
+    await checkImportedPoints(page, load);
+    await checkFolders(page, load);
+    await checkFolderEdits(page, load);
+    assert.deepEqual(errors, []);
+    await page.close();
+    return;
+  }
   const preview = await load();
   const initial = await inspect(preview);
   assert.equal(initial.radius, '18px');

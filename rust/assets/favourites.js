@@ -54,6 +54,7 @@
       heart.hidden = false;
       heart.setAttribute('aria-pressed', items.some(item => item.key === heart.dataset.key));
     }
+    document.dispatchEvent(new Event('favouriteschange'));
   }
 
   function save(next) {

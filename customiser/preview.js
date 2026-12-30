@@ -102,13 +102,13 @@ function revealWatermark() {
 
 // Match gallery_cover, then sample the same cell centres as photos/webp.rs.
 // Browser decoding and scaling approximate the server's small WebP.
-function previewCover() {
-  const chosen = photos.find(photo => photo.name === activeGallery?.cover && photo.name);
-  const named = photos.find(photo => /^cover\.[^.]+$/i.test(photo.name));
+function previewCover(gallery = activeGallery, selection = photos) {
+  const chosen = selection.find(photo => photo.name === gallery?.cover && photo.name);
+  const named = selection.find(photo => /^cover\.[^.]+$/i.test(photo.name));
   if (chosen || named) return chosen ?? named;
-  let cover = photos[0];
+  let cover = selection[0];
   let best = Infinity;
-  for (const image of photos) {
+  for (const image of selection) {
     const ratio = image.ratio;
     const crop = Math.max(ratio / 1.5, 1.5 / ratio);
     if (ratio > 1 && crop < best) {
@@ -160,23 +160,27 @@ function shades(tint) {
 const sunset = shades([255, 110, 0]);
 let automatic = sunset;
 
-function updatePalette() {
-  if (photos === samples) automatic = sunset;
-  else {
-    try { automatic = coverPalette(previewCover().image); }
-    catch { automatic = themes.auto; }
-  }
+function localPalette(cover) {
+  if (!cover) return themes.auto;
+  try { return coverPalette(cover.image); }
+  catch { return themes.auto; }
 }
 
-function previewLayout() {
-  if (!activeGallery) return selectedFolders()[0] ?? 'featured';
-  if (previewTemplate() && settings.galleries?.includes(activeGallery) && acceptsLayout(activeGallery)) {
+function updatePalette() {
+  automatic = photos === samples ? sunset : localPalette(previewCover());
+}
+
+function previewLayout(gallery = activeGallery) {
+  if (!gallery) return selectedFolders()[0] ?? 'featured';
+  if (previewTemplate() && settings.galleries?.includes(gallery) && acceptsLayout(gallery)) {
     return previewTemplate().layout;
   }
-  return activeGallery.layout ?? (layouts.includes(activeGallery.id) ? activeGallery.id : 'featured');
+  return gallery.layout ?? (layouts.includes(gallery.id) ? gallery.id : 'featured');
 }
 
 function showImages() {
+  closePortfolio();
+  byId('browse').hidden = !previews.size;
   if (!preview) return;
   const visible = showCovers();
   const layout = previewLayout();
@@ -199,35 +203,15 @@ function showImages() {
   preview.querySelector('.intro__title').textContent = names[index];
   preview.querySelector('.intro__index').textContent = number(index + 1) + ' / ' + number(names.length);
   preview.querySelector('.intro__tagline').hidden = Boolean(activeGallery || selected.length);
-  const mark = preview.querySelector('.brand__logo');
-  mark.hidden = !logo && !byId('sampleLogo').checked;
-  if (mark.hidden) mark.removeAttribute('src');
-  else mark.src = logo?.src ?? 'assets/icon.png';
-
   const book = preview.querySelector('#tiles');
+  release(book.querySelectorAll('img'));
   book.className = layout === 'film' ? 'roll' : 'book ' + layout;
   book.replaceChildren();
-  const tiles = visible.map(({ src, ratio, alt, name }) => {
-    const text = name && activeGallery && savedText(name);
-    const tile = preview.createElement('figure');
-    tile.className = 'ph';
-    tile.style.setProperty('--r', ratio);
-    const container = preview.createElement('div');
-    container.className = 'frame';
-    const img = preview.createElement('img');
-    img.alt = text?.alt || text?.description || text?.caption || alt;
+  const tiles = visible.map(photo => {
+    const tile = previewTile(preview, photo, activeGallery);
+    const img = tile.querySelector('img');
     img.onload = () => placeWatermark(img);
-    img.src = src;
-    const layer = preview.createElement('span');
-    layer.className = 'watermark';
-    layer.hidden = true;
-    container.append(img, layer);
-    tile.append(container);
-    if (text?.caption) {
-      const caption = preview.createElement('figcaption');
-      caption.textContent = text.caption;
-      tile.append(caption);
-    }
+    img.src = photo.file ? URL.createObjectURL(photo.file) : photo.src;
     return tile;
   });
 
@@ -235,22 +219,45 @@ function showImages() {
   render();
 }
 
-// Try the possible groupings of our one to three photos using book.rs's
-// aspect ratio targets. The site can also consider later photos and captions.
+function previewTile(doc, photo, gallery, open) {
+  const text = photo.name && gallery && savedText(photo.name, gallery);
+  const tile = doc.createElement('figure');
+  tile.className = 'ph';
+  tile.style.setProperty('--r', photo.ratio);
+  const container = doc.createElement(open ? 'button' : 'div');
+  container.className = 'frame';
+  if (open) container.onclick = open;
+  const img = doc.createElement('img');
+  img.alt = text?.alt || text?.description || text?.caption || (open && photo.name) || photo.alt;
+  const layer = doc.createElement('span');
+  layer.className = 'watermark';
+  layer.hidden = true;
+  container.append(img, layer);
+  tile.append(container);
+  if (text?.caption) {
+    const caption = doc.createElement('figcaption');
+    caption.textContent = text.caption;
+    tile.append(caption);
+  }
+  return tile;
+}
+
+// Approximate book.rs's aspect ratio targets with bounded row choices.
 function arrange(book, tiles, layout, ratios) {
+  const doc = book.ownerDocument;
   if (layout === 'film') {
-    book.style.setProperty('--desk', 2);
-    book.style.setProperty('--tab', 2);
-    const strip = preview.createElement('div');
+    book.style.setProperty('--desk', tiles.length > 3 ? 4 : 2);
+    book.style.setProperty('--tab', tiles.length > 3 ? 3 : 2);
+    const strip = doc.createElement('div');
     strip.className = 'strip';
     for (const [index, tile] of tiles.entries()) {
-      const number = preview.createElement('span');
+      const number = doc.createElement('span');
       number.className = 'num';
-      number.textContent = '0' + (index + 1);
+      number.textContent = String(index + 1).padStart(2, '0');
       tile.append(number);
       // Base the mark on the contained image, excluding the film border.
       const holder = tile.querySelector('.frame');
-      const print = preview.createElement('div');
+      const print = doc.createElement('div');
       print.className = 'exposure';
       print.append(...holder.children);
       holder.append(print);
@@ -261,37 +268,39 @@ function arrange(book, tiles, layout, ratios) {
   }
   const sum = row => row.reduce((total, r) => total + r, 0);
   const target = { featured: 2.6, fauna: 3.55, people: 1.9, landscape: 1.6, urban: 2.2 }[layout];
-  function plan(start) {
-    if (start === ratios.length) return { cost: 0, rows: [] };
+  const plan = [];
+  plan[ratios.length] = { cost: 0 };
+  for (let start = ratios.length - 1; start >= 0; start--) {
     let best = { cost: Infinity };
-    for (let end = start + 1; end <= ratios.length; end++) {
+    for (let end = start + 1; end <= Math.min(start + 4, ratios.length); end++) {
       const row = ratios.slice(start, end);
       const single = (layout === 'featured' && start === 0) || row.some(r => r >= 2.65);
       if (single && row.length > 1) continue;
       if (row.length > 2 && ['urban', 'people'].includes(layout)) continue;
       if (layout === 'landscape' && row.length > 1 && row.some(r => r >= 1.1)) continue;
       if (row.some(r => r < (layout === 'people' ? .26 : .18) * sum(row))) continue;
-      const rest = plan(end);
-      const cost = rest.cost + (single ? 0 : (sum(row) - target) ** 2);
-      if (cost < best.cost) best = { cost, rows: [row, ...rest.rows] };
+      const cost = plan[end].cost + (single ? 0 : (sum(row) - target) ** 2);
+      if (cost < best.cost) best = { cost, row };
     }
-    return best;
+    plan[start] = best;
   }
-  const { cost, rows } = plan(0);
   const [a, b, c] = ratios;
   const right = 1 / (1 / b + 1 / c);
   const share = a / (a + right);
-  const stack = (layout === 'featured' || (layout === 'urban' && (a + right - 1.75) ** 2 < cost)) &&
+  const stack = ratios.length === 3 &&
+    (layout === 'featured' || (layout === 'urban' && (a + right - 1.75) ** 2 < plan[0].cost)) &&
     share >= .37 && share <= .68 && right / b >= .29 && right / c >= .29 && ratios.every(r => r < 2.65);
   const edge = { landscape: 132, fauna: 160, people: 116 }[layout] ?? 120;
-  for (const row of stack ? [ratios] : rows) {
-    const line = preview.createElement('div');
+  let index = 0;
+  while (index < ratios.length) {
+    const row = stack ? ratios : plan[index].row;
+    const line = doc.createElement('div');
     line.className = stack ? 'line stack' : 'line';
     const width = stack ? a + right : sum(row);
     line.style.setProperty('--limit', Math.min(edge, (layout === 'landscape' ? 86 : 82) * width) + 'svh');
     if (stack) line.style.setProperty('--left', 'calc(' + 100 * share + '% - var(--gap) * ' + (1 - right) * share + ')');
     for (const ratio of row) {
-      const tile = tiles.shift();
+      const tile = tiles[index++];
       const part = ratio / width;
       if (!stack) tile.style.setProperty('--column', 'calc(' + 100 * part + '% - var(--gap) * ' + (row.length - 1) * part + ')');
       line.append(tile);
@@ -302,17 +311,21 @@ function arrange(book, tiles, layout, ratios) {
 
 function render() {
   if (!preview) return;
-  const root = preview.documentElement.style;
-  const style = { ...settings, ...previewTemplate()?.style };
-  const [heading, body] = presets[style.typography ?? 'modern'];
-  const auto = style.theme === 'auto';
-  const [bg, glass, accent] = auto ? automatic : themes[style.theme ?? 'classic'];
-  const tinted = Boolean(style.theme && style.theme !== 'classic');
-  byId('autoHelp').hidden = !auto;
+  byId('autoHelp').hidden = (previewTemplate()?.style.theme ?? settings.theme) !== 'auto';
   const swatch = document.querySelector('.auto span').style;
   swatch.setProperty('--bg', automatic[0]);
   swatch.setProperty('--glass', automatic[1]);
   swatch.setProperty('--accent', automatic[2]);
+  stylePreview(preview, previewLayout(), () => automatic);
+  preview.querySelectorAll('.frame img').forEach(placeWatermark);
+}
+
+function stylePreview(doc, layout, palette) {
+  const root = doc.documentElement.style;
+  const style = { ...settings, ...previewTemplate()?.style };
+  const [heading, body] = presets[style.typography ?? 'modern'];
+  const [bg, glass, accent] = style.theme === 'auto' ? palette() : themes[style.theme ?? 'classic'];
+  const tinted = Boolean(style.theme && style.theme !== 'classic');
   const weight = family => {
     if (['Inter', 'Manrope', 'Source Sans 3', 'Nunito Sans'].includes(family)) return 200;
     if (family === 'DM Sans') return 100;
@@ -339,19 +352,22 @@ function render() {
     const property = '--' + key.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
     root.setProperty(property, style[key] === undefined ? '' : style[key] + 'px');
   }
-  const gap = { fauna: 8, people: 18 }[previewLayout()] ?? 12;
-  preview.querySelector('#tiles').style.setProperty('--gap', (style.gallerySpacing ?? gap) + 'px');
+  const gap = { fauna: 8, people: 18 }[layout] ?? 12;
+  doc.querySelector('#tiles').style.setProperty('--gap', (style.gallerySpacing ?? gap) + 'px');
+  const mark = doc.querySelector('.brand__logo');
+  mark.hidden = !logo && !byId('sampleLogo').checked;
+  if (mark.hidden) mark.removeAttribute('src');
+  else mark.src = logo?.src ?? 'assets/icon.png';
   const trial = !byId('style').hidden && byId('name').value.trim();
-  preview.querySelector('.brand__name').textContent = trial || byId('siteName').value.trim() || 'Alex Rowan';
-  const slogan = preview.querySelector('.brand__slogan');
+  doc.querySelector('.brand__name').textContent = trial || byId('siteName').value.trim() || 'Alex Rowan';
+  const slogan = doc.querySelector('.brand__slogan');
   slogan.textContent = byId('siteSlogan').value.trim();
   slogan.hidden = !slogan.textContent;
-  preview.querySelectorAll('.frame img').forEach(placeWatermark);
 }
 
 function release(images) {
   for (const image of images) {
-    if (image?.src.startsWith('blob:')) URL.revokeObjectURL(image.src);
+    if (image?.src?.startsWith('blob:')) URL.revokeObjectURL(image.src);
   }
 }
 
@@ -465,7 +481,8 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
         if (attempt !== revision[id]) return;
         if (pngOnly && image.naturalWidth * image.naturalHeight > 4194304) throw new Error();
         if (!pngOnly) {
-          loaded[loaded.length - 1] = { ...localPhoto(file, image, organising && 200), src: image.src };
+          loaded[loaded.length - 1] = localPhoto(file, image, organising && 200);
+          release([image]);
         }
       }
       if (isWatermark) {
@@ -477,11 +494,10 @@ for (const [button, id] of [['photos', 'pictures'], ['logo', 'mark'], ['chooseWa
         logo = loaded[0];
         byId('sampleLogo').parentElement.hidden = true;
       } else {
-        release(photos);
         photos = loaded.splice(0);
         if (organising) previews.set(organising.id, {
           folder: previews.get(organising.id)?.folder,
-          photos: photos.map(({ src, ...photo }) => photo),
+          photos,
         });
         updatePalette();
       }

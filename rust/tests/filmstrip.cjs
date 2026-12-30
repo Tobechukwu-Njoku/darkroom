@@ -71,7 +71,8 @@ module.exports = async function filmstrip(browser, base) {
     assert(added.every(url => new URL(url, base).searchParams.get('w') === '400'));
     assert(await strip.locator('canvas, img').evaluateAll(thumbs =>
       thumbs.every(thumb => getComputedStyle(thumb).objectFit === 'contain')));
-    const red = await strip.locator('[aria-current] canvas').evaluate(c =>
+    await shot.locator('.favourite').tap();
+    const red = await strip.locator('.saved-thumbnail[aria-current] canvas').evaluate(c =>
       Array.from(c.getContext('2d').getImageData(c.width / 2, c.height / 2, 1, 1).data));
     assert(red[0] > 180 && red[1] < 60 && red[2] < 60, 'Missing thumbnail watermark');
     await toggle.tap();
