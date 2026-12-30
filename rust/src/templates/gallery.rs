@@ -300,11 +300,21 @@ impl<'a> Photo<'a> {
             .map(|bytes| format!("{} {} {bytes}", self.data["w"], self.data["h"]));
         let detail = sources.first().map(|first| {
             let url = text(first, "detail");
-            if sources.len() == 1 || url == text(&sources[1], "detail") {
+            if sources.iter().all(|s| text(s, "detail") == url) {
                 format!("--detail:url(\"{url}\")")
             } else {
-                let webp = text(&sources[1], "detail");
-                format!("--detail:image-set(url(\"{url}\") type(\"image/avif\"),url(\"{webp}\") type(\"image/webp\"))")
+                let choices = sources
+                    .iter()
+                    .map(|s| {
+                        format!(
+                            "url(\"{}\") type(\"{}\")",
+                            text(s, "detail"),
+                            text(s, "type")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("--detail:image-set({choices})")
             }
         });
         html! {

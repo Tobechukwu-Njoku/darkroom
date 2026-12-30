@@ -121,6 +121,7 @@ fn mime(path: &str) -> &'static str {
         "avif" => "image/avif",
         "heic" => "image/heic",
         "heif" => "image/heif",
+        "jxl" => "image/jxl",
         _ => "image/jpeg",
     }
 }
@@ -144,6 +145,9 @@ impl Library {
         // A direct link can arrive before the debounce timer fires. Never
         // serve stale derivatives or return 304 for the previous occupant.
         let published = self.photos.get(path).filter(|photo| photo.source == stamp);
+        if published.is_none() {
+            super::jxl::check_extension(&file, stamp.size, path).ok()?;
+        }
         Some((file, stamp, published))
     }
 
@@ -181,7 +185,9 @@ impl Library {
         // The unadorned URL and ?original keep their existing semantics.
         // A generated compatibility URL must never degrade to source bytes,
         // even if the requested file disappears after rendering.
-        let display = super::needs_webp(path) && !original && (format.is_some() || hash.is_some());
+        let display = !original
+            && ((super::needs_webp(path) && (format.is_some() || hash.is_some()))
+                || (format.as_deref() == Some("jxl") && hash.is_some()));
         let detail = display && w == DETAIL && format.as_deref() == Some("webp");
         // In protected mode even an explicit original (including zoom),
         // unknown format or out-of-range width can only select a current
@@ -198,7 +204,8 @@ impl Library {
                 && (v.w != DETAIL || detail)
                 && (v.w >= w
                     || (Some(v.w) == equivalent && hash.as_ref().is_none_or(|h| h == &v.hash)))
-                && format.as_ref().is_none_or(|f| f == &v.format)
+                // Untyped links and thumbnails must work without JPEG XL.
+                && format.as_ref().map_or(v.format != "jxl", |f| f == &v.format)
         });
         let prefer_copy = display || self.protected() || (!original && self.copies.id().is_some());
         let backup = variants

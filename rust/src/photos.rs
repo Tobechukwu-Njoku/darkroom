@@ -10,6 +10,7 @@ mod galleries;
 pub(crate) use galleries::discover_galleries;
 mod heif;
 mod inspection;
+mod jxl;
 mod manifest;
 mod metadata;
 mod model;
@@ -74,12 +75,14 @@ fn parse_process_locale(raw: &str) -> Option<Locale> {
     Some(locale)
 }
 
-const IMAGE_EXTENSIONS: [&str; 8] = ["jpg", "jpeg", "png", "webp", "avif", "heic", "heif", "gif"];
+const IMAGE_EXTENSIONS: [&str; 9] = [
+    "jpg", "jpeg", "png", "webp", "avif", "heic", "heif", "jxl", "gif",
+];
 
 // Inputs that must never be used as a browser fallback. Keep this policy
 // independent of whether the owner allows direct access to the source.
 fn needs_webp(path: &str) -> bool {
-    heif::Codec::for_path(path).is_some()
+    heif::Codec::for_path(path).is_some() || jxl::matches(path)
 }
 
 /// Where the photos for a gallery come from. A test supplies a fixed list; the server reads a
@@ -245,7 +248,8 @@ mod tests {
     #[test]
     fn only_image_files_count() {
         for name in [
-            "a.jpg", "a.JPEG", "a.png", "a.webp", "a.avif", "a.HEIC", "a.heif", "a.gif", "a.b.Png",
+            "a.jpg", "a.JPEG", "a.png", "a.webp", "a.avif", "a.HEIC", "a.heif", "a.JXL", "a.gif",
+            "a.b.Png",
         ] {
             assert!(is_image(name), "{name}");
         }

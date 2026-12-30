@@ -152,8 +152,8 @@ pub(crate) fn quality_report(
 // documents, Lightroom sidecars, album descriptions or other non-photo files.
 fn photo_extension(name: &str) -> bool {
     const OTHER: &[&str] = &[
-        "tif", "tiff", "bmp", "jxl", "jp2", "jpe", "jfif", "psd", "psb", "raw", "dng", "arw",
-        "cr2", "cr3", "crw", "nef", "nrw", "raf", "orf", "rw2", "pef", "srw", "x3f",
+        "tif", "tiff", "bmp", "jp2", "jpe", "jfif", "psd", "psb", "raw", "dng", "arw", "cr2",
+        "cr3", "crw", "nef", "nrw", "raf", "orf", "rw2", "pef", "srw", "x3f",
     ];
     name.rsplit_once('.')
         .is_some_and(|(_, ext)| OTHER.contains(&ext.to_ascii_lowercase().as_str()))
@@ -188,20 +188,31 @@ fn inspect(
     Ok(dimensions)
 }
 
+fn decode_problem(kind: io::ErrorKind) -> Problem {
+    match kind {
+        io::ErrorKind::FileTooLarge => Problem::Limit,
+        io::ErrorKind::Unsupported => Problem::Unsupported,
+        _ => Problem::Unreadable,
+    }
+}
+
 fn verify(file: &File, name: &str, bytes: &[u8]) -> Result<(u32, u32), Problem> {
+    if super::jxl::signature(bytes) {
+        if !super::jxl::matches(name) {
+            return Err(Problem::Unsupported);
+        }
+        return super::jxl::decode(bytes, None, 256 * 1024 * 1024)
+            .map(|image| image.dimensions())
+            .map_err(|error| decode_problem(error.kind()));
+    }
     if bytes.get(4..8) == Some(b"ftyp") {
         let codec = super::heif::Codec::for_path(name).ok_or(Problem::Unsupported)?;
         let dimensions = metadata::dimensions(Cursor::new(bytes))
             .ok()
             .flatten()
             .ok_or(Problem::Unreadable)?;
-        super::heif::decode(codec, bytes, dimensions, MAX_PIXELS, 256 * 1024 * 1024).map_err(
-            |error| match error.kind() {
-                io::ErrorKind::FileTooLarge => Problem::Limit,
-                io::ErrorKind::Unsupported => Problem::Unsupported,
-                _ => Problem::Unreadable,
-            },
-        )?;
+        super::heif::decode(codec, bytes, dimensions, MAX_PIXELS, 256 * 1024 * 1024)
+            .map_err(|error| decode_problem(error.kind()))?;
         return Ok((dimensions.0, dimensions.1));
     }
     let format = image::guess_format(bytes).map_err(|_| Problem::Unreadable)?;

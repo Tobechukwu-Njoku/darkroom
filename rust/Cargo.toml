@@ -19,11 +19,20 @@ fast_image_resize = { version = "6", features = ["image"] }
 webpx = { version = "0.4.1", default-features = false, features = ["encode", "std"] }
 # Keep the encoders serial inside each background worker.
 ravif = { version = "0.13", default-features = false }
+zune-core = "0.5.6"
+zune-jpegxl = { version = "0.5.5", default-features = false, features = ["std"] }
 heifer = { version = "1.12.1", default-features = false, features = ["avif", "heic"] }
 # Inspect the same decoder's frame headers and associated colour properties.
 heifer-av1-dec = "1.11"
 heifer-hevc-dec = "1.12"
 heifer-isobmff = "1.11"
+jxl-oxide = { version = "0.12.6", default-features = false, features = ["moxcms"] }
+# Check dimensions and frame extent before allocating decoder buffers.
+jxl-bitstream = "1.1"
+jxl-color = "0.11"
+jxl-frame = "0.13"
+jxl-grid = "0.6"
+jxl-oxide-common = "1"
 rgb = "0.8"
 rayon = "1"
 image-webp = "0.2.5"
