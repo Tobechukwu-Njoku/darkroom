@@ -1230,8 +1230,9 @@ stay visible.
 With JavaScript enabled, opening a photo in a gallery of two or more
 shows up to seven thumbnails below the controls. This also works with
 shared links and **Resume photo**. The white border marks the current
-photo. Swipe along the strip on a narrow screen and tap a thumbnail to
-jump to that photo.
+photo. A small heart marks photos saved to your favourites in this browser.
+Swipe along the strip on a narrow screen and tap anywhere on a thumbnail,
+including the heart, to jump to that photo.
 
 Choose **Hide thumbnails** to collapse the strip. It stays hidden as you
 browse, even if you close and reopen the viewer on the same page. Choose
