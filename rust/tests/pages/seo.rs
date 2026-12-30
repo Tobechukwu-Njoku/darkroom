@@ -65,7 +65,7 @@ async fn origin_changes_rebuild_the_snapshot_and_ignore_headers() -> std::io::Re
     ] {
         assert!(home.text().contains(fragment), "{fragment}");
     }
-    assert_eq!(home.text().matches(r#"alt="Red fox in winter""#).count(), 2);
+    check_photo_alt_text(home.text());
     assert!(!home.text().contains("wrong.example"));
     for path in ["/film", "/about", "/sitemap"] {
         let page = get(&app, path).await;
@@ -112,6 +112,16 @@ async fn origin_changes_rebuild_the_snapshot_and_ignore_headers() -> std::io::Re
     let invalid = get(&app, "/fauna").await;
     assert!(!invalid.text().contains(r#"property="og:"#));
     Ok(())
+}
+
+fn check_photo_alt_text(html: &str) {
+    // Count the tile and viewer separately from the social preview.
+    assert_eq!(html.matches(r#" alt="Red fox in winter""#).count(), 2);
+    assert_eq!(
+        html.matches(r#" data-card-alt="Red fox in winter""#)
+            .count(),
+        1
+    );
 }
 
 async fn check_crawler_routes(app: &axum::Router) {

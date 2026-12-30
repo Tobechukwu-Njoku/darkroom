@@ -6,6 +6,7 @@ mod social;
 pub(crate) use gallery::{PhotoIndex, PublishedPhoto};
 use maud::{DOCTYPE, Html, html};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::{
     appearance::{Appearance, Palette},
@@ -26,8 +27,11 @@ fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value[key].as_array().map_or(&[], Vec::as_slice)
 }
 
-pub(crate) fn has_viewer(category: &Value) -> bool {
-    !items(category, "photos").is_empty()
+// Hash only public gallery markup, before shared-link autofocus and
+// before either enhancement modifies the document.
+fn gallery_revision(body: &str) -> String {
+    let hash = Sha256::digest(body);
+    format!("{:x}", axum::body::Bytes::copy_from_slice(&hash))
 }
 
 fn published_name(photo: &Value) -> Option<&str> {
@@ -284,12 +288,14 @@ impl<'a> Site<'a> {
         title: &str,
         gallery: Option<(&Value, Html)>,
         enquiry: Option<&str>,
-        body: &Html,
+        body: Html,
     ) -> Html {
         let name = self.lang.text(self.model, "name");
         let category = gallery.as_ref().map(|(data, _)| *data);
         let is_gallery = category.is_some();
-        let viewer = category.is_some_and(has_viewer);
+        // An empty gallery can receive its first published photograph.
+        let body = body.into_string();
+        let revision = is_gallery.then(|| gallery_revision(&body));
         let palette = self.palette(category);
         let canonical = self.canonical(id);
         let description = self.description(id, title, category);
@@ -338,7 +344,7 @@ impl<'a> Site<'a> {
                             (self.languages(id))
                         }
                     }
-                    (self.header(id, viewer))
+                    (self.header(id, is_gallery))
                     @if id!="about" {
                         // Keep focus inside the popover on backdrop presses in WebKit.
                         aside #panel-about popover tabindex="-1" aria-label=(self.lang.about) {
@@ -363,22 +369,27 @@ impl<'a> Site<'a> {
                     }
                     // A closed details after the viewer intercepts Chromium's
                     // Tab wrap after ArrowLeft, even with scripting off.
-                    @if viewer { (self.favourites()) }
+                    @if is_gallery { (self.favourites()) }
                     main.page #page tabindex="-1" itemscope[is_gallery]
-                        itemtype=[is_gallery.then_some("https://schema.org/ImageGallery")] {
+                        itemtype=[is_gallery.then_some("https://schema.org/ImageGallery")]
+                        data-revision=[revision] {
                         @if is_gallery {
                             @if seo::meta_text(title) { meta itemprop="name" content=(title); }
                             @if describe { meta itemprop="description" content=(&description); }
                             link itemprop="url" href=(&canonical);
                         }
-                        (body)
+                        // The same Maud HTML passed to page, unchanged after hashing.
+                        (Html::from_already_escaped(body))
+                        @if is_gallery {
+                            script { (Html::from_already_escaped_const(include_str!("../assets/viewer.js"))) }
+                        }
                     }
                     footer.site-footer {
                         span { "© " (self.year) " " (name) }
                         a href=(self.lang.url("/sitemap")) { (self.lang.sitemap) }
                         span { (self.lang.rights) }
                     }
-                    @if viewer {
+                    @if is_gallery {
                         script { (Html::from_already_escaped_const(include_str!("../assets/favourites.js"))) }
                     }
                 }
@@ -466,13 +477,13 @@ impl<'a> Site<'a> {
             title,
             Some((category, preload)),
             None,
-            &html! {
+            html! {
                 header.intro {
                     div.intro__index { (format!("{:02} / {:02}", index + 1, self.galleries.len())) }
                     h1.intro__title { (title) }
                     @if !tagline.is_empty() { p.intro__tagline { "“" (tagline) "”" } }
                     @if !introduction.is_empty() { p.intro__description { (introduction) } }
-                    @if self.model["homeCovers"] == true && !has_viewer(category) {
+                    @if items(category, "photos").is_empty() {
                         p { (self.lang.empty) }
                     }
                 }
@@ -487,7 +498,7 @@ impl<'a> Site<'a> {
             self.lang.about,
             None,
             None,
-            &html! {
+            html! {
                 article.panel.glass { h1.intro__title { (self.lang.about) } (self.profile()) }
             },
         )
@@ -573,7 +584,7 @@ impl<'a> Site<'a> {
                 [(key, _)] if !multiple => Some(key),
                 _ => None,
             },
-            &html! {
+            html! {
                 div.panel.glass {
                     h1.intro__title { @if preview.is_some() { (self.lang.enquiry) } @else { (self.lang.hello) } }
                     (self.form(fields, invalid, summary, preview))
@@ -638,7 +649,7 @@ impl<'a> Site<'a> {
             self.lang.thanks,
             None,
             None,
-            &html! {
+            html! {
                 article.panel.glass {
                     h1.intro__title { (self.lang.thanks) }
                     p { (self.lang.confirmation) }
@@ -687,7 +698,7 @@ impl<'a> Site<'a> {
             self.lang.galleries,
             None,
             None,
-            &html! {
+            html! {
                 section.home {
                     h1.intro__title { (self.lang.galleries) }
                     (self.covers())
@@ -702,7 +713,7 @@ impl<'a> Site<'a> {
             self.lang.sitemap,
             None,
             None,
-            &html! {
+            html! {
                 section.site-map {
                     h1.intro__title { (self.lang.sitemap) }
                     (self.covers())

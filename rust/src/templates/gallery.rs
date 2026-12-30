@@ -130,6 +130,7 @@ impl<'a> Photo<'a> {
         data: &'a Value,
         index: usize,
         site: &Site<'_>,
+        gallery_title: &str,
         seen: &mut HashMap<String, usize>,
     ) -> Self {
         let ratio = data["w"].as_f64().unwrap_or(1.) / data["h"].as_f64().unwrap_or(1.);
@@ -143,7 +144,7 @@ impl<'a> Photo<'a> {
         } else {
             format!("photo-{key}-{occurrence}")
         };
-        let metadata = site.image_metadata(data);
+        let metadata = site.image_metadata(data, gallery_title);
         Self {
             download: match data["download"].as_str() {
                 Some("original") => photos::Download::Original,
@@ -397,10 +398,11 @@ pub(super) fn render(
     published: &mut PhotoIndex,
 ) -> (Html, Html) {
     let mut seen = HashMap::new();
+    let title = site.lang.text(category, "title");
     let photos: Vec<_> = items(category, "photos")
         .iter()
         .enumerate()
-        .map(|(i, p)| Photo::new(p, i, site, &mut seen))
+        .map(|(i, p)| Photo::new(p, i, site, title, &mut seen))
         .collect();
     let id = text(category, "id");
     let layout = site
@@ -425,27 +427,24 @@ pub(super) fn render(
     (
         preload,
         html! {
-            section.gallery data-gallery=(id) aria-label={(site.lang.text(category,"title")) " " (site.lang.gallery)} { (tiles) }
-            @if !photos.is_empty() {
-                @let labels = &site.lang.viewer;
-                div.viewer role="region" aria-label=(labels.name)
-                    data-resume-photo=(labels.resume_photo) data-zoom-in=(labels.zoom)
-                    data-loading-photo=(labels.loading_photo) data-loading-detail=(labels.loading_detail)
-                    data-reset-zoom=(labels.reset_zoom) data-copy=(labels.copy)
-                    data-copied=(labels.copied) data-play=(labels.play)
-                    data-pause-show=(labels.pause_show) data-fullscreen=(labels.fullscreen)
-                    data-exit-fullscreen=(labels.exit_fullscreen) data-show=(labels.show)
-                    data-hide=(labels.hide) data-nearby=(labels.nearby)
-                    data-saved=(labels.saved) data-show-all=(labels.show_all)
-                    data-all=(labels.all) data-back=(labels.back)
-                    data-exhibition=(labels.exhibition) data-start=(labels.start)
-                    data-pause=(labels.pause) data-resume=(labels.resume)
-                    data-exit=(labels.exit) {
-                    @for photo in &photos {
-                        (photo.shot(site, id, &photos, photo.publish(id, gallery, published).as_deref()))
-                    }
+            section.gallery data-gallery=(id) aria-label={(title) " " (site.lang.gallery)} { (tiles) }
+            @let labels = &site.lang.viewer;
+            div.viewer role="region" aria-label=(labels.name) data-empty=(site.lang.empty)
+                data-resume-photo=(labels.resume_photo) data-zoom-in=(labels.zoom)
+                data-loading-photo=(labels.loading_photo) data-loading-detail=(labels.loading_detail)
+                data-reset-zoom=(labels.reset_zoom) data-copy=(labels.copy)
+                data-copied=(labels.copied) data-play=(labels.play)
+                data-pause-show=(labels.pause_show) data-fullscreen=(labels.fullscreen)
+                data-exit-fullscreen=(labels.exit_fullscreen) data-show=(labels.show)
+                data-hide=(labels.hide) data-nearby=(labels.nearby)
+                data-saved=(labels.saved) data-show-all=(labels.show_all)
+                data-all=(labels.all) data-back=(labels.back)
+                data-exhibition=(labels.exhibition) data-start=(labels.start)
+                data-pause=(labels.pause) data-resume=(labels.resume)
+                data-exit=(labels.exit) {
+                @for photo in &photos {
+                    (photo.shot(site, id, &photos, photo.publish(id, gallery, published).as_deref()))
                 }
-                script { (Html::from_already_escaped_const(include_str!("../../assets/viewer.js"))) }
             }
         },
     )

@@ -10,7 +10,7 @@
   // The server resolves unsupported, repeated and disabled choices to English.
   const lang = document.documentElement.lang;
   const query = lang === 'en' ? '' : '?lang=' + encodeURIComponent(lang);
-  const hearts = document.querySelectorAll('.favourite');
+  const hearts = document.getElementsByClassName('favourite');
   const list = dialog.querySelector('ol');
   const close = dialog.querySelector('.close');
   const clear = dialog.querySelector('.clear');
@@ -100,7 +100,10 @@
   function render() {
     list.replaceChildren();
     form.querySelectorAll('input[name="favourite"]').forEach(input => input.remove());
-    clear.hidden = details.hidden = !items.length;
+    clear.hidden = !items.length;
+    // Leave a draft accessible if its last photo was withdrawn.
+    details.hidden = !items.length && !details.open;
+    form.querySelector('[type="submit"]').disabled = !items.length;
     status.textContent = items.length
       ? messages.count.replace('{count}', items.length).replace('{limit}', limit)
       : messages.empty;
@@ -134,25 +137,42 @@
     });
   }
 
-  function refresh() {
-    try { items = read(); } catch { return; }
-    update();
-    if (dialog.open) {
-      details.open = false;
-      render();
-      close.focus();
+  function refresh(event) {
+    let current;
+    try { current = read(); } catch {
+      if (open.hidden) return;
+      current = items;
+    }
+    const focused = document.activeElement;
+    const row = focused.closest('#favourites li');
+    const key = row && items[Array.from(list.children).indexOf(row)]?.key;
+    if (event?.type === 'gallerychange') {
+      const prefix = document.querySelector('.gallery').dataset.gallery + '.';
+      const published = new Set(Array.from(hearts, heart => heart.dataset.key));
+      items = current.filter(item => !item.key.startsWith(prefix) || published.has(item.key));
+      if (items.length === current.length || !save(items)) update();
+    } else {
+      items = current;
+      update();
+      if (!dialog.open) return;
+    }
+    render();
+    if (dialog.open && (!focused.isConnected || focused.closest('[hidden]'))) {
+      const replacement = list.children[items.findIndex(item => item.key === key)];
+      (replacement?.querySelector(focused.localName) || close).focus({ preventScroll: true });
     }
   }
 
-  for (const heart of hearts) {
-    let timer;
-    heart.addEventListener('click', () => {
-      const notice = heart.nextElementSibling;
-      notice.textContent = toggle(heart);
-      clearTimeout(timer);
-      timer = setTimeout(() => { notice.textContent = ''; }, 2500);
-    });
-  }
+  document.addEventListener('gallerychange', refresh);
+  const timers = new WeakMap();
+  document.addEventListener('click', event => {
+    const heart = event.target.closest('.favourite');
+    if (!heart) return;
+    const notice = heart.nextElementSibling;
+    notice.textContent = toggle(heart);
+    clearTimeout(timers.get(heart));
+    timers.set(heart, setTimeout(() => { notice.textContent = ''; }, 2500));
+  });
   open.addEventListener('click', () => {
     refresh();
     render();

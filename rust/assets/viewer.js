@@ -2,6 +2,7 @@
   'use strict';
   const viewer = document.querySelector('.viewer');
   if (!viewer) return;
+  const gallery = document.querySelector('.gallery[data-gallery]');
   const labels = viewer.dataset;
 
   // Scroll snap can change the visible slide without changing :target.
@@ -170,7 +171,6 @@
   });
 
   function rememberGallery() {
-    const gallery = document.querySelector('.gallery[data-gallery]');
     const id = gallery?.dataset.gallery;
     if (!id || id.length > 256) return;
     const key = 'darkroom.positions.v1';
@@ -250,6 +250,17 @@
     });
     window.addEventListener('pagehide', save);
     document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+    document.addEventListener('gallerychange', () => {
+      if (last && !tile(last)) {
+        last = null;
+        changed = true;
+      }
+      current();
+      if (!resume?.isConnected) return;
+      const frame = tile(resume.hash.slice(1));
+      if (frame) resume.textContent = labels.resumePhoto + ' ' + frame.id.slice('tile-'.length);
+      else resume.remove();
+    });
 
     function restore() {
       let saved;
@@ -289,23 +300,23 @@
     button.title = name;
     button.setAttribute('aria-label', name);
   };
-  for (const counter of viewer.querySelectorAll('.legend > span')) {
+  function addZoom(counter) {
     const button = document.createElement('button');
     button.className = 'zoom';
     button.type = 'button';
     const img = counter.closest('.shot').querySelector('img');
     button.disabled = !img.naturalWidth;
-    img.addEventListener('load', () => {
-      button.disabled = false;
-      // The zoom delay may have elapsed while the fitted pixels were
-      // arriving. A pending timer or original already covers this view.
-      if (active?.img === img && !active.timer && !active.original) upgrade(active);
-    });
     button.setAttribute('aria-keyshortcuts', '+ - 0');
     button.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15L21 21M7 10H13"/><path class="plus" d="M10 7V13"/></svg>';
-    label(button);
     counter.after(button);
+    label(button);
   }
+  viewer.addEventListener('load', ({ target }) => {
+    if (!target.matches('picture img')) return;
+    target.closest('.shot').querySelector('.zoom').disabled = false;
+    // The zoom delay may have elapsed while the fitted pixels were arriving.
+    if (active?.img === target && !active.timer && !active.original) upgrade(active);
+  }, true);
 
   // naturalWidth is density corrected for width descriptors. Read the
   // actual selected pixel width from the server's generated candidate list.
@@ -402,7 +413,9 @@
   viewer.addEventListener('scroll', () => {
     if (active && active.shot !== visible()) leave();
   });
-  window.addEventListener('hashchange', leave);
+  window.addEventListener('hashchange', () => {
+    if (!active || visible() !== active.shot) leave();
+  });
   window.addEventListener('resize', leave);
   window.addEventListener('pagehide', leave);
 
@@ -520,15 +533,16 @@
         await navigator.share({ url });
         return;
       } catch (error) {
-        if (error?.name === 'AbortError') return;
+        if (error?.name === 'AbortError' || !link.isConnected) return;
       }
     }
     try {
       await navigator.clipboard.writeText(url);
     } catch {
-      window.prompt(labels.copy, url);
+      if (link.isConnected) window.prompt(labels.copy, url);
       return;
     }
+    if (!link.isConnected) return;
     reveal();
     status.textContent = labels.copied;
     copiedTimer = setTimeout(clearCopied, 2000);
@@ -640,8 +654,6 @@
   }, { passive: false });
   viewer.addEventListener('touchcancel', () => { gesture = tap = null; });
 
-  if (viewer.childElementCount < 2) return;
-
   viewer.addEventListener('click', e => {
     if (e.defaultPrevented || e.button || modified(e) || e.shiftKey) return;
     const link = e.target.closest('a[href^="#"]');
@@ -673,9 +685,13 @@
     return control;
   }
   const fullscreen = document.fullscreenEnabled && viewer.requestFullscreen && document.exitFullscreen;
-  for (const legend of viewer.querySelectorAll('.legend')) {
+  function enhance(shot) {
+    const legend = shot.querySelector('.legend');
+    addZoom(legend.querySelector('span'));
+    if (viewer.childElementCount < 2) return;
     legend.append(button('play', '<path d="M6 3v18l14-9Z"/><path d="M5 4h5v16H5zm9 0h5v16h-5z"/>', labels.play));
-    if (fullscreen) legend.append(button('fullscreen', '<path fill="none" stroke="currentColor" stroke-width="2" d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>', labels.fullscreen));
+    if (fullscreen) legend.append(button('fullscreen', '<path fill="none" stroke="currentColor" stroke-width="2" d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>',
+      document.fullscreenElement === viewer ? labels.exitFullscreen : labels.fullscreen));
     const thumbnails = button('thumbnails', '<path fill="none" stroke="currentColor" stroke-width="1.7" d="M1 6h5v12H1zM9.5 6h5v12h-5zM18 6h5v12h-5z"/>', labels.show);
     thumbnails.setAttribute('aria-expanded', 'false');
     legend.append(thumbnails);
@@ -683,6 +699,7 @@
     setLabel(start, labels.start);
     legend.append(start);
   }
+  for (const shot of viewer.children) enhance(shot);
 
   // One strip follows the visible slide. Keep the grid button in reach
   // even when the nearby links need to scroll horizontally.
@@ -795,7 +812,7 @@
     }
   }
   function followStrip() {
-    moveStrip(showThumbnails && !exhibition ? visible() || null : null);
+    moveStrip(showThumbnails && !exhibition && viewer.childElementCount > 1 ? visible() || null : null);
   }
   viewer.addEventListener('scroll', followStrip);
   // A shared link can focus the first shot before pageshow, without scrolling.
@@ -854,7 +871,7 @@
     link.focus({ preventScroll: true });
     grid.scrollTop = link.offsetTop + (link.offsetHeight - grid.clientHeight) / 2;
   }
-  expand.addEventListener('click', () => {
+  function openGrid() {
     const current = visible();
     if (!current || current !== strip.parentElement || exhibition) return;
     previews = new IntersectionObserver((entries, observer) => {
@@ -878,7 +895,8 @@
     current.append(overview);
     overview.showModal();
     revealGridLink(grid.querySelector('[aria-current]'));
-  });
+  }
+  expand.addEventListener('click', openGrid);
   back.addEventListener('click', () => closeGrid());
   overview.addEventListener('cancel', e => {
     e.preventDefault();
@@ -886,7 +904,11 @@
   });
   // Back can change :target without scrolling to a slide that was inert
   // behind the modal. Restore that destination before following the strip.
-  window.addEventListener('hashchange', () => {
+  let overviewRetarget;
+  window.addEventListener('hashchange', event => {
+    const internal = overviewRetarget;
+    overviewRetarget = null;
+    if (internal && event.oldURL === internal.from && event.newURL === internal.to) return;
     if (!overview.open) return;
     closeGrid(false);
     const target = document.querySelector(':target') || viewer.querySelector('[autofocus]');
@@ -1064,4 +1086,319 @@
       if (!e.target.closest('.play')) pause();
     }, true);
   }
+
+  // Revalidate the named public gallery, including from home and /photo/.
+  // Never derive a request from a saved key, filename or visitor query.
+  const id = gallery.dataset.gallery;
+  const lang = document.documentElement.lang;
+  const path = '/' + id + (lang === 'en' ? '' : '?lang=' + encodeURIComponent(lang));
+  const main = gallery.parentElement;
+  const galleryLinks = new Map();
+  for (const link of document.querySelectorAll('.site-header a, body > .languages a')) {
+    if (link.pathname === '/' + id) galleryLinks.set(link, link.getAttribute('href'));
+  }
+
+  // The share URL identifies its own photo even after a swipe or Close.
+  // Only use an ID still present in this published viewer.
+  function sharedShot() {
+    const prefix = '/photo/' + id + '.';
+    if (!location.pathname.startsWith(prefix)) return;
+    const shot = document.getElementById(location.pathname.slice(prefix.length));
+    if (shot?.parentElement === viewer) return shot;
+  }
+
+  // Back or Forward may restore an earlier /photo/ URL in this same
+  // document, even when the next conditional check has no new markup.
+  function validateShare() {
+    if (!location.pathname.startsWith('/photo/') || sharedShot()) return;
+    const target = document.getElementById(location.hash.slice(1));
+    history.replaceState(history.state, '', path + (main.contains(target) ? location.hash : ''));
+  }
+  window.addEventListener('popstate', validateShare);
+  window.addEventListener('pageshow', validateShare);
+
+  function refreshCard(preview) {
+    // Reuse the server's selection and truncation rules for authored
+    // text, positional descriptions and optional image alternatives.
+    const fields = [
+      ['image', preview.href],
+      ['description', preview.dataset.cardDescription],
+      ['image:alt', preview.dataset.cardAlt],
+    ];
+    for (const [attr, prefix] of [['property', 'og:'], ['name', 'twitter:']]) {
+      for (const [field, value] of fields) {
+        const key = prefix + field;
+        let tag = document.head.querySelector('meta[' + attr + '="' + key + '"]');
+        if (!value) {
+          tag?.remove();
+          continue;
+        }
+        if (!tag) {
+          tag = document.createElement('meta');
+          tag.setAttribute(attr, key);
+          document.head.append(tag);
+        }
+        tag.content = value;
+      }
+    }
+  }
+
+  // After rebuilding a closed viewer, wait until Back actually returns
+  // to the fragment-free share before restoring its autofocus snap point.
+  window.addEventListener('hashchange', () => {
+    if (location.hash) return;
+    const shot = sharedShot();
+    if (!shot) return;
+    shot.autofocus = true;
+    viewer.scrollLeft = Array.prototype.indexOf.call(viewer.children, shot) * viewer.clientWidth;
+    shot.focus({ preventScroll: true });
+  }, true);
+
+  function scrollAnchor(find) {
+    if (!scrollY) return;
+    for (const frame of gallery.querySelectorAll('.frame')) {
+      const { top, bottom } = frame.getBoundingClientRect();
+      if (bottom > 0 && top < innerHeight && find(frame.hash)) return { hash: frame.hash, top };
+    }
+  }
+
+  function refreshShot(current, fresh) {
+    current.setAttribute('aria-label', fresh.getAttribute('aria-label'));
+    current.querySelector('.shot-alias').id = fresh.querySelector('.shot-alias').id;
+    current.querySelector('.close').href = fresh.querySelector('.close').getAttribute('href');
+    if (current.querySelector('.photo-language[open]')) {
+      fresh.querySelector('.photo-language')?.setAttribute('open', '');
+    }
+    current.querySelector('.controls').replaceWith(fresh.querySelector('.controls'));
+    const picture = current.querySelector('picture');
+    const replacement = fresh.querySelector('picture');
+    const img = picture.querySelector('img');
+    const incoming = replacement.querySelector('img');
+    img.alt = incoming.alt;
+    if (picture.isEqualNode(replacement)) return;
+    // Layout and available encodings can change on the same photo.
+    // Retire any earlier detail decode, retaining the zoom and pan.
+    if (active?.shot === current && img.getAttribute('src') !== incoming.getAttribute('src')) {
+      clearLoading(active);
+      clearTimeout(active.timer);
+      active.layer?.remove();
+      active.original?.removeAttribute('src');
+      active = { ...active, timer: null, layer: null, original: null };
+    }
+    // Keep a matching source throughout the swap. Removing every source
+    // first can make Firefox start fetching the full-size fallback.
+    const previous = picture.querySelectorAll('source');
+    picture.prepend(...replacement.querySelectorAll('source'));
+    for (const source of previous) source.remove();
+    for (const attr of ['aria-hidden', 'data-zoom', 'style', 'src']) {
+      if (incoming.getAttribute(attr) === img.getAttribute(attr)) continue;
+      if (incoming.hasAttribute(attr)) img.setAttribute(attr, incoming.getAttribute(attr));
+      else img.removeAttribute(attr);
+    }
+  }
+
+  // The incoming document is inert. Only mount these three server-rendered
+  // regions. In particular, never replace a form, run scripts or preload
+  // pictures just to compare two versions of a gallery.
+  function reconcile(next) {
+    const intro = main.querySelector('.intro');
+    const tiles = next?.querySelector('.gallery');
+    const shots = Array.from(next?.querySelector('.viewer')?.children || []);
+    const frames = Array.from(tiles?.querySelectorAll('.frame') || []);
+    if (next && (!next.dataset.revision || !next.querySelector('.intro') ||
+        tiles?.dataset.gallery !== id || !next.querySelector('.viewer') ||
+        shots.length !== frames.length || shots.some((shot, i) =>
+          !shot.matches('.shot') || frames[i].getAttribute('href') !== '#' + shot.id))) return false;
+    const revision = next?.dataset.revision || '';
+    if (revision === main.dataset.revision) {
+      validateShare();
+      return true;
+    }
+
+    const current = visible();
+    const index = current ? shots.findIndex(shot => shot.id === current.id) : -1;
+    const multi = shots.length > 1;
+    const running = !!playing;
+    const focused = document.activeElement;
+    const viewerFocus = viewer.contains(focused);
+    const byHash = new Map(frames.map(frame => [frame.getAttribute('href'), frame]));
+    const find = hash => byHash.get(hash);
+    const anchor = scrollAnchor(find);
+    const oldTile = focused.closest('.frame, .resume');
+    const oldIndex = Array.prototype.indexOf.call(viewer.children, current);
+    const target = document.querySelector('.frame:target');
+    const wasOpen = overview.open;
+    const resume = gallery.querySelector('.resume');
+    const nearest = i => frames[Math.min(i, frames.length - 1)] || main;
+
+    clearFade();
+    clearPreview();
+    clearCopied();
+    closeGrid(false);
+    moveStrip(null);
+    if (index < 0) leave();
+    if (!multi || (index < 0 && !running)) {
+      endExhibition(true);
+      pause();
+      if (document.fullscreenElement === viewer) toggleFullscreen();
+    }
+    if (next) {
+      intro.replaceWith(next.querySelector('.intro'));
+      gallery.setAttribute('aria-label', tiles.getAttribute('aria-label'));
+      for (const [link, href] of galleryLinks) {
+        link.setAttribute('href', href);
+        link.removeAttribute('aria-disabled');
+      }
+    } else {
+      // A hidden or unpublished gallery returns 404. Keep checking the
+      // same named route so republishing can restore it.
+      const empty = document.createElement('p');
+      empty.textContent = labels.empty;
+      intro.replaceChildren(intro.querySelector('h1'), empty);
+      for (const link of galleryLinks.keys()) {
+        link.removeAttribute('href');
+        link.setAttribute('aria-disabled', 'true');
+      }
+    }
+    gallery.replaceChildren(...(resume ? [resume] : []), ...Array.from(tiles?.children || []));
+
+    // Keep the visible snap point mounted. Updating its controls also
+    // withdraws stale links and gives Close the new tile number.
+    for (const shot of Array.from(viewer.children)) {
+      if (shot !== current || index < 0) shot.remove();
+    }
+    if (index >= 0) {
+      refreshShot(current, shots[index]);
+      for (const shot of shots.slice(0, index)) viewer.insertBefore(shot, current);
+      for (const shot of shots.slice(index + 1)) viewer.append(shot);
+      viewer.scrollLeft = index * viewer.clientWidth;
+    } else {
+      for (const shot of shots) viewer.append(shot);
+    }
+    for (const shot of viewer.children) enhance(shot);
+
+    // A share page has its own canonical and preview even when the
+    // visitor has already navigated to a different photo in the viewer.
+    const shared = sharedShot();
+    const preview = shared && find('#' + shared.id).closest('figure').querySelector('link[itemprop="contentUrl"]');
+    if (preview) {
+      // The tile and the social card use the same public image URL.
+      // A rename changes that URL without changing the share identity.
+      refreshCard(preview);
+    } else {
+      if (location.pathname.startsWith('/photo/')) history.replaceState(history.state, '', path + location.hash);
+      const metadata = 'link[rel="canonical"], meta[property^="og:"], meta[name^="twitter:"]';
+      for (const tag of document.head.querySelectorAll(metadata)) tag.remove();
+      if (next) document.head.append(...next.getRootNode().querySelectorAll(metadata));
+    }
+    for (const hint of document.head.querySelectorAll('link[rel="preload"][as="image"]')) hint.remove();
+    if (current && index < 0) {
+      const destination = nearest(oldIndex);
+      location.replace(running && multi ? destination.hash : '#' + destination.id);
+      if (running && multi) select(document.getElementById(destination.hash.slice(1)));
+    } else if (index >= 0) {
+      if (!current.matches(':target') && (location.hash || !current.autofocus)) {
+        // Normalizing an alias or a swiped slide changes :target. Its
+        // queued event must not dismiss the overview we are restoring.
+        const hash = '#' + current.id;
+        if (multi && wasOpen) overviewRetarget = { from: location.href, to: new URL(hash, location.href).href };
+        location.replace(hash);
+      }
+      if (multi && running) select(current);
+      followStrip();
+      previewVisible();
+      if (multi && wasOpen) openGrid();
+    } else if (target) {
+      const frame = find(target.hash);
+      history.replaceState(history.state, '', location.pathname + location.search + (frame ? '#' + frame.id : ''));
+    }
+
+    document.dispatchEvent(new Event('gallerychange'));
+    // Reused controls can be connected again but lose focus on detach.
+    if (document.activeElement !== focused && (!current || index >= 0)) {
+      let restore;
+      if (oldTile) restore = find(oldTile.hash) || nearest(Number(oldTile.id.slice(5)) - 1);
+      else if (current && viewerFocus) {
+        if (focused === back && overview.open) restore = back;
+        else if (wasOpen && overview.open) {
+          restore = Array.from(grid.children).find(link => link.hash === focused.hash) ||
+            grid.querySelector('[aria-current]');
+          revealGridLink(restore);
+        } else if (focused.dataset.thumbnailLabel) {
+          restore = Array.from(nearby.children).find(link => link.hash === focused.hash);
+        } else if (focused.matches('summary')) {
+          restore = current.querySelector('.photo-language summary');
+        } else if (focused.hreflang) {
+          restore = Array.from(current.querySelectorAll('.photo-language a'))
+            .find(link => link.hreflang === focused.hreflang);
+        } else if (focused.classList.length) {
+          restore = current.querySelector('.' + CSS.escape(focused.classList[0]));
+        }
+        restore ||= current;
+      }
+      restore?.focus({ preventScroll: true });
+    }
+    const frame = anchor && find(anchor.hash);
+    if (frame && (!current || index >= 0)) window.scrollBy(0, frame.getBoundingClientRect().top - anchor.top);
+    main.dataset.revision = revision;
+    return true;
+  }
+
+  const period = 30000;
+  let timer, request, tag, retry = period;
+  function available() {
+    return !document.hidden && !document.prerendering && navigator.onLine !== false;
+  }
+  function schedule(delay) {
+    clearTimeout(timer);
+    if (available()) timer = setTimeout(check, delay);
+    else request?.abort();
+  }
+  async function check() {
+    if (!available() || request) return;
+    const controller = new AbortController();
+    request = controller;
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch(path, {
+        mode: 'same-origin', redirect: 'error', signal: controller.signal,
+        cache: tag ? 'no-store' : 'no-cache',
+        headers: tag ? { 'If-None-Match': tag } : {},
+      });
+      if (response.status === 304) {
+        validateShare();
+        retry = period;
+        return;
+      }
+      const missing = response.status === 404;
+      if (!missing && (response.status !== 200 || !response.headers.get('content-type')?.startsWith('text/html'))) {
+        retry = Math.min(retry * 2, 300000);
+        return;
+      }
+      const body = await response.text();
+      if (controller.signal.aborted || !available()) return;
+      const template = document.createElement('template');
+      if (!missing) template.innerHTML = body;
+      const next = template.content.querySelector('main[data-revision]');
+      if (!missing && (!next || !template.content.querySelector('footer.site-footer'))) return;
+      if (!reconcile(next)) return;
+      tag = missing ? null : response.headers.get('etag');
+      retry = missing ? Math.min(retry * 2, 300000) : period;
+    } catch {
+      // Leave the last complete publication in place until we reconnect.
+      retry = Math.min(retry * 2, 300000);
+    } finally {
+      clearTimeout(timeout);
+      request = null;
+      schedule(retry);
+    }
+  }
+  window.addEventListener('pagehide', () => {
+    clearTimeout(timer);
+    request?.abort();
+  });
+  window.addEventListener('pageshow', event => schedule(event.persisted ? 0 : period));
+  window.addEventListener('online', () => schedule(0));
+  window.addEventListener('offline', () => schedule(period));
+  document.addEventListener('visibilitychange', () => schedule(0));
 })();

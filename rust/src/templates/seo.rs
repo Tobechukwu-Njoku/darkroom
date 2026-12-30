@@ -42,6 +42,17 @@ impl Site<'_> {
         (!value.is_empty() && meta_text(&value)).then_some(value)
     }
 
+    fn preview_description(&self, selected: Option<&Value>, fallback: &str) -> Option<String> {
+        selected
+            .and_then(|photo| {
+                let photo = self.lang.photo_text(photo);
+                ["description", "caption", "alt"]
+                    .into_iter()
+                    .find_map(|key| Self::preview_text(text(photo, key)))
+            })
+            .or_else(|| Self::preview_text(fallback))
+    }
+
     pub(super) fn preview(
         &self,
         gallery: Option<&Value>,
@@ -57,14 +68,7 @@ impl Site<'_> {
             title.push_str(" · ");
             title.push_str(name);
         }
-        let description = selected
-            .and_then(|photo| {
-                let photo = self.lang.photo_text(photo);
-                ["description", "caption", "alt"]
-                    .into_iter()
-                    .find_map(|key| Self::preview_text(text(photo, key)))
-            })
-            .or_else(|| Self::preview_text(description));
+        let description = self.preview_description(selected, description);
         let published = |photo| Some((self.photo_url(photo)?, photo));
         let image = match gallery {
             Some(gallery) => selected.or_else(|| self.cover(gallery)).and_then(published),
@@ -180,12 +184,18 @@ impl Site<'_> {
     }
 
     // Microdata attaches to the rendered figure without a second script block.
-    pub(super) fn image_metadata(&self, photo: &Value) -> Option<Html> {
+    pub(super) fn image_metadata(&self, photo: &Value, gallery_title: &str) -> Option<Html> {
         let url = self.photo_url(photo)?;
+        // Supply exactly the translated text the share page would use,
+        // including position labels that change after publication.
+        let share = self.public_url.configured();
+        let card = share.then(|| self.preview_description(Some(photo), gallery_title));
         let photo = self.lang.photo_text(photo);
+        let alt = share.then(|| Self::preview_text(text(photo, "alt")));
         let description = nonempty(photo, "description").or_else(|| nonempty(photo, "alt"));
         Some(html! {
-            link itemprop="contentUrl" href=(url);
+            link itemprop="contentUrl" href=(url)
+                data-card-description=[card.flatten()] data-card-alt=[alt.flatten()];
             @if let Some(description) = description.filter(|s| meta_text(s)) {
                 meta itemprop="description" content=(description);
             }
