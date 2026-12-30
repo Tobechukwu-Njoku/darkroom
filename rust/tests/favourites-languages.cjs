@@ -124,11 +124,16 @@ module.exports = async function favourites(browser, origin) {
     assert.equal(await panel.locator('li a').getAttribute('href'), href);
     // Stop at a validation error. The form and return link keep the same selection.
     await press(panel.locator('summary'));
+    assert.equal(await panel.locator('form p').innerText(),
+      'Sende eine Nachricht zu allen oben aufgeführten Fotos.');
     await panel.locator('[name=name]').fill('  ');
     await panel.locator('[name=email]').fill('visitor@example.org');
     await panel.locator('[name=message]').fill('Print?');
     await press(panel.locator('[type=submit]'));
     await page.waitForURL(new URL('/contact?lang=de', origin).href);
+    await page.locator('[role=alert]:focus').waitFor();
+    assert.equal(await page.locator('#name-error').innerText(), 'Gib deinen Namen ein.');
+    assert.equal(await page.locator('textarea').inputValue(), 'Print?');
     assert.equal(await page.locator('input[name=favourite]').inputValue(), key);
     assert.equal(await page.locator('a.enquiry').getAttribute('href'), href);
     await press(page.locator('a.enquiry'));
