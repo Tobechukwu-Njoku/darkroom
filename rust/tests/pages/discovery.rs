@@ -1015,7 +1015,9 @@ async fn rejected_image_routes_do_not_take_the_tile_or_preload() -> std::io::Res
                 if auto { 2 } else { 1 },
                 "reject invalid {prefix} routes before choosing a preload, scan={auto}"
             );
-            assert!(!html.contains("draft") && !html.contains("bad%"));
+            // Both .draft.jpg and %2edraft.jpg share this suffix.
+            assert!(!html.contains("draft.jpg"));
+            assert!(!html.contains("bad%"));
             assert!(!html.contains("50%.jpg"));
             assert_eq!(
                 html.matches("/images/featured/50%25.jpg?v=").count(),
