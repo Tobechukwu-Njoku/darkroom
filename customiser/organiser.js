@@ -15,6 +15,7 @@ let explicit = new Set();
 let previews = new Map();
 
 function clearGalleryPreviews() {
+  closePortfolio();
   cancelFolder();
   previews.clear();
 }
@@ -74,10 +75,7 @@ function saveGallery() {
 function selectGallery(gallery, reload = false) {
   if (reload || gallery !== activeGallery) {
     ++revision.pictures;
-    release(photos);
-    photos = previews.get(gallery?.id)?.photos.map(photo => ({
-      ...photo, src: URL.createObjectURL(photo.file),
-    })) ?? samples;
+    photos = previews.get(gallery?.id)?.photos ?? samples;
     automatic = sunset;
     activeGallery = gallery;
   }
@@ -198,12 +196,12 @@ clearOrder.onclick = () => {
 
 // Keep imported choices even when this selection contains only some of
 // their thumbnails. The picker order is just a preview until explicitly saved.
-function photoSequence() {
+function photoSequence(gallery = activeGallery, selection = photos) {
   const local = new Map();
-  if (photos !== samples) {
-    for (const photo of photos) local.set(photo.name, photo);
+  if (selection !== samples) {
+    for (const photo of selection) local.set(photo.name, photo);
   }
-  const names = new Set([...(activeGallery.photoOrder ?? []), ...local.keys()]);
+  const names = new Set([...(gallery.photoOrder ?? []), ...local.keys()]);
   return [...names].map(name => local.get(name) ?? { name });
 }
 
@@ -250,11 +248,14 @@ byId('cancelPoint').onclick = () => focal.close();
 focal.onclose = () => {
   if (focal.open) return;
   byId('applyPoint').onclick = null;
-  for (const img of focal.querySelectorAll('img')) img.removeAttribute('src');
+  for (const img of focal.querySelectorAll('img')) {
+    release([img]);
+    img.removeAttribute('src');
+  }
 };
 
 function pointButton(photo, list, index) {
-  const { name, src } = photo;
+  const { name, file } = photo;
   const button = document.createElement('button');
   const label = list === covers ? 'Focal point' : name;
   const point = activeGallery.focalPoints?.[name];
@@ -264,13 +265,13 @@ function pointButton(photo, list, index) {
   button.setAttribute('aria-haspopup', 'dialog');
   button.onclick = () => {
     byId('focusTitle').textContent = 'Focal point · ' + name;
-    byId('focusHelp').textContent = src
+    byId('focusHelp').textContent = file
       ? 'Tap or click the subject, or use the sliders with the arrow keys.'
       : 'Choose this photo again to preview it. Percentages start at the top left.';
-    byId('focusImages').hidden = !src;
-    if (src) {
+    byId('focusImages').hidden = !file;
+    if (file) {
       target.style.setProperty('--ratio', photo.ratio);
-      for (const img of focal.querySelectorAll('img')) img.src = src;
+      for (const img of focal.querySelectorAll('img')) img.src = URL.createObjectURL(file);
     }
     setPoint(...(point ?? [50, 50]));
     focal.showModal();
@@ -298,6 +299,8 @@ function showCovers() {
   // A pending file selection or import may finish while the dialog is open.
   focal.close();
   captionEditor.close();
+  bulkEditor.close();
+  byId('bulkText').hidden = true;
   covers.replaceChildren();
   if (!activeGallery) {
     byId('currentCover').textContent = orderStatus.textContent = '';
@@ -387,12 +390,13 @@ function showCovers() {
   // Never fold names from focal points into an explicit photo order.
   const listed = new Set(sequence.map(photo => photo.name));
   showMissingText(listed);
+  byId('bulkText').hidden = !listed.size && missingText.hidden;
   const others = Object.keys(activeGallery.focalPoints ?? {}).filter(name => !listed.has(name));
   missing.hidden = !others.length;
   missing.querySelector('.actions').replaceChildren(
     ...others.map((name, index) => pointButton({ name }, missing, index)));
   updatePalette();
-  return photos === samples ? samples : sequence.filter(photo => photo.src).slice(0, 3);
+  return photos === samples ? samples : sequence.filter(photo => photo.file).slice(0, 3);
 }
 
 openOrganiser();

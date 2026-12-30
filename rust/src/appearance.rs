@@ -140,6 +140,8 @@ pub(crate) struct PhotoText {
     pub description: Option<String>,
     #[serde(default, deserialize_with = "present")]
     alt: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    copyright: Option<String>,
 }
 
 impl PhotoText {
@@ -148,6 +150,7 @@ impl PhotoText {
             ("caption", &self.caption),
             ("description", &self.description),
             ("alt", &self.alt),
+            ("copyright", &self.copyright),
         ]
         .into_iter()
         .filter_map(|(key, value)| Some((key, value.as_deref()?)))
@@ -783,6 +786,10 @@ mod tests {
             r#"{"photoText":[{"gallery":"film","file":"../private.jpg","alt":"a"}]}"#,
             r#"{"photoText":[{"gallery":"film","file":"a.jpg"}]}"#,
             r#"{"photoText":[{"gallery":"film","file":"a.jpg","caption":null}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg","copyright":null}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg","copyright":42}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg","copyright":"private\t"}]}"#,
+            r#"{"photoText":[{"gallery":"film","file":"a.jpg","copyright":"a","copyright":"b"}]}"#,
             r#"{"photoText":[{"gallery":"film","file":"a.jpg","alt":"a","alt":"b"}]}"#,
             r#"{"photoText":[{"gallery":"film","file":"a.jpg","description":"\u0000"}]}"#,
             r#"{"photoText":[{"gallery":"film","file":"a.jpg","alt":"a"},{"gallery":"film","file":"a.jpg","alt":"b"}]}"#,

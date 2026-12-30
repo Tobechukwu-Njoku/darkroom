@@ -132,7 +132,7 @@ An existing gallery called `photos/Drafts` still works like any other gallery.
 
 2. **Preview privately.** In a fresh tab of [offline Studio](#preview-changes-offline),
    open **Galleries → Choose Photos folder** and select **Drafts** on your
-   computer or private file share. Select **Wildlife** and try Desktop and
+   computer or private file share. Choose **Browse portfolio → Wildlife** and try Desktop and
    Mobile. Studio reads the pictures locally. Keep exported settings outside
    the site too. Edits can include gallery names and filenames.
 3. **Check the exports.** With Darkroom already downloaded, open the Unraid
@@ -758,7 +758,8 @@ file changes. Environment settings take priority, including an explicit `false`.
    choose [automatic discovery](#automatic-galleries). Review everything in
    Photos before enabling discovery. A `categories` list in `content.json`
    takes priority. You can also [organise your galleries](#organise-galleries)
-   independently of which ones you publish.
+   independently of which ones you publish. After choosing photos, use
+   [Browse portfolio](#browse-a-local-portfolio) to look through them.
 3. In **Style**, preview a portfolio template or pick a font pair and a theme.
    **Still waters** gives landscapes room, **Field notes** groups photos in
    rounded rows and **After hours** pairs warm colours with a tight urban grid.
@@ -810,6 +811,37 @@ A failed import leaves the previous settings in place. Fix the file and import
 again before replacing it. **Reset** clears Unraid drafts and previews,
 keeping protection and watermark settings if **Protect originals** is on.
 Nothing is uploaded.
+
+### Browse a local portfolio
+
+1. In **Galleries**, choose the parent **Photos** folder or drop it on the
+   folder picker. You can also open a gallery in **Organise galleries** and
+   choose individual photos. The quick preview shows up to three pictures.
+2. Choose **Browse portfolio** above the quick preview. Open a cover or
+   choose a gallery from the list. This includes every gallery with readable
+   local photos, even private drafts. **Not selected** marks galleries
+   outside your current built-in selection. Browsing never publishes files
+   or changes the gallery being edited.
+3. Compare **Desktop** and **Mobile**. Open any photo and use **Previous**,
+   **Next** or the arrow keys. **Gallery** or Escape returns to that photo
+   in the grid. Choose **All covers** to start again. **Exit preview** or
+   Escape from a grid returns to Studio. Make edits and reopen to see them.
+
+Studio uses the current branding, styling, cover crops, gallery and photo
+order, and your photo text. Unranked files follow the local selection
+order (filename order for a folder). With **Auto**, the covers grid stays
+neutral and each gallery takes its colours from its own cover. The
+individual photo view keeps that gallery’s colours. Studio estimates row breaks,
+colour and visible watermarks. It can't see server settings, curated
+content, embedded captions, smart layout choices or encoded copies.
+It doesn't verify protection or which galleries are actually public.
+
+Studio skips files the browser can't open. Use JPEG, PNG, WebP, AVIF or
+GIF supported by your browser. If a file becomes unavailable, choose the
+folder again. Photos load as you scroll and dense rows may use smaller
+stills. Closing the preview releases its images. The organiser keeps
+your local selection in this tab until you replace or clear it, switch
+profiles, reload or close Studio. Browsing adds nothing to exports.
 
 ### Save and reopen a Studio bundle
 
@@ -894,7 +926,7 @@ manually. Empty or oversized selections leave your previews in place.
    new folders, follow in their usual order. Leave the box off to keep the
    order from your site. **Remove** clears just that gallery’s settings and previews.
 3. Choose a **Layout** and compare **Desktop** and **Mobile**. **Site default**
-   keeps the existing layout. The preview uses sample titles and up to
+   keeps the existing layout. The quick preview uses sample titles and up to
    three photos. Your published titles, curated layouts, captions, file
    flags and the rest of the gallery can change how rows fit.
 4. Use the folder previews or **Choose photos** to replace this gallery’s
@@ -904,7 +936,7 @@ manually. Empty or oversized selections leave your previews in place.
 5. To put some photos first, choose just those files. Drag a row onto
    another position, tap the arrows or focus an arrow and press Enter or
    Space. Moving a photo saves the entire list in the editor. **Use this
-   order** saves it without moving anything. The preview shows the first
+   order** saves it without moving anything. The quick preview shows the first
    three selected photos in that order. The site puts all remaining photos,
    including new arrivals, after them in their [usual order](#photo-order).
    You can arrange photos with **Show these galleries first** turned off.
@@ -940,21 +972,27 @@ Keep private files outside the photos folder.
    choose your Photos folder. For individual files, enter the gallery link or
    ID in **Organise galleries**, choose **Open for text**, then **Choose photos**.
    Check the ID against your site map, especially for curated galleries.
-2. Choose **Edit text** under a thumbnail. **Title** appears under the photo,
-   **Description** in the viewer and **Alt text for screen readers** describes
-   what the picture shows. All three can be public, including in search
-   results and link previews, even with original protection on.
+2. Choose **Edit text** under a thumbnail. **Title** appears under the photo.
+   **Description** and **Copyright** appear in the viewer. Enter the credit
+   you want visitors to see, such as “2026 River Studio”. **Alt text for
+   screen readers** describes what the picture shows. Copyright is never
+   used as alt text. All these fields are public even with original protection
+   on. Titles, descriptions and alt text can also appear in link previews.
 3. Typing checks a field. Check an empty field to clear it, including any
    matching text in `content.json` or enabled JPEG captions. Clearing alt
    text restores the usual [screen reader fallback](#use-titles-and-captions-from-lightroom).
    Uncheck a field to remove its Studio override and use the site’s own
-   text again. The preview shows your edits only. Studio never imports
-   embedded captions or turns on `SHOW_PHOTO_CAPTIONS`.
+   text again. The quick preview includes the credit beneath the photo.
+   In **Browse portfolio**, open the photo to see it in the viewer. Studio
+   shows your edits only. It never changes your photos, imports embedded
+   text or turns on `SHOW_PHOTO_CAPTIONS`. Only a copyright credit you enter
+   in `photoText` appears in the viewer. Darkroom does not take it from
+   EXIF, Lightroom or extra keys in `content.json`.
 4. Choose **Apply text**. In **Export**, review public photo text and
    protection, then download `appearance.json` (16 KiB total). Back up the
    existing file, copy the download to `/config/appearance.json` and restart
-   Darkroom. Use a version that supports `photoText`. Older versions reject
-   unknown settings. Reopen the download with **Import** to edit saved text
+   Darkroom. Update Studio and Darkroom together before using `copyright`.
+   Older versions reject unknown settings. Reopen the download with **Import** to edit saved text
    by filename or select your photos again for thumbnails.
 
 Edits follow the exact gallery ID and filename, including capitals, even
@@ -962,6 +1000,28 @@ if you replace the image. Remove old text before reusing a filename.
 Darkroom skips missing or ambiguous matches within each gallery. The same
 filename in another gallery has its own text. Text edits alone leave
 discovery, order and links intact. No curated gallery list is needed.
+
+#### Edit several photos in one gallery
+
+1. Choose **Edit multiple photos**. Tick the filenames you want or choose
+   **Select all**. The list includes saved text and ordered filenames even
+   when their thumbnails are missing. With the keyboard, use Tab to move
+   between controls and Space to toggle a checkbox.
+2. For each shared title, description or copyright, choose **Keep** to
+   preserve each photo’s current value, **Replace** to enter shared text,
+   **Clear** to suppress that field or **Use site text** to remove the
+   Studio override. For copyright, removing the override removes the credit.
+3. Set alt text separately beside each selected filename. Describe what
+   distinguishes the photo. Without its own alt text, a photo may inherit
+   the same description or title as the rest of the group.
+4. Choose **Review changes** to compare old and new values by filename.
+   **Back to editing** keeps your selections. **Cancel** or Escape discards
+   the batch. **Apply changes** updates the open draft in one step. Each
+   copy of shared text counts towards the 16 KiB limit. If the edits do
+   not fit, shorten the text or select fewer photos.
+5. Save changes to your profile if you use one. A Studio bundle or profile
+   backup includes saved photo text and filenames, so keep it private.
+   Export and install `appearance.json` as above to publish the edits.
 
 ### Set up the file by hand
 
@@ -991,7 +1051,7 @@ discovery, order and links intact. No curated gallery list is needed.
 | `protectOriginals` | `PROTECT_ORIGINALS` | `false` | `false` for public originals, `true` for marked copies only, `"unmarked"` for copies without a mark |
 | `galleries` | — | `[]` | One entry per gallery ID, e.g. `[{"id":"film","layout":"urban","cover":"Dawn.jpg","photoOrder":["Sunset.jpg","Dawn.jpg"]}]`. Only `id` is required. Use each filename once in `photoOrder`, without a folder path. |
 | `useGalleryOrder` | — | `false` | `true` puts published galleries in the order listed above, followed by the rest |
-| `photoText` | — | `[]` | One entry per gallery and filename, e.g. `[{"gallery":"film","file":"Dawn.jpg","caption":"First light","alt":"Sunrise over the harbour"}]`. Include at least one of `caption` (title), `description` or `alt`. [How overrides work](#edit-photo-text) |
+| `photoText` | — | `[]` | One entry per gallery and filename, e.g. `[{"gallery":"film","file":"Dawn.jpg","caption":"First light","alt":"Sunrise over the harbour","copyright":"2026 River Studio"}]`. Include at least one of `caption` (title), `description`, `alt` or `copyright`. [How overrides work](#edit-photo-text) |
 
 Inside a gallery entry, add `"focalPoints":{"Dawn.jpg":[80,25]}` to keep
 the point 80% from the left and 25% from the top in view. Use exact
