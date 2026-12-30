@@ -3,7 +3,7 @@
 use maud::{Html, html};
 use serde_json::Value;
 
-use super::{Site, items, original, picture, text};
+use super::{Site, fallback, items, picture, text};
 use crate::{language::Language, photos, placeholders};
 use std::{cell::OnceCell, collections::HashMap};
 
@@ -146,7 +146,7 @@ impl<'a> Photo<'a> {
             n: index + 1,
             id,
             ratio,
-            src: original(data, "src"),
+            src: fallback(data, "src"),
             sizes: OnceCell::new(),
             marked: site.model["markPlaceholders"] == true && data["placeholder"] == true,
             panorama: site.model["mobilePanorama"] == true && ratio >= PANORAMA_RATIO,
@@ -289,7 +289,7 @@ impl<'a> Photo<'a> {
         let sizes = sizes_attr(self.sizes.get().expect("rendered tile"));
         let viewer = format!("(scripting: enabled) 100vw, {sizes}");
         let sources = items(self.data, "sources");
-        // The fallback src already identifies the versioned original. Only
+        // The fallback src identifies the versioned original or WebP. Only
         // discovered photos with responsive alternatives can upgrade.
         let zoom = self.data["originalBytes"]
             .as_u64()

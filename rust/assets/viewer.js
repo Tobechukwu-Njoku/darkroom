@@ -304,9 +304,11 @@
   async function upgrade(view) {
     if (active !== view || visible() !== view.shot || !needsDetail(view)) return;
     const url = new URL(view.img.src);
+    const params = url.searchParams;
+    const original = params.has('original') && params.has('v');
+    const webp = params.get('format') === 'webp' && /^[a-f0-9]{64}$/.test(params.get('hash'));
     if (url.origin !== location.origin || !url.pathname.startsWith('/images/') ||
-        !url.searchParams.has('original') || !url.searchParams.has('v') ||
-        url.searchParams.getAll('photo').at(-1) !== view.shot.id.split('-')[1] ||
+        (!original && !webp) || params.getAll('photo').at(-1) !== view.shot.id.split('-')[1] ||
         failed.has(url.href)) return;
     const image = new Image();
     view.original = image;

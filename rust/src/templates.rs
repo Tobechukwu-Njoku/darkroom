@@ -157,7 +157,17 @@ fn picture(data: &Value, sizes: &str, fallback: &Html) -> Html {
     }
 }
 
-fn original(data: &Value, key: &str) -> String {
+fn compatibility_source(data: &Value) -> Option<&Value> {
+    // Only the verified library can populate sources, including on About.
+    items(data, "sources")
+        .iter()
+        .find(|s| s["fallback"].is_string())
+}
+
+fn fallback(data: &Value, key: &str) -> String {
+    if let Some(webp) = compatibility_source(data) {
+        return text(webp, "fallback").to_owned();
+    }
     let mut url = image_url(text(data, key));
     if !items(data, "sources").is_empty() {
         url.insert_str(url.find('?').expect("versioned photo") + 1, "original&");
@@ -489,7 +499,7 @@ impl<'a> Site<'a> {
             .peekable();
         html! {
             (picture(about, "160px", &html! {
-            img.portrait loading="lazy" src=(original(about, "photo")) alt=(self.lang.portrait)
+            img.portrait loading="lazy" src=(fallback(about, "photo")) alt=(self.lang.portrait)
                 style=[about["h"].as_u64().map(|_| "height:auto")] width=[about["w"].as_u64()] height=[about["h"].as_u64()];
             }))
             h2 { (text(self.model, "name")) }
@@ -532,7 +542,7 @@ impl<'a> Site<'a> {
                 input type="hidden" name=(if multiple { "favourite" } else { "photo" }) value=(key);
                 a.enquiry href=(self.lang.url(&photo.link)) {
                     (picture(data, "80px", &html! {
-                        img src=(original(data, "src")) alt=(if data["contextualAlt"] == true { "" } else { text(data, "alt") });
+                        img src=(fallback(data, "src")) alt=(if data["contextualAlt"] == true { "" } else { text(data, "alt") });
                     }))
                     span { (text(gallery, "title")) " · " (self.lang.photo) " " (photo.index + 1) }
                 }
@@ -648,7 +658,7 @@ impl<'a> Site<'a> {
                         a.cover href=(self.lang.url(id)) {
                             @if let Some(photo) = self.cover(category) {
                                 (picture(photo, sizes, &html! {
-                                    img loading="lazy" decoding="async" src=(original(photo, "src"))
+                                    img loading="lazy" decoding="async" src=(fallback(photo, "src"))
                                         alt="" width=(photo["w"]) height=(photo["h"]) style=[photo["cropStyle"].as_str()];
                                 }))
                                 @if self.model["markPlaceholders"] == true && photo["placeholder"] == true {
