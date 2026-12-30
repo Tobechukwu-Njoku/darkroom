@@ -24,7 +24,8 @@ async function open(browser, viewport, options = {}) {
 }
 
 async function checkMouse(browser) {
-  const { page, requests } = await open(browser, { width: 1100, height: 320 });
+  // With the strip visible, 800 pixels still cover 2x but not the wheel zoom.
+  const { page, requests } = await open(browser, { width: 1100, height: 360 });
   const img = page.locator(image);
   const key = k => page.keyboard.press(k);
   const { x, y, width, height } = await img.boundingBox();
@@ -88,7 +89,7 @@ async function checkFilmstrip(browser) {
   try {
     assert.match(await img.evaluate(e => e.currentSrc), /w=800/);
     await page.clock.install();
-    await strip.click();
+    assert.equal(await strip.getAttribute('aria-expanded'), 'true');
     await page.locator(zoom).click();
     // Let the first zoom check finish before changing only the fitted size.
     await page.clock.fastForward(250);
@@ -159,7 +160,7 @@ async function checkLoading(browser) {
   await page.waitForTimeout(350);
   assert.equal(requests.length, 2, 'one attempt per photo, including decode failure');
   assert.equal(await page.locator('.detail').count(), 0, 'no stale or broken layer');
-  assert.equal(await page.locator('.shot:target img').evaluate(e => getComputedStyle(e).opacity), '1');
+  assert.equal(await page.locator('.shot:target picture img').evaluate(e => getComputedStyle(e).opacity), '1');
   for (const n of [3, 4]) {
     await page.locator('.shot:target .next').click();
     await page.locator('.shot:target:has(#shot-' + n + ') .close').waitFor();
@@ -198,7 +199,7 @@ async function checkSlowFit(browser) {
       await page.locator(zoom).waitFor();
       assert(await page.locator(zoom).isDisabled(), 'no magnifier activation before dimensions');
       // The gallery snapshot reserves the fit even before the header arrives.
-      const preview = page.locator(first + ' canvas');
+      const preview = page.locator(first + ' .preview canvas');
       await preview.waitFor();
       const fit = await img.boundingBox();
       assert.deepEqual(await preview.boundingBox(), fit);
