@@ -1228,6 +1228,11 @@ shared links and **Resume photo**. The white border marks the current
 photo. Swipe along the strip on a narrow screen and tap a thumbnail to
 jump to that photo.
 
+Thumbnail previews grow when the screen has room in both directions.
+On phones and short windows the strip stays compact to leave room for
+the main photo. Each preview fits the whole image, including corner
+watermarks.
+
 Choose **Hide thumbnails** to collapse the strip. It stays hidden as you
 browse, even if you close and reopen the viewer on the same page. Choose
 **Show thumbnails** to bring it back. Reloading the page resets this choice.
