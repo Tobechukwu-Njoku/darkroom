@@ -105,10 +105,14 @@ async function scanFolder(collect) {
   folderStatus.textContent = 'Looking for galleries…';
   cancelImport.hidden = false;
   const groups = new Map();
+  const unsupported = new Set();
   let total = 0;
   let problem = 'Could not read one Photos folder. Try the picker or add gallery links below.';
   try {
     await collect((folder, name, read) => {
+      // Recognise common source formats without reading them or retaining paths.
+      const type = name.match(/^[^.].*\.(heic|heif|tiff?|bmp|jxl|jp2|jpe|jfif|ps[db]|raw|dng|arw|cr[23w]|nef|nrw|raf|orf|rw2|pef|srw|x3f)$/i);
+      if (type) unsupported.add(type[1].toUpperCase());
       if (!photoName(name) || name.includes('\uFFFD')) return;
       if (++total > 2500) {
         problem = 'Over 2,500 candidate photos. Choose a smaller set or add individual galleries below.';
@@ -156,15 +160,16 @@ async function scanFolder(collect) {
       if (album.length) found.set(id, { folder, photos: album });
     }
     if (signal.aborted) return;
-    const help = uncertain ? ' Some IDs could not be verified. Add their site map links below.' : '';
+    const help = (unsupported.size ? ' Unsupported formats skipped: ' + [...unsupported].sort().join(', ') + '.' : '') +
+      (uncertain ? ' Some IDs could not be verified. Add their site map links below.' : '');
     if (!found.size) {
-      folderStatus.textContent = 'No readable photos directly inside gallery folders. Previews unchanged.' + help;
+      folderStatus.textContent = 'No readable photos directly inside gallery folders. Previews unchanged. Check the file format and browser support.' + help;
       return;
     }
     for (const album of found.values()) count += album.photos.length;
     showFolder(found);
     folderStatus.textContent = 'Local galleries: ' + found.size + ' · Photos: ' + count + '.' +
-      (count < total ? ' Some files were skipped.' : '') + help;
+      (count < total ? ' Some files were skipped. Check for damaged or unsupported images.' : '') + help;
   } catch {
     if (!signal.aborted) folderStatus.textContent = problem + ' Previews unchanged.';
   } finally {

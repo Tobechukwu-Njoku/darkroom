@@ -307,6 +307,16 @@ dialog::backdrop { background: #0c161acc; }
 .stage { flex: 1; min-height: 0; display: grid; justify-items: center; align-items: start; }
 .screen { position: relative; overflow: hidden; border-radius: 14px; background: #060608; box-shadow: 0 8px 30px #21362a29; }
 iframe { position: absolute; border: none; transform-origin: top left; }
+#fullPreview {
+  width: 100%; max-width: none; height: 100dvh; max-height: none;
+  margin: 0; padding: .7rem; border: 0; color: inherit; background: #e6e9e6;
+}
+#fullPreview[open] { display: flex; flex-direction: column; gap: .55rem; }
+#browseGallery { flex: 1; min-width: 8rem; max-width: 26rem; }
+#previewLimits { margin: 0; font-size: .86rem; }
+#browseStage { position: relative; flex: 1; min-height: 10rem; overflow: hidden; }
+#browseStage iframe { top: 0; }
+html:has(#fullPreview[open]) { overflow: hidden; }
 @media (max-width: 820px) {
   .top { padding: .9rem 1rem; }
   main { display: block; }
@@ -333,6 +343,12 @@ iframe { position: absolute; border: none; transform-origin: top left; }
   .top { gap: .8rem; }
   #download { font-size: .85rem; }
   .preview .toolbar h2 { display: none; }
+  #browse { font-size: .84rem; padding: .35rem .5rem; }
+  .preview:has(#browse:not([hidden])) .devices svg { display: none; }
+  #fullPreview .toolbar { justify-content: space-between; gap: .4rem; }
+  #browseGallery { max-width: none; }
+  #fullPreview .devices { order: 1; margin-inline: auto; }
+  #exitPreview { padding-inline: .55rem; }
 }
 @media (max-height: 560px) {
   .preview { position: static; height: auto; min-height: 0; }

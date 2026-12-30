@@ -132,7 +132,7 @@ An existing gallery called `photos/Drafts` still works like any other gallery.
 
 2. **Preview privately.** In a fresh tab of [offline Studio](#preview-changes-offline),
    open **Galleries → Choose Photos folder** and select **Drafts** on your
-   computer or private file share. Select **Wildlife** and try Desktop and
+   computer or private file share. Choose **Browse portfolio → Wildlife** and try Desktop and
    Mobile. Studio reads the pictures locally. Keep exported settings outside
    the site too. Edits can include gallery names and filenames.
 3. **Check the exports.** With Darkroom already downloaded, open the Unraid
@@ -731,7 +731,8 @@ file changes. Environment settings take priority, including an explicit `false`.
    choose [automatic discovery](#automatic-galleries). Review everything in
    Photos before enabling discovery. A `categories` list in `content.json`
    takes priority. You can also [organise your galleries](#organise-galleries)
-   independently of which ones you publish.
+   independently of which ones you publish. After choosing photos, use
+   [Browse portfolio](#browse-a-local-portfolio) to look through them.
 3. In **Style**, preview a portfolio template or pick a font pair and a theme.
    **Still waters** gives landscapes room, **Field notes** groups photos in
    rounded rows and **After hours** pairs warm colours with a tight urban grid.
@@ -783,6 +784,35 @@ A failed import leaves the previous settings in place. Fix the file and import
 again before replacing it. **Reset** clears Unraid drafts and previews,
 keeping protection and watermark settings if **Protect originals** is on.
 Nothing is uploaded.
+
+### Browse a local portfolio
+
+1. In **Galleries**, choose the parent **Photos** folder or drop it on the
+   folder picker. You can also open a gallery in **Organise galleries** and
+   choose individual photos. The quick preview shows up to three pictures.
+2. Choose **Browse portfolio** above the quick preview. Open a cover or
+   choose a gallery from the list. This includes every gallery with readable
+   local photos, even private drafts. **Not selected** marks galleries
+   outside your current built-in selection. Browsing never publishes files
+   or changes the gallery being edited.
+3. Compare **Desktop** and **Mobile**. Open any photo and use **Previous**,
+   **Next** or the arrow keys. **Gallery** or Escape returns to that photo
+   in the grid. Choose **All covers** to start again. **Exit preview** or
+   Escape from a grid returns to Studio. Make edits and reopen to see them.
+
+Studio uses the current branding, styling, cover crops, gallery and photo
+order, and your photo text. Unranked files follow the local selection
+order (filename order for a folder). The preview estimates row breaks,
+colour and visible watermarks. It can't see server settings, curated
+content, embedded captions, smart layout choices or encoded copies.
+It doesn't verify protection or which galleries are actually public.
+
+Studio skips files the browser can't open. Use JPEG, PNG, WebP, AVIF or
+GIF supported by your browser. If a file becomes unavailable, choose the
+folder again. Photos load as you scroll and dense rows may use smaller
+stills. Closing the preview releases its images. The organiser keeps
+your local selection in this tab until you replace or clear it, switch
+profiles, reload or close Studio. Browsing adds nothing to exports.
 
 ### Save and reopen a Studio bundle
 
@@ -867,7 +897,7 @@ manually. Empty or oversized selections leave your previews in place.
    new folders, follow in their usual order. Leave the box off to keep the
    order from your site. **Remove** clears just that gallery’s settings and previews.
 3. Choose a **Layout** and compare **Desktop** and **Mobile**. **Site default**
-   keeps the existing layout. The preview uses sample titles and up to
+   keeps the existing layout. The quick preview uses sample titles and up to
    three photos. Your published titles, curated layouts, captions, file
    flags and the rest of the gallery can change how rows fit.
 4. Use the folder previews or **Choose photos** to replace this gallery’s
@@ -877,7 +907,7 @@ manually. Empty or oversized selections leave your previews in place.
 5. To put some photos first, choose just those files. Drag a row onto
    another position, tap the arrows or focus an arrow and press Enter or
    Space. Moving a photo saves the entire list in the editor. **Use this
-   order** saves it without moving anything. The preview shows the first
+   order** saves it without moving anything. The quick preview shows the first
    three selected photos in that order. The site puts all remaining photos,
    including new arrivals, after them in their [usual order](#photo-order).
    You can arrange photos with **Show these galleries first** turned off.
