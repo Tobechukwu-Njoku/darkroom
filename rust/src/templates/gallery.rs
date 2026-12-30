@@ -238,11 +238,11 @@ impl<'a> Photo<'a> {
                         stroke-linejoin="round" aria-hidden="true" {
                         path d="M12 15V3m-5 5 5-5 5 5M4 12v9h16v-9" {}
                     }
-                    "Share"
+                    (self.lang.viewer.share)
                 }
                 span.share-status role="status" {}
                 @if let Some(key) = enquiry {
-                    a.enquire href=(self.lang.url(&format!("/contact?photo={key}"))) { "Enquire" }
+                    a.enquire href=(self.lang.url(&format!("/contact?photo={key}"))) { (self.lang.viewer.enquire) }
                     @if key.len() <= crate::contact::MAX_KEY {
                         @let lang = site.multilingual().then_some(self.lang.code);
                         button.favourite hidden type="button" data-key=(key) lang=[lang]
@@ -307,28 +307,24 @@ impl<'a> Photo<'a> {
                 format!("--detail:image-set(url(\"{url}\") type(\"image/avif\"),url(\"{webp}\") type(\"image/webp\"))")
             }
         });
-        // The viewer region and controls still have English names. Restore
-        // the page language for the focused group, image and authored legend.
-        let english = self.lang.fallback();
-        let language = english.map(|_| self.lang.code);
         html! {
-            div.shot id=(&self.id) tabindex="-1" role="group" aria-label=(group) lang=[language] style={"--r:" (ratio)} {
+            div.shot id=(&self.id) tabindex="-1" role="group" aria-label=(group) style={"--r:" (ratio)} {
                 span.shot-alias id={"shot-" (n)} tabindex="-1" {}
-                a.close href={"#tile-" (n)} aria-label="Close viewer and return to photograph" lang=[english] {
+                a.close href={"#tile-" (n)} aria-label=(self.lang.viewer.close) {
                     span.backdrop {}
                 }
                 (picture(self.data, &viewer, &html! {
                     img loading="lazy" fetchpriority="low" style=[detail] data-zoom=[zoom] src=(&self.src) alt=(alt)
                         aria-hidden=[contextual.then_some("true")];
                 }))
-                div.controls lang=[english] {
+                div.controls {
                     @if count > 1 {
-                        a.prev href={"#" (&prev.id)} aria-label="Previous photograph" { (chevron()) }
+                        a.prev href={"#" (&prev.id)} aria-label=(self.lang.viewer.previous) { (chevron()) }
                     }
                     div.legend {
                         span aria-hidden=[contextual.then_some("true")] { (n) " / " (count) }
                         @if has_text || !settings.is_empty() {
-                            p tabindex=[has_text.then_some("0")] lang=[language] {
+                            p tabindex=[has_text.then_some("0")] {
                                 (caption)
                                 @if !description.is_empty() {
                                     @if !caption.is_empty() { br; }
@@ -336,14 +332,14 @@ impl<'a> Photo<'a> {
                                 }
                                 @if !copyright.is_empty() {
                                     @if !caption.is_empty() || !description.is_empty() { br; }
-                                    span.copyright lang=[english] { "Copyright · " (copyright) }
+                                    span.copyright { (self.lang.viewer.copyright) " · " (copyright) }
                                 }
-                                @if !settings.is_empty() { span.exif lang=[english] { (settings) } }
+                                @if !settings.is_empty() { span.exif lang=[self.lang.fallback()] { (settings) } }
                             }
                         }
                     }
                     @if count > 1 {
-                        a.next href={"#" (&next.id)} aria-label="Next photograph" { (chevron()) }
+                        a.next href={"#" (&next.id)} aria-label=(self.lang.viewer.next) { (chevron()) }
                     }
                     (self.actions(site, gallery, enquiry))
                 }
@@ -398,7 +394,19 @@ pub(super) fn render(
         html! {
             section.gallery data-gallery=(id) aria-label={(site.lang.text(category,"title")) " " (site.lang.gallery)} { (tiles) }
             @if !photos.is_empty() {
-                div.viewer role="region" aria-label="Photo viewer" lang=[site.lang.fallback()] {
+                @let labels = &site.lang.viewer;
+                div.viewer role="region" aria-label=(labels.name)
+                    data-resume-photo=(labels.resume_photo) data-zoom-in=(labels.zoom)
+                    data-reset-zoom=(labels.reset_zoom) data-copy=(labels.copy)
+                    data-copied=(labels.copied) data-play=(labels.play)
+                    data-pause-show=(labels.pause_show) data-fullscreen=(labels.fullscreen)
+                    data-exit-fullscreen=(labels.exit_fullscreen) data-show=(labels.show)
+                    data-hide=(labels.hide) data-nearby=(labels.nearby)
+                    data-saved=(labels.saved) data-show-all=(labels.show_all)
+                    data-all=(labels.all) data-back=(labels.back)
+                    data-exhibition=(labels.exhibition) data-start=(labels.start)
+                    data-pause=(labels.pause) data-resume=(labels.resume)
+                    data-exit=(labels.exit) {
                     @for photo in &photos {
                         (photo.shot(site, id, &photos, photo.publish(id, gallery, published).as_deref()))
                     }

@@ -6,6 +6,7 @@
 // as config/content.json. Wait for both photographs before starting.
 const assert = require('node:assert/strict');
 const favourites = require('./favourites-languages.cjs');
+const viewer = require('./viewer-languages.cjs');
 const { chromium, firefox, webkit } = require('playwright');
 const origin = process.argv[2];
 const authored = process.argv.includes('--authored') && require('./fixtures/translations.json').translations;
@@ -21,11 +22,11 @@ async function check(browser, javaScriptEnabled) {
   const language = page.locator('body > .languages');
   const shot = page.locator('.shot:target');
   const checkShotLanguage = async code => {
-    // :lang tests the inherited language, including the English viewer region.
+    // Check the effective language of the content and the surrounding controls.
     const matches = await shot.evaluate((group, [lang, scripts]) => {
       const selected = ':lang(' + lang + ')';
-      const controls = ['.close', '.prev', '.next', '.permalink', '.enquire'];
-      if (scripts) controls.push('.play', '.zoom', '.thumbnails');
+      const controls = ['.close', '.prev', '.next', '.permalink', '.enquire', '.share-status'];
+      if (scripts) controls.push('.play', '.zoom', '.thumbnails', '.exhibit');
       return {
         group: group.matches('[role="group"]' + selected),
         image: group.querySelector('picture img').matches(selected),
@@ -33,11 +34,11 @@ async function check(browser, javaScriptEnabled) {
         heart: group.querySelector('.favourite').matches(selected),
         feedback: group.querySelector('.saved').matches(selected),
         switcher: group.querySelector('.photo-language summary').matches(selected),
-        english: controls.filter(selector => !group.querySelector(selector)?.matches(':lang(en)')),
+        mismatches: controls.filter(selector => !group.querySelector(selector)?.matches(selected)),
       };
     }, [code, javaScriptEnabled]);
     assert.deepEqual(matches, {
-      group: true, image: true, legend: true, heart: true, feedback: true, switcher: true, english: [],
+      group: true, image: true, legend: true, heart: true, feedback: true, switcher: true, mismatches: [],
     }, code + ' with scripts ' + javaScriptEnabled);
   };
   const inside = async locator => {
@@ -128,6 +129,7 @@ async function check(browser, javaScriptEnabled) {
     try {
       for (const scripts of [false, true]) await check(browser, scripts);
       await favourites(browser, origin);
+      for (const scripts of [false, true]) await viewer(browser, origin, scripts);
     } catch (error) {
       throw new Error(engine.name(), { cause: error });
     } finally {
