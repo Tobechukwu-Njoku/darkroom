@@ -1,9 +1,12 @@
 // node tests/languages.cjs ORIGIN
 // MULTILINGUAL=true HOME_PAGE=covers GALLERIES=film,urban PUBLIC_URL set.
 // Use two synthetic photos in film and one in urban.
+// For --authored, use film/a.jpg, film/b.jpg and fixtures/translations.json
+// as config/content.json. Wait for both photographs before starting.
 const assert = require('node:assert/strict');
 const { chromium, firefox, webkit } = require('playwright');
 const origin = process.argv[2];
+const authored = process.argv.includes('--authored') && require('./fixtures/translations.json').translations;
 const names = {
   en: 'English', fr: 'Français', es: 'Español', de: 'Deutsch', it: 'Italiano',
 };
@@ -35,14 +38,25 @@ async function check(browser, javaScriptEnabled) {
     assert.equal(await page.locator('html').getAttribute('lang'), code);
     assert.equal(await language.locator('[aria-current="page"]').innerText(), name);
     await inside(language.locator('a'));
+    const gallery = authored?.[code]?.galleries.film;
+    const photo = gallery?.photos['b.jpg'];
+    if (authored) {
+      assert.equal(await page.locator('main .cover').first().locator('span').last().textContent(), gallery?.title ?? 'Film');
+    }
     await page.locator('main .cover').first().click();
     await page.waitForURL(new URL('/film' + suffix, origin).href);
+    if (authored) {
+      assert.equal(await page.locator('main h1').textContent(), gallery?.title ?? 'Film');
+      assert.equal(await page.locator('#tile-2 img').getAttribute('alt'), photo?.alt ?? 'B');
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
     await page.locator('.menu').click();
     await inside(page.locator('#menu a'));
     await page.locator('#close-menu').click();
     await page.locator('#tile-2').click();
     await shot.locator('.close').waitFor();
     const id = await shot.getAttribute('id');
+    if (photo) assert((await shot.locator('.legend').textContent()).includes(photo.caption));
     const summary = shot.locator('.photo-language summary');
     await inside(summary);
     const close = await shot.locator('.close').boundingBox();
@@ -56,10 +70,19 @@ async function check(browser, javaScriptEnabled) {
     await shot.locator('[hreflang="' + next + '"]').click();
     await page.waitForURL(new URL(target, origin).href);
     assert.equal(await shot.getAttribute('id'), id);
+    if (authored) {
+      const selected = authored[next].galleries.film.photos['b.jpg'];
+      assert.equal(await shot.locator('img').first().getAttribute('alt'), selected.alt);
+      assert((await shot.locator('.legend').textContent()).includes(selected.caption));
+    }
     assert.equal(await shot.locator('.permalink').getAttribute('href'), target);
     await shot.locator('.enquire').click();
     const input = page.locator('input[name="photo"]');
     assert.equal(await input.inputValue(), 'film.' + id);
+    if (authored) {
+      assert.equal(await page.locator('.enquiry img').getAttribute('alt'),
+        authored[next].galleries.film.photos['b.jpg'].alt);
+    }
     // Return via English so the next keyboard switch always changes the URL.
     await language.locator('[hreflang="en"]').click();
     await page.waitForURL(new URL('/contact?photo=film.' + id, origin).href);

@@ -361,14 +361,16 @@ impl AppState {
             &content.folders,
             cfg.show_gallery_intros,
             &appearance.photo_text,
+            &content.translations,
         );
         // All consumers (including share and enquiry indices) see the same final sequence.
+        let languages = Language::available(&content.model);
         for category in content.model["categories"]
             .as_array_mut()
             .expect("validated categories")
         {
             crate::templates::organise_photos(category, appearance);
-            photos::label_positions(category);
+            photos::label_positions(category, languages);
         }
         Ok(content)
     }

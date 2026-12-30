@@ -110,6 +110,7 @@ pub(crate) type PhotoIndex = HashMap<String, PublishedPhoto>;
 
 struct Photo<'a> {
     data: &'a Value,
+    content: &'a Value,
     n: usize,
     id: String,
     ratio: f64,
@@ -143,6 +144,7 @@ impl<'a> Photo<'a> {
         let metadata = site.image_metadata(data);
         Self {
             data,
+            content: site.lang.photo_text(data),
             n: index + 1,
             id,
             ratio,
@@ -173,9 +175,9 @@ impl<'a> Photo<'a> {
         };
         let attr = sizes_attr(&sizes);
         self.sizes.set(sizes).expect("one tile per photo");
-        let alt = text(self.data, "alt");
-        let contextual = self.data["contextualAlt"] == true;
-        let caption = text(self.data, "caption");
+        let alt = text(self.content, "alt");
+        let contextual = self.content["contextualAlt"] == true;
+        let caption = text(self.content, "caption");
         let image = self.metadata.is_some();
         html! {
             figure.ph.panorama[self.panorama] style={"--r:" (self.ratio) ";" (style)}
@@ -262,20 +264,20 @@ impl<'a> Photo<'a> {
     fn shot(&self, site: &Site<'_>, gallery: &str, photos: &[Self], enquiry: Option<&str>) -> Html {
         let count = photos.len();
         let n = self.n;
-        let position = format!("Photo {n} of {count}");
+        let position = self.lang.photo_position(n, count, "");
         // Focus lands on the group. Keep its position on the image for
         // favourites, but announce the contextual label only on the group.
-        let contextual = self.data["contextualAlt"] == true;
+        let contextual = self.content["contextualAlt"] == true;
         let (group, alt) = if contextual {
-            (text(self.data, "alt"), position.as_str())
+            (text(self.content, "alt"), position.as_str())
         } else {
-            (position.as_str(), text(self.data, "alt"))
+            (position.as_str(), text(self.content, "alt"))
         };
         let prev = &photos[if n == 1 { count - 1 } else { n - 2 }];
         let next = &photos[n % count];
-        let caption = text(self.data, "caption");
+        let caption = text(self.content, "caption");
         let settings = text(self.data, "viewerExif");
-        let description = text(self.data, "viewerDescription");
+        let description = text(self.content, "viewerDescription");
         let copyright = text(self.data, "copyright").trim();
         let has_text = !caption.is_empty() || !description.is_empty() || !copyright.is_empty();
         // Several gallery slots can share one SVG. Only its painted area
@@ -389,7 +391,7 @@ pub(super) fn render(
     (
         preload,
         html! {
-            section.gallery data-gallery=(id) aria-label={(text(category,"title")) " " (site.lang.gallery)} { (tiles) }
+            section.gallery data-gallery=(id) aria-label={(site.lang.text(category,"title")) " " (site.lang.gallery)} { (tiles) }
             @if !photos.is_empty() {
                 div.viewer role="region" aria-label="Photo viewer" lang=[site.lang.fallback()] {
                     @for photo in &photos {

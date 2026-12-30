@@ -31,7 +31,7 @@ impl Site<'_> {
             Some(gallery),
             Some(selected),
             &self.public_url.path(path),
-            text(gallery, "title"),
+            self.lang.text(gallery, "title"),
         ))
     }
 
@@ -51,7 +51,7 @@ impl Site<'_> {
     ) -> Html {
         let name = self.photographer().and_then(Self::preview_text);
         let mut title =
-            Self::preview_text(gallery.map_or(self.lang.galleries, |g| text(g, "title")))
+            Self::preview_text(gallery.map_or(self.lang.galleries, |g| self.lang.text(g, "title")))
                 .unwrap_or_else(|| "Photography".into());
         if let Some(name) = &name {
             title.push_str(" · ");
@@ -59,6 +59,7 @@ impl Site<'_> {
         }
         let description = selected
             .and_then(|photo| {
+                let photo = self.lang.photo_text(photo);
                 ["description", "caption", "alt"]
                     .into_iter()
                     .find_map(|key| Self::preview_text(text(photo, key)))
@@ -90,7 +91,7 @@ impl Site<'_> {
                 meta property="og:image" content=(&image);
                 meta name="twitter:card" content="summary_large_image";
                 meta name="twitter:image" content=(image);
-                @if let Some(alt) = Self::preview_text(text(photo, "alt")) {
+                @if let Some(alt) = Self::preview_text(text(self.lang.photo_text(photo), "alt")) {
                     meta property="og:image:alt" content=(&alt);
                     meta name="twitter:image:alt" content=(alt);
                 }
@@ -101,7 +102,13 @@ impl Site<'_> {
     }
 
     fn photographer(&self) -> Option<&str> {
-        nonempty(self.model, "name").filter(|name| *name != "[Your Name]")
+        self.authored(self.model, "name")
+            .filter(|name| *name != "[Your Name]")
+    }
+
+    fn authored<'a>(&self, data: &'a Value, key: &str) -> Option<&'a str> {
+        let value = self.lang.text(data, key).trim();
+        (!value.is_empty()).then_some(value)
     }
 
     pub(super) fn canonical(&self, id: &str) -> String {
@@ -117,14 +124,16 @@ impl Site<'_> {
             .photographer()
             .map_or_default(|name| format!(" by {name}"));
         if let Some(category) = gallery {
-            if let Some(description) = nonempty(category, "description")
-                .or_else(|| nonempty(category, "folderIntroduction"))
+            if let Some(description) = self
+                .authored(category, "description")
+                .or_else(|| self.authored(category, "folderIntroduction"))
             {
                 return description.to_owned();
             }
             let mut description = format!("{title} photography{byline}.");
-            if let Some(line) =
-                nonempty(category, "tagline").or_else(|| nonempty(self.model, "slogan"))
+            if let Some(line) = self
+                .authored(category, "tagline")
+                .or_else(|| self.authored(self.model, "slogan"))
             {
                 description.push(' ');
                 description.push_str(line);
@@ -132,7 +141,8 @@ impl Site<'_> {
             return description;
         }
         match id {
-            "about" => nonempty(&self.model["about"], "bio")
+            "about" => self
+                .authored(&self.model["about"], "bio")
                 .filter(|bio| *bio != DEFAULT_BIO)
                 .map_or_else(
                     || {
@@ -169,6 +179,7 @@ impl Site<'_> {
     // Microdata attaches to the rendered figure without a second script block.
     pub(super) fn image_metadata(&self, photo: &Value) -> Option<Html> {
         let url = self.photo_url(photo)?;
+        let photo = self.lang.photo_text(photo);
         let description = nonempty(photo, "description").or_else(|| nonempty(photo, "alt"));
         Some(html! {
             link itemprop="contentUrl" href=(url);

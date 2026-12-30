@@ -31,6 +31,26 @@ fn clear_render_fields(photo: &mut Value) {
     fields.remove("namedCover");
     fields.remove("cropStyle");
     fields.remove("contextualAlt");
+    fields.remove("localized");
+}
+
+// Distribute only known text fields to the published model. Remove any
+// same-named internal fields supplied by a custom content.json first.
+fn localize<'a>(
+    data: &mut Value,
+    translations: impl Iterator<Item = (&'a str, &'a Value)>,
+    keys: &[&str],
+) {
+    data.as_object_mut()
+        .expect("validated content")
+        .remove("localized");
+    for (code, fields) in translations {
+        for &key in keys {
+            if let Some(value) = fields[key].as_str().filter(|s| !s.trim().is_empty()) {
+                data["localized"][code][key] = value.into();
+            }
+        }
+    }
 }
 
 pub(crate) fn encoded(path: &str) -> String {
@@ -186,92 +206,48 @@ impl Library {
         Ok(())
     }
 
-    pub(crate) fn populate<'a>(
-        &'a self,
+    pub(crate) fn populate(
+        &self,
         model: &mut Value,
         folders: &HashMap<String, String>,
         show_gallery_intros: bool,
         text: &PhotoTexts,
+        translations: &Value,
     ) {
         let auto = model["autoScanFolders"] == true;
+        let languages = crate::language::Language::available(model)
+            .iter()
+            .skip(1)
+            .filter_map(|l| Some((l.code, translations.get(l.code)?)))
+            .collect::<Vec<_>>();
+        localize(model, languages.iter().copied(), &["name", "slogan"]);
+        localize(
+            &mut model["about"],
+            languages.iter().map(|&(code, site)| (code, &site["about"])),
+            &["bio", "location"],
+        );
         for category in model["categories"]
             .as_array_mut()
             .expect("validated categories")
         {
             let id = category["id"].as_str().expect("validated id").to_owned();
             let folder = folders.get(&id).unwrap_or(&id);
-            let photos = category["photos"].as_array_mut().expect("validated photos");
-            let edits = text.get(&id);
-            // Defer just the matching tiles until we know whether another
-            // published photo in this gallery shares the same filename.
-            let mut pending = HashMap::new();
-            let mut prepare = |index, name: &str, source: &'a Photo, tile: &mut Value, fallback| {
-                if let Some(edit) = edits.and_then(|entries| entries.get(name))
-                    && tile["placeholder"] != true
-                {
-                    pending
-                        .entry(&edit.file)
-                        .or_insert_with(Vec::new)
-                        .push((index, source, fallback, edit));
-                } else {
-                    source.apply_text(tile, fallback, None);
-                }
-            };
-            // Local tiles and their preloads require a discovered, ready image
-            // even when scanning for additional photos is disabled.
-            let mut configured = HashSet::new();
-            let mut has_folder_photo = false;
-            let mut kept = 0;
-            photos.retain_mut(|photo| {
-                clear_render_fields(photo);
-                match self.version(&mut photo["src"]) {
-                    ImageRoute::Other => (),
-                    ImageRoute::Rejected => return false,
-                    ImageRoute::Local(path) => {
-                        let source = &self.photos[&path];
-                        source.populate(photo, &path, self.protected());
-                        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
-                        prepare(kept, name, source, photo, filename_alt(name, None));
-                        // Keep stand-ins in the deduplication set, but never let
-                        // them authorise publishing the folder's introduction.
-                        if parent == folder && photo["placeholder"] != true {
-                            has_folder_photo = true;
-                        }
-                        configured.insert(path);
-                    }
-                }
-                kept += 1;
-                true
-            });
-            let names = if auto {
-                self.ordered_images(folder, self.photo_order)
-            } else {
-                Vec::new()
-            };
-            for name in names {
-                let path = format!("{folder}/{name}");
-                let photo = &self.photos[&path];
-                if !self.displayable(photo) || configured.contains(&path) {
-                    continue;
-                }
-                let mut tile = json!({
-                    "src": format!("images/{}?{}", encoded(&path), photo.version_query(&path)),
-                });
-                photo.populate(&mut tile, &path, self.protected());
-                let fallback = filename_alt(&name, Some(&mut tile));
-                prepare(photos.len(), &name, photo, &mut tile, fallback);
-                photos.push(tile);
-            }
-            for matches in pending.into_values() {
-                let unique = matches.len() == 1;
-                for (index, source, fallback, edit) in matches {
-                    source.apply_text(&mut photos[index], fallback, unique.then_some(edit));
-                }
-            }
-            if photos.len() > kept {
-                has_folder_photo = true;
-                photos.retain(|photo| photo["placeholder"] != true);
-            }
+            let galleries = languages
+                .iter()
+                .filter_map(|&(code, site)| Some((code, site["galleries"].get(&id)?)))
+                .collect::<Vec<_>>();
+            localize(
+                category,
+                galleries.iter().copied(),
+                &["title", "tagline", "description"],
+            );
+            let has_folder_photo = self.populate_tiles(
+                category["photos"].as_array_mut().expect("validated photos"),
+                folder,
+                auto,
+                text.get(&id),
+                &galleries,
+            );
             let fields = category.as_object_mut().expect("validated category");
             fields.remove("folderIntroduction");
             if show_gallery_intros
@@ -280,9 +256,106 @@ impl Library {
                 && let Some(text) = self.gallery_introduction(folder)
             {
                 fields.insert("folderIntroduction".into(), Value::String(text));
+                for (code, gallery) in galleries {
+                    if let Some(intro) = gallery["introduction"].as_str() {
+                        category["localized"][code]["folderIntroduction"] = intro.into();
+                    }
+                }
             }
         }
-        let about = &mut model["about"];
+        self.populate_portrait(&mut model["about"]);
+    }
+
+    fn populate_tiles<'a>(
+        &'a self,
+        photos: &mut Vec<Value>,
+        folder: &str,
+        auto: bool,
+        edits: Option<&HashMap<String, PhotoText>>,
+        galleries: &[(&str, &Value)],
+    ) -> bool {
+        // Defer just the matching tiles until we know whether another
+        // published photo in this gallery shares the same filename.
+        let mut pending = HashMap::new();
+        let mut prepare = |index, name: &str, source: &'a Photo, tile: &mut Value, fallback| {
+            let edit = edits.and_then(|entries| entries.get(name));
+            let variants = galleries
+                .iter()
+                .filter_map(|&(code, gallery)| Some((code, gallery["photos"].get(name)?)))
+                .collect::<Vec<_>>();
+            if (edit.is_some() || !variants.is_empty()) && tile["placeholder"] != true {
+                pending
+                    .entry(name.to_owned())
+                    .or_insert_with(Vec::new)
+                    .push((index, source, fallback, edit, variants));
+            } else {
+                source.apply_text(tile, fallback, None, &[]);
+            }
+        };
+        // Local tiles and their preloads require a discovered, ready image
+        // even when scanning for additional photos is disabled.
+        let mut configured = HashSet::new();
+        let mut has_folder_photo = false;
+        let mut kept = 0;
+        photos.retain_mut(|photo| {
+            clear_render_fields(photo);
+            match self.version(&mut photo["src"]) {
+                ImageRoute::Other => (),
+                ImageRoute::Rejected => return false,
+                ImageRoute::Local(path) => {
+                    let source = &self.photos[&path];
+                    source.populate(photo, &path, self.protected());
+                    let (parent, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
+                    prepare(kept, name, source, photo, filename_alt(name, None));
+                    // Keep stand-ins in the deduplication set, but never let
+                    // them authorise publishing the folder's introduction.
+                    if parent == folder && photo["placeholder"] != true {
+                        has_folder_photo = true;
+                    }
+                    configured.insert(path);
+                }
+            }
+            kept += 1;
+            true
+        });
+        let names = if auto {
+            self.ordered_images(folder, self.photo_order)
+        } else {
+            Vec::new()
+        };
+        for name in names {
+            let path = format!("{folder}/{name}");
+            let photo = &self.photos[&path];
+            if !self.displayable(photo) || configured.contains(&path) {
+                continue;
+            }
+            let mut tile = json!({
+                "src": format!("images/{}?{}", encoded(&path), photo.version_query(&path)),
+            });
+            photo.populate(&mut tile, &path, self.protected());
+            let fallback = filename_alt(&name, Some(&mut tile));
+            prepare(photos.len(), &name, photo, &mut tile, fallback);
+            photos.push(tile);
+        }
+        for matches in pending.into_values() {
+            let unique = matches.len() == 1;
+            for (index, source, fallback, edit, variants) in matches {
+                let (edit, variants) = if unique {
+                    (edit, variants)
+                } else {
+                    (None, vec![])
+                };
+                source.apply_text(&mut photos[index], fallback, edit, &variants);
+            }
+        }
+        if photos.len() > kept {
+            has_folder_photo = true;
+            photos.retain(|photo| photo["placeholder"] != true);
+        }
+        has_folder_photo
+    }
+
+    fn populate_portrait(&self, about: &mut Value) {
         about["sources"] = Value::Null;
         let portrait = self.version(&mut about["photo"]);
         if let ImageRoute::Local(path) = portrait {
@@ -323,10 +396,36 @@ impl Library {
 }
 
 impl Photo {
-    fn apply_text(&self, tile: &mut Value, fallback: String, edit: Option<&PhotoText>) {
+    fn apply_text(
+        &self,
+        tile: &mut Value,
+        fallback: String,
+        edit: Option<&PhotoText>,
+        variants: &[(&str, &Value)],
+    ) {
         if let Some(edit) = edit {
             edit.apply(tile);
         }
+        let show_description =
+            self.captions.is_some() || edit.is_some_and(|e| e.description.is_some());
+        for &(code, fields) in variants {
+            let mut translated = json!({});
+            let mut show = show_description;
+            for key in ["caption", "description", "alt"] {
+                if let Some(value) = fields[key].as_str().filter(|s| !s.trim().is_empty()) {
+                    translated[key] = value.into();
+                    show |= key == "description";
+                } else if let Some(value) = tile.get(key) {
+                    translated[key] = value.clone();
+                }
+            }
+            self.resolve_text(&mut translated, fallback.clone(), show);
+            tile["localized"][code] = translated;
+        }
+        self.resolve_text(tile, fallback, show_description);
+    }
+
+    fn resolve_text(&self, tile: &mut Value, fallback: String, show_description: bool) {
         // Even an empty authored caption or description suppresses import
         // of that field. Keep the existing alt choice ahead of embedded text.
         let authored = photo_text(tile).map(str::to_owned);
@@ -344,7 +443,7 @@ impl Photo {
         }
         // An explicit Studio description can stand alone. Never reveal an
         // existing SEO description just because another field was edited.
-        if (self.captions.is_some() || edit.is_some_and(|e| e.description.is_some()))
+        if show_description
             && let Some(description) = tile["description"].as_str().map(str::trim)
             && !description.is_empty()
             && tile["caption"].as_str().map(str::trim) != Some(description)
@@ -456,22 +555,24 @@ impl Photo {
 
 // Only the final list accounts for unavailable files, curated positions
 // and the removal of stand-ins.
-pub(crate) fn label_positions(category: &mut Value) {
-    let title = category["title"]
-        .as_str()
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
+pub(crate) fn label_positions(category: &mut Value, languages: &[crate::language::Language]) {
+    let titles: Vec<_> = languages
+        .iter()
+        .map(|lang| (lang, lang.text(category, "title").trim().to_owned()))
+        .collect();
     let photos = category["photos"].as_array_mut().expect("validated photos");
     let count = photos.len();
     for (index, photo) in photos.iter_mut().enumerate() {
-        if photo["contextualAlt"] == true {
-            let mut label = format!("Photo {} of {count}", index + 1);
-            if !title.is_empty() {
-                label.push_str(" in ");
-                label.push_str(&title);
+        for (lang, title) in &titles {
+            if lang.photo_text(photo)["contextualAlt"] == true {
+                let content = if lang.code == "en" {
+                    &mut *photo
+                } else {
+                    &mut photo["localized"][lang.code]
+                };
+                content["contextualAlt"] = true.into();
+                content["alt"] = lang.photo_position(index + 1, count, title).into();
             }
-            photo["alt"] = Value::String(label);
         }
     }
 }
@@ -617,7 +718,13 @@ mod tests {
                     ]}]
                 });
                 let mut rendered = source.clone();
-                library.populate(&mut rendered, &HashMap::new(), false, &PhotoTexts::new());
+                library.populate(
+                    &mut rendered,
+                    &HashMap::new(),
+                    false,
+                    &PhotoTexts::new(),
+                    &Value::Null,
+                );
                 let photos = rendered["categories"][0]["photos"]
                     .as_array()
                     .expect("photos");
@@ -673,7 +780,13 @@ mod tests {
                 "full":true,"feature":true,"isolate":true,"originalBytes":1
             }]}]
         });
-        library.populate(&mut model, &HashMap::new(), false, &PhotoTexts::new());
+        library.populate(
+            &mut model,
+            &HashMap::new(),
+            false,
+            &PhotoTexts::new(),
+            &Value::Null,
+        );
         let photo = &model["categories"][0]["photos"][0];
         assert_eq!(photo["w"], 16);
         assert_eq!(photo["h"], 32);

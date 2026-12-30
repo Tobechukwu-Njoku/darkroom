@@ -104,7 +104,7 @@ fn plan(photos: &[Photo], book: Book) -> Vec<Spread> {
             let share = left / (left + right);
             let suitable = (0.37..=0.68).contains(&share)
                 && trio.iter().all(|p| {
-                    !book.accent(p) && p.ratio < 2.65 && text(p.data, "caption").is_empty()
+                    !book.accent(p) && p.ratio < 2.65 && text(p.content, "caption").is_empty()
                 })
                 && trio[1..].iter().all(|p| right / p.ratio >= 0.29);
             let cost = (left + right - 1.75).powi(2) + costs[i + 3];
