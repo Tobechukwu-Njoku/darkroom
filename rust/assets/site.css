@@ -547,7 +547,7 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
 .shot .backdrop { position: absolute; inset: 0; z-index: -1; }
 /* Keep responsive sources in the same row as the photo. Fit the image
    box to its pixels so the empty margins reach the link behind it. */
-.shot picture, .shot .preview, .shot .detail {
+.shot picture, .shot .preview, .shot .detail, .shot .crossfade {
   grid-area: 2 / 1;
   overflow: clip;
   container-type: size;
@@ -556,7 +556,7 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   justify-content: center;
   pointer-events: none;
 }
-.shot > :is(picture, .preview, .detail) :is(img, canvas) {
+.shot > :is(picture, .preview, .detail, .crossfade) :is(img, canvas) {
   width: min(100%, 100cqh * var(--r));
   max-height: 100%;
   object-fit: contain;
@@ -564,7 +564,10 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
 .shot img { pointer-events: auto; }
 /* Use the same fit before and after decode. Rounding the dimensions of
    a responsive copy can change its intrinsic ratio slightly. */
-.shot source ~ img, .preview canvas { aspect-ratio: var(--r); }
+.shot source ~ img, .preview canvas, .crossfade canvas { aspect-ratio: var(--r); }
+/* Include the margins when fading between different aspect ratios. */
+.crossfade { background: var(--bg); }
+.exhibition .crossfade { background: black; }
 /* Follow the rendered layout, including gallery overrides. */
 .gallery:has(> .book) + .viewer:not(:fullscreen, .exhibition) .shot:not(.magnified) :is(img, canvas) {
   border-radius: min(8px, var(--corner-radius, 8px));
