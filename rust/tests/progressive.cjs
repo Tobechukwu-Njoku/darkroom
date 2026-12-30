@@ -86,6 +86,7 @@ async function check(browser, reducedMotion, success = true) {
     try {
       await exhibition(browser, url);
       await filmstrip(browser, url);
+      await require('./adaptive-thumbnails.cjs')(browser, url);
       for (const motion of ['no-preference', 'reduce']) await check(browser, motion);
       await check(browser, 'no-preference', false);
     } catch (cause) {

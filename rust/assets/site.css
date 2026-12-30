@@ -637,8 +637,9 @@ body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   display: grid;
   place-items: center;
   flex: none;
-  width: clamp(48px, 10vw, 76px);
-  height: clamp(44px, 7dvh, 60px);
+  /* Limit the row by the shorter axis, even on wide landscape phones. */
+  width: clamp(48px, min(11vw, 14dvh), 144px);
+  height: clamp(44px, min(8vw, 10dvh), 104px);
   background: #16161c;
   border-radius: 5px;
   border: 2px solid transparent;

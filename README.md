@@ -1222,6 +1222,11 @@ stay visible.
 
 ### Browse nearby photos
 
+Thumbnail previews grow when the screen has room in both directions.
+On phones and short windows the strip stays compact to leave room for
+the main photo. Each preview fits the whole image, including corner
+watermarks.
+
 With JavaScript enabled, choose **Show thumbnails** in a gallery with at
 least two photos. A strip below the controls shows up to seven photos.
 The white border marks the current one. Swipe along the strip on a narrow
