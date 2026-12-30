@@ -406,6 +406,8 @@ dependencies = [
  "futures-util",
  "heifer",
  "heifer-av1-dec",
+ "heifer-hevc-dec",
+ "heifer-hevc-enc",
  "heifer-isobmff",
  "html5ever",
  "http-body-util",
@@ -710,6 +712,7 @@ checksum = "9acba6d0df97de7709ccac3d49b765191f2f1706a5fc2f100b384777905687f8"
 dependencies = [
  "heifer-av1-dec",
  "heifer-core",
+ "heifer-hevc-dec",
  "heifer-isobmff",
 ]
 
@@ -724,6 +727,21 @@ name = "heifer-core"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69f566f7f2ffc36fd7b038bcef0eccbec2a1175aad786059c39c25ef67244bba"
+
+[[package]]
+name = "heifer-hevc-dec"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6448f7c2cd2a7753c34ad2607877676e6271ec4a9fc20ef05ffed6ac95701ca"
+
+[[package]]
+name = "heifer-hevc-enc"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b9565c55c02c0373feeb827d0af037148882d4e8933b2c60d0cbdb4a691dd77b"
+dependencies = [
+ "heifer-hevc-dec",
+]
 
 [[package]]
 name = "heifer-isobmff"

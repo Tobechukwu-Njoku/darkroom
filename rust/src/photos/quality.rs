@@ -5,7 +5,6 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 use image::{ImageDecoder, ImageFormat, ImageReader};
-use imagesize::{Compression, ImageType};
 
 use super::{
     Duplicates,
@@ -153,8 +152,8 @@ pub(crate) fn quality_report(
 // documents, Lightroom sidecars, album descriptions or other non-photo files.
 fn photo_extension(name: &str) -> bool {
     const OTHER: &[&str] = &[
-        "heic", "heif", "tif", "tiff", "bmp", "jxl", "jp2", "jpe", "jfif", "psd", "psb", "raw",
-        "dng", "arw", "cr2", "cr3", "crw", "nef", "nrw", "raf", "orf", "rw2", "pef", "srw", "x3f",
+        "tif", "tiff", "bmp", "jxl", "jp2", "jpe", "jfif", "psd", "psb", "raw", "dng", "arw",
+        "cr2", "cr3", "crw", "nef", "nrw", "raf", "orf", "rw2", "pef", "srw", "x3f",
     ];
     name.rsplit_once('.')
         .is_some_and(|(_, ext)| OTHER.contains(&ext.to_ascii_lowercase().as_str()))
@@ -190,13 +189,22 @@ fn inspect(
 }
 
 fn verify(file: &File, name: &str, bytes: &[u8]) -> Result<(u32, u32), Problem> {
-    let format = match imagesize::image_type(bytes) {
-        // The short probe can miss an avif brand late in ftyp. Let the
-        // bounded decoder below verify the brands, primary item and frame.
-        Ok(ImageType::Heif(Compression::Av1 | Compression::Unknown)) => ImageFormat::Avif,
-        Ok(ImageType::Heif(_)) => return Err(Problem::Unsupported),
-        _ => image::guess_format(bytes).map_err(|_| Problem::Unreadable)?,
-    };
+    if bytes.get(4..8) == Some(b"ftyp") {
+        let codec = super::heif::Codec::for_path(name).ok_or(Problem::Unsupported)?;
+        let dimensions = metadata::dimensions(Cursor::new(bytes))
+            .ok()
+            .flatten()
+            .ok_or(Problem::Unreadable)?;
+        super::heif::decode(codec, bytes, dimensions, MAX_PIXELS, 256 * 1024 * 1024).map_err(
+            |error| match error.kind() {
+                io::ErrorKind::FileTooLarge => Problem::Limit,
+                io::ErrorKind::Unsupported => Problem::Unsupported,
+                _ => Problem::Unreadable,
+            },
+        )?;
+        return Ok((dimensions.0, dimensions.1));
+    }
+    let format = image::guess_format(bytes).map_err(|_| Problem::Unreadable)?;
     if ImageFormat::from_path(name).ok() != Some(format) {
         return Err(Problem::Unsupported);
     }
@@ -230,15 +238,7 @@ fn verify(file: &File, name: &str, bytes: &[u8]) -> Result<(u32, u32), Problem> 
     } else if format != ImageFormat::Png && !metadata::complete(file, size) {
         return Err(Problem::Unreadable);
     }
-    if format == ImageFormat::Avif {
-        super::avif::decode(bytes, (w, h, orientation), MAX_PIXELS, 256 * 1024 * 1024).map_err(
-            |error| match error.kind() {
-                io::ErrorKind::FileTooLarge => Problem::Limit,
-                io::ErrorKind::Unsupported => Problem::Unsupported,
-                _ => Problem::Unreadable,
-            },
-        )?;
-    } else if format != ImageFormat::Gif {
+    if format != ImageFormat::Gif {
         decode(bytes, format, raw)?;
     }
     Ok((w, h))

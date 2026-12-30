@@ -1,4 +1,4 @@
-//! Still AV1 items only. Keep container inspection separate from pixel work
+//! Still AV1 and HEVC items. Keep container inspection separate from pixel work
 //! so discovery never starts a decoder or follows a thumbnail reference.
 use std::io::{self, Cursor, ErrorKind};
 
@@ -10,34 +10,34 @@ use moxcms::{
     CicpColorPrimaries, CicpProfile, ColorProfile, MatrixCoefficients, TransferCharacteristics,
 };
 
-use super::{Check, Geometry, geometry};
+use super::{Check, Codec, Geometry, geometry, hevc};
 use crate::photos::{colour, metadata::Dimensions};
 
-pub(in crate::photos) fn parse(bytes: &[u8]) -> io::Result<(HeifFile<'_>, Geometry)> {
+pub(in crate::photos) fn parse(bytes: &[u8]) -> io::Result<(HeifFile<'_>, Geometry, Codec)> {
     let layout = geometry(&mut Cursor::new(bytes), Check::Input)?.ok_or(ErrorKind::InvalidData)?;
     let file = HeifFile::parse(bytes).map_err(io::Error::other)?;
-    if file.primary_id != layout.primary
-        || !file.file_type.has_brand(b"avif")
-        || file.file_type.has_brand(b"avis")
-        || file.primary_item().map_err(io::Error::other)?.item_type.0 != *b"av01"
-    {
+    let brand = |tag| file.file_type.has_brand(tag);
+    if file.primary_id != layout.primary || brand(b"avis") {
         return Err(ErrorKind::Unsupported.into());
     }
-    Ok((file, layout))
+    let codec = match &file.primary_item().map_err(io::Error::other)?.item_type.0 {
+        b"av01" if brand(b"avif") => Codec::Av1,
+        b"hvc1" | b"grid"
+            if !brand(b"avif")
+                && !brand(b"msf1")
+                && !brand(b"hevc")
+                && !brand(b"hevx")
+                && (brand(b"heic") || brand(b"heix") || brand(b"mif1")) =>
+        {
+            Codec::Hevc
+        }
+        _ => return Err(ErrorKind::Unsupported.into()),
+    };
+    Ok((file, layout, codec))
 }
 
-// Inspect the actual frame before allocating pixels. ispe can disagree
-// with the bitstream, and a tiny aperture can hide a very large canvas.
-fn frame(file: &HeifFile<'_>, id: ItemId, coded: (u32, u32)) -> io::Result<ColorConfig> {
+pub(super) fn transforms(file: &HeifFile<'_>, id: ItemId, tile: bool) -> io::Result<()> {
     let item = file.item(id).map_err(io::Error::other)?;
-    if item.item_type.0 != *b"av01"
-        || file.image_size(id).map_err(io::Error::other)? != Some(coded)
-        || !file.referenced_items(id, b"dimg").is_empty()
-        || !file.referenced_items(id, b"pred").is_empty()
-        || file.stored_size(id).map_err(io::Error::other)? > file.file_size()
-    {
-        return Err(ErrorKind::InvalidData.into());
-    }
     // ipma gives the operation order. Only accept the order used by the
     // geometry probe, even when a different order would give the same size.
     let mut last = 0;
@@ -58,11 +58,27 @@ fn frame(file: &HeifFile<'_>, id: ItemId, coded: (u32, u32)) -> io::Result<Color
             }
             _ => continue,
         };
-        if step <= last {
+        if tile || step <= last {
             return Err(ErrorKind::InvalidData.into());
         }
         last = step;
     }
+    Ok(())
+}
+
+// Inspect the actual frame before allocating pixels. ispe can disagree
+// with the bitstream, and a tiny aperture can hide a very large canvas.
+fn frame(file: &HeifFile<'_>, id: ItemId, coded: (u32, u32)) -> io::Result<ColorConfig> {
+    let item = file.item(id).map_err(io::Error::other)?;
+    if item.item_type.0 != *b"av01"
+        || file.image_size(id).map_err(io::Error::other)? != Some(coded)
+        || !file.referenced_items(id, b"dimg").is_empty()
+        || !file.referenced_items(id, b"pred").is_empty()
+        || file.stored_size(id).map_err(io::Error::other)? > file.file_size()
+    {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    transforms(file, id, false)?;
     let config = file
         .av1_config(id)
         .map_err(io::Error::other)?
@@ -99,13 +115,14 @@ fn frame(file: &HeifFile<'_>, id: ItemId, coded: (u32, u32)) -> io::Result<Color
 
 // Heifer handles the YUV matrix and range, unpremultiplies alpha and
 // applies clap/irot/imir. Ask for coded RGB, never its tone-mapped sRGB.
-fn profile(file: &HeifFile<'_>, stream: &ColorConfig) -> io::Result<Option<ColorProfile>> {
+pub(super) fn profile(
+    file: &HeifFile<'_>,
+    id: ItemId,
+    stream: (u8, u8, u8),
+) -> io::Result<Option<ColorProfile>> {
     let mut icc = None;
     let mut nclx = None;
-    for property in file
-        .item_properties(file.primary_id)
-        .map_err(io::Error::other)?
-    {
+    for property in file.item_properties(id).map_err(io::Error::other)? {
         match property {
             Property::Color(ColorInfo::Icc(data)) if icc.is_none() => icc = Some(data.as_slice()),
             Property::Color(ColorInfo::Nclx {
@@ -127,8 +144,8 @@ fn profile(file: &HeifFile<'_>, stream: &ColorConfig) -> io::Result<Option<Color
     // declaration, use the usual sRGB primaries and transfer.
     let (p, t, m) = nclx.unwrap_or((2, 2, 2));
     let resolve = |outer, inner| if outer == 2 { u16::from(inner) } else { outer };
-    let matrix = resolve(m, stream.matrix_coefficients);
-    let transfer = resolve(t, stream.transfer_characteristics);
+    let matrix = resolve(m, stream.2);
+    let transfer = resolve(t, stream.1);
     if !matches!(matrix, 0..=2 | 4..=9) || matches!(transfer, 16 | 18) {
         return Err(ErrorKind::Unsupported.into());
     }
@@ -137,7 +154,7 @@ fn profile(file: &HeifFile<'_>, stream: &ColorConfig) -> io::Result<Option<Color
     if icc.is_some() {
         return colour::profile(icc, colour::Colour::Normal);
     }
-    let color_primaries = match resolve(p, stream.color_primaries) {
+    let color_primaries = match resolve(p, stream.0) {
         1 | 2 => CicpColorPrimaries::Bt709,
         9 => CicpColorPrimaries::Bt2020,
         12 => CicpColorPrimaries::Smpte432,
@@ -158,23 +175,18 @@ fn profile(file: &HeifFile<'_>, stream: &ColorConfig) -> io::Result<Option<Color
     })))
 }
 
-pub(in crate::photos) fn decode(
-    bytes: &[u8],
-    expected: Dimensions,
-    max_pixels: u64,
-    max_bytes: u64,
-) -> io::Result<RgbaImage> {
-    let (file, layout) = parse(bytes)?;
-    if layout.display != expected {
-        return Err(ErrorKind::InvalidData.into());
-    }
-    let pixels = u64::from(layout.coded.0) * u64::from(layout.coded.1);
-    if pixels > max_pixels || pixels > max_bytes / 8 {
-        return Err(ErrorKind::FileTooLarge.into());
-    }
+fn av1(file: &HeifFile<'_>, layout: &Geometry) -> io::Result<(Option<ColorProfile>, bool)> {
     let id = file.primary_id;
-    let stream = frame(&file, id, layout.coded)?;
-    let profile = profile(&file, &stream)?;
+    let stream = frame(file, id, layout.coded)?;
+    let profile = profile(
+        file,
+        id,
+        (
+            stream.color_primaries,
+            stream.transfer_characteristics,
+            stream.matrix_coefficients,
+        ),
+    )?;
     let auxiliaries = file.auxiliary_items(id);
     let premultiplied = file.referenced_items(id, b"prem");
     if !premultiplied.is_empty() && premultiplied != auxiliaries {
@@ -185,23 +197,55 @@ pub(in crate::photos) fn decode(
         &[alpha] => {
             if alpha == id
                 || !file.auxiliary_items(alpha).is_empty()
-                || !frame(&file, alpha, layout.coded)?.monochrome
+                || !frame(file, alpha, layout.coded)?.monochrome
             {
                 return Err(ErrorKind::InvalidData.into());
             }
         }
         _ => return Err(ErrorKind::Unsupported.into()),
     }
+    Ok((profile, !auxiliaries.is_empty()))
+}
+
+pub(in crate::photos) fn decode(
+    codec: Codec,
+    bytes: &[u8],
+    expected: Dimensions,
+    max_pixels: u64,
+    max_bytes: u64,
+) -> io::Result<RgbaImage> {
+    let (file, layout, actual) = parse(bytes)?;
+    if codec != actual {
+        return Err(ErrorKind::Unsupported.into());
+    }
+    if layout.display != expected {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let pixels = u64::from(layout.coded.0) * u64::from(layout.coded.1);
+    if pixels > max_pixels || pixels > max_bytes / 8 {
+        return Err(ErrorKind::FileTooLarge.into());
+    }
+    let id = file.primary_id;
+    let (profile, alpha, limit) = match codec {
+        Codec::Av1 => {
+            let (profile, alpha) = av1(&file, &layout)?;
+            (profile, alpha, pixels)
+        }
+        Codec::Hevc => {
+            let (profile, largest) = hevc::check(&file, &layout, max_pixels, max_bytes)?;
+            (profile, false, largest.max(pixels))
+        }
+    };
     let options = Options::new()
         .with_max_threads(1)
-        .with_max_pixels(pixels)
+        .with_max_pixels(limit)
         .with_max_memory_bytes(max_bytes);
     let mut image = heifer::decode_item(&file, id, &options).map_err(|error| match error {
         heifer::Error::LimitExceeded(_) => io::Error::from(ErrorKind::FileTooLarge),
         heifer::Error::Unsupported(_) => ErrorKind::Unsupported.into(),
         _ => ErrorKind::InvalidData.into(),
     })?;
-    if (image.width, image.height) != layout.pixels || image.has_alpha == auxiliaries.is_empty() {
+    if (image.width, image.height) != layout.pixels || image.has_alpha != alpha {
         return Err(ErrorKind::InvalidData.into());
     }
     if profile.is_none() {

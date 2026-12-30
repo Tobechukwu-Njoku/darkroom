@@ -8,8 +8,25 @@ use std::{
 
 const MAX_META: u64 = 4 * 1024 * 1024;
 
+mod hevc;
 mod input;
 pub(super) use input::{decode, parse};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Codec {
+    Av1,
+    Hevc,
+}
+
+impl Codec {
+    pub fn for_path(path: &str) -> Option<Self> {
+        match path.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+            "avif" => Some(Self::Av1),
+            "heic" | "heif" => Some(Self::Hevc),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Geometry {
@@ -95,7 +112,7 @@ pub(super) fn geometry(
         return Ok(None);
     }
     let payloads = (check != Check::Header).then_some(media.as_slice());
-    Ok(metadata.and_then(|meta| primary(&meta, payloads, check == Check::Input)))
+    Ok(metadata.and_then(|meta| primary(&meta, payloads, check)))
 }
 
 fn number(data: &mut &[u8], width: usize) -> Option<u64> {
@@ -109,7 +126,9 @@ fn next_box<'a>(input: &mut &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
     Some((tag, input.split_off(..len.checked_sub(8)?)?))
 }
 
-fn primary(mut meta: &[u8], media: Option<&[Range<u64>]>, input: bool) -> Option<Geometry> {
+fn primary(mut meta: &[u8], media: Option<&[Range<u64>]>, check: Check) -> Option<Geometry> {
+    let input = check == Check::Input;
+    let mut inline = None;
     meta.split_off(..4)?; // FullBox version and flags
     let mut id = None;
     let mut locations = None;
@@ -119,6 +138,9 @@ fn primary(mut meta: &[u8], media: Option<&[Range<u64>]>, input: bool) -> Option
     while !meta.is_empty() {
         let (tag, mut data) = next_box(&mut meta)?;
         match tag {
+            b"idat" if inline.is_none() && check != Check::Derivative => {
+                inline = Some(data.len() as u64);
+            }
             b"iinf" if input && infos.is_none() => infos = Some(data),
             b"iref" if input && !references => references = true,
             b"iinf" | b"iref" if input => return None,
@@ -132,7 +154,7 @@ fn primary(mut meta: &[u8], media: Option<&[Range<u64>]>, input: bool) -> Option
             }
             b"iloc" if locations.is_none() => locations = Some(data),
             b"iprp" if properties.is_none() => properties = Some(data),
-            b"pitm" | b"iloc" | b"iprp" => return None,
+            b"idat" | b"pitm" | b"iloc" | b"iprp" => return None,
             _ => (),
         }
     }
@@ -141,7 +163,7 @@ fn primary(mut meta: &[u8], media: Option<&[Range<u64>]>, input: bool) -> Option
         unique_items(infos?)?;
     }
     if let Some(media) = media {
-        extents(locations?, id, media, input)?;
+        extents(locations?, id, media, input || inline.is_some(), inline)?;
     }
     display(properties?, id)
 }
@@ -169,7 +191,13 @@ fn unique_items(mut infos: &[u8]) -> Option<()> {
     infos.is_empty().then_some(())
 }
 
-fn extents(mut data: &[u8], id: u64, media: &[Range<u64>], input: bool) -> Option<()> {
+fn extents(
+    mut data: &[u8],
+    id: u64,
+    media: &[Range<u64>],
+    input: bool,
+    inline: Option<u64>,
+) -> Option<()> {
     let version = data.split_off(..4)?[0];
     let id_size = match version {
         0 | 1 => 2,
@@ -212,7 +240,7 @@ fn extents(mut data: &[u8], id: u64, media: &[Range<u64>], input: bool) -> Optio
             )?;
             continue;
         }
-        if (selected && found) || construction != 0 || reference != 0 || extents == 0 {
+        if (selected && found) || construction > 1 || reference != 0 || extents == 0 {
             return None;
         }
         found |= selected;
@@ -220,6 +248,14 @@ fn extents(mut data: &[u8], id: u64, media: &[Range<u64>], input: bool) -> Optio
             data.split_off(..index)?;
             let begin = start.checked_add(number(&mut data, offset)?)?;
             let bytes = number(&mut data, length)?;
+            // Phone cameras commonly store grid descriptions relative to
+            // the meta box's idat payload, with tile samples in mdat.
+            if construction == 1 {
+                if bytes == 0 || begin.checked_add(bytes)? > inline? {
+                    return None;
+                }
+                continue;
+            }
             // File order gives disjoint, sorted ranges. Each extent must fit
             // one payload, never spanning a box header or a gap between boxes.
             let payload = media.get(media.partition_point(|range| range.end <= begin))?;
