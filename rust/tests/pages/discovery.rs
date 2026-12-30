@@ -23,9 +23,14 @@ async fn gallery_update_browsers() -> std::io::Result<()> {
     fs::create_dir_all(&folder)?;
     fs::create_dir(root.path().join("config"))?;
     fs::create_dir(root.path().join("cache"))?;
+    fs::write(
+        root.path().join("config/downloads.json"),
+        r#"[{"gallery":"film","default":"original"}]"#,
+    )?;
     let mut env = Env::empty();
     env.set("GALLERIES", "film")
         .set("MULTILINGUAL", "true")
+        .set("DOWNLOADS", "true")
         .set("PROTECT_ORIGINALS", "unmarked")
         .set("ENCODE_CONCURRENCY", "1")
         .set("PUBLIC_URL", "https://photos.example");

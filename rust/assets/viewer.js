@@ -1198,10 +1198,16 @@
     }
     for (const shot of viewer.children) enhance(shot);
 
+    // A share page has its own canonical and preview even when the
+    // visitor has already navigated to a different photo in the viewer.
     const shared = location.pathname.startsWith('/photo/');
-    if (shared && !shots.some(shot => location.pathname === '/photo/' + id + '.' + shot.id)) {
-      history.replaceState(history.state, '', path + location.hash);
+    if (!shared || !shots.some(shot => location.pathname === '/photo/' + id + '.' + shot.id)) {
+      if (shared) history.replaceState(history.state, '', path + location.hash);
+      const metadata = 'link[rel="canonical"], meta[property^="og:"], meta[name^="twitter:"]';
+      for (const tag of document.head.querySelectorAll(metadata)) tag.remove();
+      if (next) document.head.append(...next.getRootNode().querySelectorAll(metadata));
     }
+    for (const hint of document.head.querySelectorAll('link[rel="preload"][as="image"]')) hint.remove();
     if (current && index < 0) {
       const destination = nearest(oldIndex);
       location.replace(running && multi ? destination.hash : '#' + destination.id);

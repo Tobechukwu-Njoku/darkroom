@@ -13,7 +13,9 @@ async function published(names) {
   for (let attempt = 0; attempt < 150; attempt++) {
     const html = await (await fetch(base + path)).text();
     const files = Array.from(html.matchAll(/class="frame"[^>]*>.*?<img [^>]*src="\/images\/film\/(\w+)\.jpg/g), match => match[1]);
-    if (files.join() === names.join() && (files.length || html.includes('src="/assets/tile-'))) return;
+    const downloads = html.match(/class="download" href="\/download\/web\//g) || [];
+    if (files.join() === names.join() && downloads.length === names.length &&
+        (files.length || html.includes('src="/assets/tile-'))) return;
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   throw new Error('Publication did not reach ' + names);
@@ -56,6 +58,8 @@ async function check(engine) {
       await page.evaluate(() => window.poll());
       assert.deepEqual(errors, []);
       assert.equal(await page.locator('.gallery .frame img[src*="/images/"]').count(), names.length);
+      assert.equal(await page.locator('.shot .download').count(), names.length);
+      assert.equal(await page.locator('[href^="/download/original/"]').count(), 0);
     };
     await published([]);
     await page.goto(base + '/?lang=fr&discard=1');
@@ -88,6 +92,13 @@ async function check(engine) {
     await page.locator('.magnified').waitFor();
     const first = await shot.getAttribute('id');
     const shared = await shot.locator('.permalink').getAttribute('href');
+    const download = await shot.locator('.download').getAttribute('href');
+    assert.equal(download, '/download/web/film.' + first);
+    assert.equal(await shot.locator('.download').getAttribute('aria-label'), 'Télécharger la version web');
+    const copy = await fetch(base + download);
+    assert.equal(copy.headers.get('content-type'), 'image/webp');
+    assert.match(copy.headers.get('content-disposition'), /^attachment/);
+    await copy.arrayBuffer();
     // The ordinary fallback keeps its ?original spelling in protected
     // mode. Verify the actual representation of this synthetic JPEG.
     const fallback = await fetch(base + await shot.locator('picture img').getAttribute('src'));
@@ -105,6 +116,7 @@ async function check(engine) {
     assert(zoom.retained, JSON.stringify(zoom));
     assert.equal(await shot.getAttribute('id'), first);
     assert.equal(await shot.locator('.close').getAttribute('href'), '#tile-2');
+    assert.equal(await shot.locator('.download').getAttribute('href'), download);
     assert.equal(await shot.locator('.legend > span').textContent(), '2 / 3');
     assert.equal(await shot.locator('.play').getAttribute('aria-label'), 'Lancer le diaporama');
     assert.equal(await shot.locator('.saved-thumbnail[aria-current]').count(), 1);
@@ -136,6 +148,8 @@ async function check(engine) {
     assert.equal(await message.inputValue(), 'Ma sélection');
     assert(await message.evaluate(el => el === document.activeElement));
     assert.equal(await page.locator('#favourites li, input[name=favourite], #' + first).count(), 0);
+    assert.equal(await page.locator('[href*="' + first + '"]').count(), 0);
+    assert.equal((await fetch(base + download)).status, 404);
     assert(await page.locator('#favourites [type=submit]').isDisabled());
     await page.evaluate(() => {
       window.closedPanel = new Promise(resolve =>
@@ -175,11 +189,15 @@ async function check(engine) {
     const link = await page.locator('.shot').last().locator('.permalink').getAttribute('href');
     await page.goto(base + link.split('#')[0]);
     await page.locator('.shot[autofocus] .zoom:enabled').waitFor();
+    const activeDownload = await page.locator('.shot[autofocus] .download').getAttribute('href');
     remove('d');
     await poll(['a', 'b', 'c']);
     await page.locator('.viewer').waitFor({ state: 'hidden' });
     assert.equal(new URL(page.url()).pathname, '/film');
-    assert.equal(await page.locator('[autofocus].shot, .shot .enquire[href*="' + link.split('#')[1] + '"]').count(), 0);
+    assert.equal(await page.locator('link[rel="canonical"]').getAttribute('href'), 'https://photos.example/?lang=fr');
+    assert.equal(await page.locator('meta[property="og:url"]').getAttribute('content'), 'https://photos.example/?lang=fr');
+    assert.equal(await page.locator('[autofocus].shot, [href*="' + link.split('#')[1] + '"]').count(), 0);
+    assert.equal((await fetch(base + activeDownload)).status, 404);
     remove('a');
     remove('b');
     remove('c');
