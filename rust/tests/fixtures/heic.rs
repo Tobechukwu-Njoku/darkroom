@@ -68,3 +68,51 @@ pub fn still(grid: bool, icc: bool, transfer: u16) -> Vec<u8> {
     writer.add_orientation(primary, 6);
     writer.finish()
 }
+
+fn number(bytes: &[u8], at: usize) -> u32 {
+    u32::from_be_bytes(bytes[at..at + 4].try_into().expect("field"))
+}
+
+// Change the three-entry iloc from version 0 to 1. Move the grid
+// description into idat, leaving the two real tile samples in mdat.
+pub fn inline_grid(extra: &[u8]) -> Vec<u8> {
+    let mut bytes = still(true, true, 13);
+    let offset = |tag: &[u8]| {
+        bytes
+            .windows(tag.len())
+            .position(|w| w == tag)
+            .expect("fixture box")
+    };
+    let extra_size = u32::try_from(extra.len()).expect("small fixture");
+    let meta = offset(b"meta") - 4;
+    let iloc = offset(b"iloc") - 4;
+    let mdat = offset(b"mdat") - 4;
+    let sizes = [meta, iloc, mdat].map(|at| number(&bytes, at));
+    let grid = bytes.split_off(bytes.len() - 8);
+    for (at, size) in [
+        (meta, sizes[0] + 22 + extra_size),
+        (iloc, sizes[1] + 6),
+        (mdat, sizes[2] - 8),
+    ] {
+        bytes[at..at + 4].copy_from_slice(&size.to_be_bytes());
+    }
+    let header = (16 + extra_size).to_be_bytes();
+    let inline = header
+        .into_iter()
+        .chain(*b"idat")
+        .chain(grid)
+        .chain(extra.iter().copied());
+    bytes.splice(mdat..mdat, inline);
+    bytes[iloc + 8] = 1;
+    for index in (0..3).rev() {
+        let entry = iloc + 16 + index * 14;
+        let start = if index == 2 {
+            0
+        } else {
+            number(&bytes, entry + 6) + 22 + extra_size
+        };
+        bytes[entry + 6..entry + 10].copy_from_slice(&start.to_be_bytes());
+        bytes.splice(entry + 2..entry + 2, [0, u8::from(index == 2)]);
+    }
+    bytes
+}

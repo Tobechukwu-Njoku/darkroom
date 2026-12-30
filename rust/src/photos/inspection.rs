@@ -89,11 +89,64 @@ fn confirm_large_vp8(bytes: &[u8]) -> Result<()> {
     })
 }
 
+// An idat box can hold any item data. Exempt only complete,
+// non-overlapping HEVC grid descriptors that account for every byte.
+// The container probe has already checked each extent against this box.
+fn grid_descriptors(file: &heifer::HeifFile<'_>, mut data: &[u8]) -> bool {
+    use heifer_isobmff::boxes::{ConstructionMethod, Grid};
+
+    let mut descriptors = Vec::new();
+    for item in &file.items {
+        let Some(location) = &item.location else {
+            continue;
+        };
+        if location.construction_method != ConstructionMethod::Idat {
+            continue;
+        }
+        let [extent] = location.extents.as_slice() else {
+            return false;
+        };
+        if item.item_type.0 != *b"grid" {
+            return false;
+        }
+        descriptors.push((extent.offset, extent.length, item.id));
+    }
+    descriptors.sort_unstable();
+    let mut covered = 0;
+    for (offset, length, id) in descriptors {
+        let size = match (data.get(1), length) {
+            (Some(0), 8) => 8,
+            (Some(1), 12) => 12,
+            _ => return false,
+        };
+        let Some(description) = data.split_off(..size) else {
+            return false;
+        };
+        let Ok(grid) = Grid::parse(description) else {
+            return false;
+        };
+        let tiles = file.referenced_items(id, b"dimg");
+        if offset != covered
+            || grid.output_width == 0
+            || grid.output_height == 0
+            || file.image_size(id).ok().flatten() != Some((grid.output_width, grid.output_height))
+            || tiles.len() != usize::from(grid.rows) * usize::from(grid.columns)
+            || !tiles
+                .iter()
+                .all(|&tile| file.item(tile).is_ok_and(|t| t.item_type.0 == *b"hvc1"))
+        {
+            return false;
+        }
+        covered += length;
+    }
+    covered > 0 && data.is_empty()
+}
+
 impl Metadata {
     // Check all metadata items, including those attached to thumbnails or
     // lacking a reference. Only the primary's EXIF belongs in a gallery.
     fn heif(&mut self, bytes: &[u8], source: Source) -> Result<()> {
-        let (file, _, _) = super::heif::parse(bytes).map_err(|_| INVALID)?;
+        let (file, _, codec) = super::heif::parse(bytes).map_err(|_| INVALID)?;
         // XML, UUID and other private boxes can live outside the item
         // table. Report their presence without interpreting the contents.
         for outer in heifer_isobmff::BoxIter::new(bytes) {
@@ -104,8 +157,16 @@ impl Metadata {
                     for child in
                         heifer_isobmff::BoxIter::new(outer.content.get(4..).ok_or(INVALID)?)
                     {
+                        let child = child.map_err(|_| INVALID)?;
+                        let tag = &child.header.box_type.0;
+                        if tag == b"idat"
+                            && codec == super::heif::Codec::Hevc
+                            && grid_descriptors(&file, child.content)
+                        {
+                            continue;
+                        }
                         if !matches!(
-                            &child.map_err(|_| INVALID)?.header.box_type.0,
+                            tag,
                             b"hdlr" | b"pitm" | b"iloc" | b"iinf" | b"iprp" | b"iref" | b"dinf"
                         ) {
                             self.blocks.insert("application metadata");

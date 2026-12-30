@@ -91,7 +91,7 @@ async function readPhoto(read, name, signal) {
   const image = new Image();
   image.src = URL.createObjectURL(file);
   try {
-    await image.decode();
+    await decodePhoto(image, file);
     if (!signal.aborted) return localPhoto(file, image, 128);
   } finally {
     URL.revokeObjectURL(image.src);
@@ -154,10 +154,9 @@ async function scanFolder(collect) {
         try {
           const photo = await readPhoto(files.get(name), name, signal);
           if (photo) album.push(photo);
-          else if (heicName(name)) skippedHeic = true;
-        } catch {
+        } catch (error) {
           // A corrupt or unreadable file need not exclude its neighbours.
-          if (heicName(name)) skippedHeic = true;
+          if (error === heicDecodeError) skippedHeic = true;
         }
       }
       if (album.length) found.set(id, { folder, photos: album });

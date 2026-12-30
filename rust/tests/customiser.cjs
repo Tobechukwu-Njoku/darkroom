@@ -604,8 +604,19 @@ async function checkPortfolio(page, load) {
   const quick = await load();
   const pictures = page.locator('#pictures');
   assert.match(await pictures.getAttribute('accept'), /image\/heic,image\/heif,.heic,.heif/);
-  await pictures.setInputFiles({ name: 'phone.HEIF', mimeType: 'image/heif', buffer: Buffer.from('damaged') });
+  const phone = { name: 'phone.HEIF', mimeType: 'image/heif', buffer: Buffer.from('damaged') };
+  const previous = () => quick.locator('.book img').evaluateAll(images => images.map(image => image.src));
+  const originals = await previous();
+  assert.equal(originals.length, 3);
+  const png = name => ({ name, mimeType: 'image/png', buffer: Buffer.from('damaged') });
+  await pictures.setInputFiles([phone, png('a.png'), png('b.png'), png('c.png')]);
+  await page.locator('#notice').filter({ hasText: /Choose one to three photos/ }).waitFor();
+  assert.deepEqual(await previous(), originals);
+  await pictures.setInputFiles(phone);
   await page.locator('#notice').filter({ hasText: /HEIC or HEIF.*server.*unchanged/ }).waitFor();
+  await pictures.setInputFiles([png('broken.png'), phone]);
+  await page.locator('#notice').filter({ hasText: /Choose one to three photos/ }).waitFor();
+  assert.deepEqual(await previous(), originals);
   const press = id => page.locator('#' + id).press('Enter');
   const full = page.frameLocator('#browseStage iframe');
   const open = async () => {

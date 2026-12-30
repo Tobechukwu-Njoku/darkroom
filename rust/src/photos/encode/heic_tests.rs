@@ -104,45 +104,11 @@ fn offset(bytes: &[u8], tag: &[u8]) -> usize {
         .expect("box")
 }
 
-fn number(bytes: &[u8], at: usize) -> u32 {
-    u32::from_be_bytes(bytes[at..at + 4].try_into().expect("field"))
-}
-
-// Change the three-entry iloc from version 0 to 1. Move the grid
-// description into idat, leaving the two real tile samples in mdat.
-fn inline_grid(mut bytes: Vec<u8>) -> Vec<u8> {
-    let meta = offset(&bytes, b"meta") - 4;
-    let iloc = offset(&bytes, b"iloc") - 4;
-    let mdat = offset(&bytes, b"mdat") - 4;
-    let sizes = [meta, iloc, mdat].map(|at| number(&bytes, at));
-    let grid = bytes.split_off(bytes.len() - 8);
-    for (at, size) in [
-        (meta, sizes[0] + 22),
-        (iloc, sizes[1] + 6),
-        (mdat, sizes[2] - 8),
-    ] {
-        bytes[at..at + 4].copy_from_slice(&size.to_be_bytes());
-    }
-    bytes.splice(mdat..mdat, b"\0\0\0\x10idat".iter().copied().chain(grid));
-    bytes[iloc + 8] = 1;
-    for index in (0..3).rev() {
-        let entry = iloc + 16 + index * 14;
-        let start = if index == 2 {
-            0
-        } else {
-            number(&bytes, entry + 6) + 22
-        };
-        bytes[entry + 6..entry + 10].copy_from_slice(&start.to_be_bytes());
-        bytes.splice(entry + 2..entry + 2, [0, u8::from(index == 2)]);
-    }
-    bytes
-}
-
 #[test]
 fn heic_inline_grid_checks_metadata_completion_and_tile_extents() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("phone.HEIF");
-    let mut bytes = inline_grid(fixture::still(true, true, 13));
+    let mut bytes = fixture::inline_grid(&[]);
     fs::write(&path, &bytes)?;
     assert!(metadata::complete(
         &fs::File::open(&path)?,
@@ -150,6 +116,19 @@ fn heic_inline_grid_checks_metadata_completion_and_tile_extents() -> io::Result<
     ));
     assert_eq!(pixels(&bytes)?.dimensions(), (100, 210));
     assert_eq!(check_quality(dir.path(), io::sink())?.inspected, 1);
+    assert_eq!(check_metadata(dir.path(), io::sink())?, 0);
+    let private = fixture::inline_grid(b"PRIVATE");
+    fs::write(&path, &private)?;
+    let mut report = Vec::new();
+    assert_eq!(check_metadata(dir.path(), &mut report)?, 1);
+    let report = String::from_utf8(report).expect("report");
+    assert!(report.contains("application metadata") && !report.contains("PRIVATE"));
+    // A grid with reserved flags is not a validated descriptor either.
+    let mut reserved = bytes.clone();
+    let flags = offset(&reserved, b"idat") + 5;
+    reserved[flags] = 2;
+    fs::write(&path, &reserved)?;
+    assert_eq!(check_metadata(dir.path(), io::sink())?, 1);
     let entry = offset(&bytes, b"iloc") + 12 + 32;
     bytes[entry + 11] = 1; // offset 1, length 8 in an eight-byte idat
     fs::write(&path, &bytes)?;
