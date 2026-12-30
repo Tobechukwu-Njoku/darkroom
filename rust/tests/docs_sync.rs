@@ -101,6 +101,7 @@ fn unraid_choices(target: &str) -> String {
         "TRUST_PROXY"
         | "HSTS_ENABLED"
         | "EARLY_HINTS"
+        | "JXL_OUTPUT"
         | "SHOW_EXIF"
         | "SHOW_PHOTO_CAPTIONS"
         | "MOBILE_PANORAMA"
@@ -201,6 +202,7 @@ fn unraid_selects_the_first_choice_and_passes_only_that_value() {
     assert_eq!(selected.http.hsts_enabled, defaults.http.hsts_enabled);
     assert_eq!(selected.http.early_hints, defaults.http.early_hints);
     assert_eq!(selected.encode_concurrency, defaults.encode_concurrency);
+    assert!(!selected.jxl_output && !defaults.jxl_output);
 }
 
 #[test]
@@ -373,6 +375,7 @@ fn container_and_proxy_settings_are_documented() {
         "EARLY_HINTS",
         "RESOURCE_PROFILE",
         "ENCODE_CONCURRENCY",
+        "JXL_OUTPUT",
         "TRUST_PROXY_HOPS",
         "TRUSTED_PROXIES",
         "PUID",
