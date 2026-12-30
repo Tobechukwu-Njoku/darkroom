@@ -2,8 +2,9 @@
 
 Darkroom serves a photography portfolio from a folder of photos. One Rust binary renders
 six gallery layouts, a photo viewer, About and Contact pages. Browsing, sharing and
-contact work with JavaScript disabled. Zoom, slideshows, favourites and remembering
-your place use bundled scripts. Favourites and saved positions also need browser storage.
+contact work with JavaScript disabled. Automatic gallery updates, zoom, slideshows,
+favourites and remembering your place use bundled scripts. Favourites and saved
+positions also need browser storage.
 Fonts, styles and placeholder images ship with the site.
 
 Run one container per portfolio. If you're coming from the Node image, read
@@ -1609,6 +1610,23 @@ gallery still exists. With `SHOW_PLACEHOLDERS=false`, emptying
 a gallery while another still has photos can make its URL return 404.
 Older links like `/urban#shot-2` still open the photo currently in that position.
 
+### Automatic gallery updates
+
+Add or remove files in a gallery folder as usual. With JavaScript enabled,
+an open gallery checks its public page about every 30 seconds while the tab
+is visible and online. No extra setting or service is needed. The browser
+uses the gallery's own language and cache validator. Hidden tabs pause
+checks and failed requests retry automatically. With scripts disabled,
+refresh the page to see changes.
+
+Photos appear after the server publishes them. Protected originals stay
+hidden while their display copies are being prepared. The gallery updates
+tiles, placeholders, captions and viewer links together. Your position,
+open photo, zoom, slideshow and unsent messages stay in place where possible.
+Removing the open photo returns you to a nearby tile, or continues a running
+slideshow if at least two photos remain. If an entire gallery disappears,
+its photos are cleared and the tab keeps checking for its return.
+
 ### Return to a gallery
 
 When you come back to a gallery, Darkroom scrolls to where you stopped
@@ -1652,8 +1670,9 @@ if none remain. Sending a message leaves your local list intact.
 Favourites belong to this site in this browser. There is no account, tracking
 or sync across devices. The browser saves photo references, labels and small
 previews made from already loaded images in local storage. If a preview can't
-be made, the link still works. Previews can outlive a removed or replaced
-original. Clear the list on shared devices. Clearing site data also removes
+be made, the link still works. An open gallery removes withdrawn favourites
+from that gallery when it updates. Other saved previews can outlive a removed
+or replaced original. Clear the list on shared devices. Clearing site data also removes
 the list, and private browsing may discard it when the session ends.
 
 Pages with a viewer allow the two bundled scripts by their exact content

@@ -74,7 +74,7 @@ async fn request(app: &Router, method: &str, path: &str, fields: &[(&str, &str)]
     let policy = parts.headers[header::CONTENT_SECURITY_POLICY]
         .to_str()
         .expect("policy");
-    let hash = "'sha256-fDb8pCQ8ziWIRSZza2X9YUIlh7KBJVDCZwNHwc8HICU=' 'sha256-y6F8xizihmM77iKt/IAfT36YMNjOPSwYBlZfxzd2j4w=' ";
+    let hash = "'sha256-po/3+a2+crprxPoICjHuf6PZ/u1jhsobAtXaKyZYcXA=' 'sha256-fo/mTaO9Sxg+JfUYGFDzOfs3n9vG5yMRR9j6lffYu5c=' ";
     assert_eq!(
         policy.replacen(hash, "", 1),
         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -466,6 +466,17 @@ async fn swaps_replace_routes_and_all_three_wire_validators() {
     let app = router_with(state.clone());
     let first = get(&app, "/").await;
     assert_eq!(first.body, get(&app, "/film").await.body);
+    let revision = |page: &Reply| {
+        page.text()
+            .split_once(r#"data-revision=""#)
+            .expect("public gallery revision")
+            .1
+            .split_once('"')
+            .expect("end of revision")
+            .0
+            .to_owned()
+    };
+    assert_eq!(revision(&first).len(), 64);
     assert_eq!(
         first.headers["strict-transport-security"],
         "max-age=31536000"
@@ -489,6 +500,9 @@ async fn swaps_replace_routes_and_all_three_wire_validators() {
     }
     let (_, content) = startup_at(&env, root.path()).expect("startup");
     state.refresh(&cfg, content, 2027).expect("midnight");
+    // The wire ETag below changes with the footer, but the viewer should
+    // keep the same DOM when the published gallery hasn't changed.
+    assert_eq!(revision(&first), revision(&get(&app, "/film").await));
     for (encoding, tag) in old {
         for method in ["GET", "HEAD"] {
             let rejected = request(
@@ -520,13 +534,16 @@ async fn swaps_replace_routes_and_all_three_wire_validators() {
     state.refresh(&cfg, content, 2027).expect("reload");
     assert_eq!(get(&app, "/film").await.code, 404);
     let lake = get(&app, "/lake").await;
+    lake.check_scripts("/lake", true);
+    assert!(lake.text().contains("No photos yet"));
+    assert!(!lake.text().contains(r#"class="shot""#));
+    assert_ne!(revision(&lake), revision(&first));
     assert!(
-        !lake.headers[header::CONTENT_SECURITY_POLICY]
-            .to_str()
-            .expect("policy")
-            .contains("sha256-")
+        !get(&app, "/contact")
+            .await
+            .text()
+            .contains("data-revision=")
     );
-    assert!(!lake.text().contains("<script>"));
     assert!(lake.text().contains("&lt;script&gt;"));
     assert!(!get(&app, "/about").await.text().contains("javascript:"));
     assert!(state.text_paths().contains(&"/lake".to_owned()));

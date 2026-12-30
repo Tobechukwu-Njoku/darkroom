@@ -15,6 +15,39 @@ const TALL: &[u8] = include_bytes!("../fixtures/tall.png");
 const SMALL: &[u8] = include_bytes!("../fixtures/400.webp");
 const LARGE: &[u8] = include_bytes!("../fixtures/2000.webp");
 
+#[tokio::test]
+#[ignore = "requires Node, Playwright and its browsers"]
+async fn gallery_update_browsers() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let folder = root.path().join("photos/film");
+    fs::create_dir_all(&folder)?;
+    fs::create_dir(root.path().join("config"))?;
+    fs::create_dir(root.path().join("cache"))?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "film")
+        .set("MULTILINGUAL", "true")
+        .set("PROTECT_ORIGINALS", "unmarked")
+        .set("ENCODE_CONCURRENCY", "1")
+        .set("PUBLIC_URL", "https://photos.example");
+    let (cfg, model) = startup_at(&env, root.path()).expect("config");
+    let state = AppState::new(&cfg, model, 2026)?;
+    let watch = tokio::spawn(state.clone().watch(cfg)?);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let server = tokio::spawn(async move { axum::serve(listener, router_with(state)).await });
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node")
+            .args(["tests/gallery-updates.cjs", &url])
+            .arg(folder)
+            .status()
+    })
+    .await?;
+    server.abort();
+    watch.abort();
+    assert!(status?.success());
+    Ok(())
+}
+
 fn oriented(n: u8) -> Vec<u8> {
     // APP1 marker, Exif identifier and a single little-endian TIFF SHORT (Orientation).
     let mut bytes = vec![255, 216, 255, 225, 0, 34];

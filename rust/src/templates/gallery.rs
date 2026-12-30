@@ -403,26 +403,23 @@ pub(super) fn render(
         preload,
         html! {
             section.gallery data-gallery=(id) aria-label={(site.lang.text(category,"title")) " " (site.lang.gallery)} { (tiles) }
-            @if !photos.is_empty() {
-                @let labels = &site.lang.viewer;
-                div.viewer role="region" aria-label=(labels.name)
-                    data-resume-photo=(labels.resume_photo) data-zoom-in=(labels.zoom)
-                    data-loading-photo=(labels.loading_photo) data-loading-detail=(labels.loading_detail)
-                    data-reset-zoom=(labels.reset_zoom) data-copy=(labels.copy)
-                    data-copied=(labels.copied) data-play=(labels.play)
-                    data-pause-show=(labels.pause_show) data-fullscreen=(labels.fullscreen)
-                    data-exit-fullscreen=(labels.exit_fullscreen) data-show=(labels.show)
-                    data-hide=(labels.hide) data-nearby=(labels.nearby)
-                    data-saved=(labels.saved) data-show-all=(labels.show_all)
-                    data-all=(labels.all) data-back=(labels.back)
-                    data-exhibition=(labels.exhibition) data-start=(labels.start)
-                    data-pause=(labels.pause) data-resume=(labels.resume)
-                    data-exit=(labels.exit) {
-                    @for photo in &photos {
-                        (photo.shot(site, id, &photos, photo.publish(id, gallery, published).as_deref()))
-                    }
+            @let labels = &site.lang.viewer;
+            div.viewer role="region" aria-label=(labels.name) data-empty=(site.lang.empty)
+                data-resume-photo=(labels.resume_photo) data-zoom-in=(labels.zoom)
+                data-loading-photo=(labels.loading_photo) data-loading-detail=(labels.loading_detail)
+                data-reset-zoom=(labels.reset_zoom) data-copy=(labels.copy)
+                data-copied=(labels.copied) data-play=(labels.play)
+                data-pause-show=(labels.pause_show) data-fullscreen=(labels.fullscreen)
+                data-exit-fullscreen=(labels.exit_fullscreen) data-show=(labels.show)
+                data-hide=(labels.hide) data-nearby=(labels.nearby)
+                data-saved=(labels.saved) data-show-all=(labels.show_all)
+                data-all=(labels.all) data-back=(labels.back)
+                data-exhibition=(labels.exhibition) data-start=(labels.start)
+                data-pause=(labels.pause) data-resume=(labels.resume)
+                data-exit=(labels.exit) {
+                @for photo in &photos {
+                    (photo.shot(site, id, &photos, photo.publish(id, gallery, published).as_deref()))
                 }
-                script { (Html::from_already_escaped_const(include_str!("../../assets/viewer.js"))) }
             }
         },
     )
