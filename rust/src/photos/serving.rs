@@ -121,6 +121,7 @@ fn mime(path: &str) -> &'static str {
         "avif" => "image/avif",
         "heic" => "image/heic",
         "heif" => "image/heif",
+        "jxl" => "image/jxl",
         _ => "image/jpeg",
     }
 }
@@ -144,6 +145,9 @@ impl Library {
         // A direct link can arrive before the debounce timer fires. Never
         // serve stale derivatives or return 304 for the previous occupant.
         let published = self.photos.get(path).filter(|photo| photo.source == stamp);
+        if published.is_none() {
+            super::jxl::check_extension(&file, stamp.size, path).ok()?;
+        }
         Some((file, stamp, published))
     }
 
