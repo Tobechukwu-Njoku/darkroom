@@ -295,10 +295,11 @@ download the original files by default. Treat the entire photos directory as pub
 See [Watermarks and original protection](#watermarks-and-original-protection)
 to serve only display copies with or without a visible watermark.
 
-By default Darkroom serves originals immediately and prepares smaller JPEG, PNG and WebP
-photos in the background as WebP and then AVIF. Requested widths are 400, 800, 1200,
-1600, 2000 and 2400 px with a 2400 px height limit and no enlargement. GIF, AVIF,
-inputs above 128 MiB or 100 megapixels and failed decodes keep their originals.
+By default Darkroom serves originals immediately and prepares smaller copies of JPEG,
+PNG, WebP and still AVIF photos in the background as WebP and then AVIF. Requested
+widths are 400, 800, 1200, 1600, 2000 and 2400 px with a 2400 px height limit
+and no enlargement. GIFs, inputs above 128 MiB or 100 megapixels and failed
+decodes keep their originals.
 Tiles and the viewer can also use the original for detail between sizes.
 Only derivatives have metadata stripped.
 
@@ -310,6 +311,21 @@ For PNGs, full-range RGB cICP declarations for sRGB, linear sRGB and Display P3
 take precedence over an embedded ICC profile in either chunk order. Untagged
 photos are treated as sRGB. Gamma and chromaticity chunks alone do not select
 a colour space.
+
+For **still AVIF**, use a single AV1 frame as the primary image, optionally
+with an alpha plane of the same size. Darkroom applies the clean aperture,
+rotation and mirror once and fits non-square pixels inside the cropped size.
+It converts 8-, 10- and 12-bit samples before rounding. An embedded RGB ICC
+profile takes precedence for colour conversion. Otherwise Darkroom uses
+the AVIF colour declaration and the AV1 frame's colour information. Supported
+SDR inputs include sRGB, linear sRGB, Display P3 and BT.2020.
+
+AVIF sequences, layered images, derived grids, unsupported colour signals
+and files with external image data cannot produce copies. Export a flat SDR
+still instead. The AVIF decoder limits metadata to 4 MiB and budgets 512 MiB
+for decoded pixel planes, counting the coded dimensions before cropping.
+This can exclude large photos even below 100 megapixels. Compressed data
+and decoder working memory are separate.
 
 Darkroom does not tone-map HDR. Unsupported PNG cICP signals such as PQ and
 HLG prevent display copies. Where ICC supplies the colour space, an unsupported
@@ -399,7 +415,7 @@ choose **Var 48: Photo order** in Unraid's advanced settings or set
   editing photos can change this time.
 - `date-taken` puts the latest shots first using the camera clock to the second
   (EXIF `DateTimeOriginal`, without time zone conversion). Darkroom checks local
-  JPEG, PNG and still WebP photos within the [inspection limits](#check-metadata-before-publishing).
+  JPEG, PNG, still WebP and still AVIF photos within the [inspection limits](#check-metadata-before-publishing).
   Photos with missing, invalid or unreadable dates come last in filename order.
 
 Ties use filename order. This sorts folder photos within each gallery.
@@ -575,8 +591,8 @@ passwords or delivery. Test the form yourself before relying on it.
 **Without original protection, visitors can download originals with their
 metadata**, even when display copies have a watermark. With [watermarked
 or unmarked protection](#watermarks-and-original-protection), visitors can
-save the display copies. Neither mode shows GIF or AVIF originals. Export
-these as JPEG, PNG or WebP. Review public captions and camera details too.
+save the display copies. Export GIFs as JPEG, PNG or WebP for these modes.
+Review public captions and camera details too.
 
 The gallery check looks for potential photos. It does not render pages,
 verify curated links, test cache access or confirm that derivatives are
@@ -617,8 +633,9 @@ special files and unrelated extensions. It walks up to 16 subfolder levels and
 100,000 entries, inspecting one file at a time up to 64 MiB and 50 megapixels.
 A PNG with more than 4,096 chunks exceeds the inspection limit. Try a smaller
 export or a different PNG encoder.
-It tries to decode JPEG, PNG and still WebP. GIF, AVIF and animated WebP get
-structure checks only. Some damage can go undetected. Review your photos and
+It tries to decode JPEG, PNG, still WebP and still AVIF. AVIF inspection has
+a 256 MiB decoded pixel budget. GIF and animated WebP get structure checks
+only. Some damage can go undetected. Review your photos and
 run the separate metadata check below for privacy.
 
 ### Check metadata before publishing
@@ -649,14 +666,14 @@ filenames identify people or places.
 | `1` | All files inspected. One or more need review. |
 | `2` | Incomplete, even if other files were flagged. Check the errors and inspect any skipped files separately. |
 
-The check walks subfolders and inspects JPEG (`.jpg`, `.jpeg`), PNG and static
-WebP. It flags EXIF GPS, owner, artist, copyright, body and lens serial numbers,
+The check walks subfolders and inspects JPEG (`.jpg`, `.jpeg`), PNG, static
+WebP and still AVIF. It flags EXIF GPS, owner, artist, copyright, body and lens serial numbers,
 image IDs, timestamps, descriptions, comments and maker notes. It flags whole
 blocks such as XMP, IPTC/Photoshop, JPEG comments and PNG text without interpreting
 the contents. Presence alone can trigger a warning.
 
 An empty folder, hidden entries, links, unreadable files, unsupported formats
-(including GIF and AVIF), malformed metadata or an inspection limit give exit
+(including GIF), malformed metadata or an inspection limit give exit
 `2`. Limits include 16 subfolder levels, 100,000 entries, 64 MiB per file,
 4,096 segments or chunks and one EXIF block up to 256 KiB with bounded field
 counts. Some valid WebP exports end in zero bytes that can also indicate an
@@ -719,8 +736,8 @@ the embedded description, title and finally the readable filename.
 Set `SHOW_EXIF=true` in the site's environment and recreate the container.
 Keep dropping photos into gallery folders as usual. The viewer shows the
 camera model, lens model, focal length, aperture, shutter speed and ISO
-when available. It skips missing or invalid fields. Only local JPEG, PNG
-and still WebP originals within the inspection limits above are supported.
+when available. It skips missing or invalid fields. Local JPEG, PNG, still
+WebP and still AVIF originals within the inspection limits above are supported.
 
 The default is off. This setting is independent of photo captions. When enabled,
 review the model names in your exports before publishing. These are text
@@ -1075,8 +1092,8 @@ The photos stay unchanged and the full-screen viewer stays neutral.
 
 Other pages and empty galleries use neutral dark colours. You’ll also see
 these while the cover’s small WebP preview is missing or if its colours
-average to grey. A small original that needs no resized copy, a GIF or
-an AVIF may have no preview. You can always choose a fixed theme instead.
+average to grey. A small original that needs no resized copy or a GIF
+may have no preview. You can always choose a fixed theme instead.
 
 Use a regular JSON file up to 16 KiB. Darkroom checks the whole file on startup,
 including overridden fields. Unknown or repeated keys, invalid values and
@@ -1132,7 +1149,7 @@ Refresh the page after processing. Galleries, About portraits, direct links,
 social previews and the site map use display copies stripped of embedded metadata.
 Even zoom and `?original` return only a display copy (up to 3840 pixels on the
 long side, never enlarged) or a 404. Smaller photos can retain their full dimensions.
-GIF and AVIF inputs, oversized files and photos that fail processing stay
+GIF inputs, oversized files and photos that fail processing stay
 unavailable. Export them as smaller sRGB JPEG, PNG or WebP files.
 
 Keep the cache private and let only this site write to it. Never serve the

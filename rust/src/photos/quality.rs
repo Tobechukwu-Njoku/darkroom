@@ -191,7 +191,9 @@ fn inspect(
 
 fn verify(file: &File, name: &str, bytes: &[u8]) -> Result<(u32, u32), Problem> {
     let format = match imagesize::image_type(bytes) {
-        Ok(ImageType::Heif(Compression::Av1)) => ImageFormat::Avif,
+        // The short probe can miss an avif brand late in ftyp. Let the
+        // bounded decoder below verify the brands, primary item and frame.
+        Ok(ImageType::Heif(Compression::Av1 | Compression::Unknown)) => ImageFormat::Avif,
         Ok(ImageType::Heif(_)) => return Err(Problem::Unsupported),
         _ => image::guess_format(bytes).map_err(|_| Problem::Unreadable)?,
     };
@@ -228,7 +230,15 @@ fn verify(file: &File, name: &str, bytes: &[u8]) -> Result<(u32, u32), Problem> 
     } else if format != ImageFormat::Png && !metadata::complete(file, size) {
         return Err(Problem::Unreadable);
     }
-    if !matches!(format, ImageFormat::Gif | ImageFormat::Avif) {
+    if format == ImageFormat::Avif {
+        super::avif::decode(bytes, (w, h, orientation), MAX_PIXELS, 256 * 1024 * 1024).map_err(
+            |error| match error.kind() {
+                io::ErrorKind::FileTooLarge => Problem::Limit,
+                io::ErrorKind::Unsupported => Problem::Unsupported,
+                _ => Problem::Unreadable,
+            },
+        )?;
+    } else if format != ImageFormat::Gif {
         decode(bytes, format, raw)?;
     }
     Ok((w, h))

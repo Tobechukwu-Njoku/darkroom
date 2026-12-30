@@ -294,7 +294,7 @@ fn repeated_gallery_ids_count_once_but_distinct_galleries_can_share_a_photo() ->
 }
 
 #[test]
-fn original_only_formats_require_conversion_in_both_protected_modes() -> io::Result<()> {
+fn protected_publication_counts_late_brand_avif_but_excludes_gif() -> io::Result<()> {
     let dir = site()?;
     let root = dir.path();
     let folder = root.join("photos/PRIVATE album");
@@ -306,16 +306,17 @@ fn original_only_formats_require_conversion_in_both_protected_modes() -> io::Res
         folder.join("PRIVATE.avif"),
         include_bytes!("fixtures/wide.avif"),
     )?;
+    let mut late = include_bytes!("fixtures/wide.avif").to_vec();
+    late[8..28].copy_from_slice(b"mif1\0\0\0\0mif1miafavif");
+    fs::write(folder.join("late.AVIF"), late)?;
     fs::write(root.join("config/watermark.png"), photo(4, false))?;
     let out = run(root, &mut command(root), 2);
-    assert!(out.contains("watermark alone") && !out.contains("cannot be displayed"));
+    assert!(out.contains("watermark alone") && !out.contains("cannot display GIF"));
     for mode in ["true", "unmarked"] {
         let out = run(root, command(root).env("PROTECT_ORIGINALS", mode), 2);
-        assert!(
-            out.contains("2 GIF or AVIF files cannot be displayed"),
-            "{out}"
-        );
-        assert!(out.contains("gallery entries checked: 0."));
+        assert!(out.contains("cannot display GIF files (1)"), "{out}");
+        assert!(out.contains("Photo quality — 3 inspected."), "{out}");
+        assert!(out.contains("gallery entries checked: 2."), "{out}");
         assert!(out.contains("without embedded metadata"));
     }
     Ok(())

@@ -52,6 +52,8 @@ pub(super) fn extract(file: &File, source: Source) -> Result<Metadata> {
             confirm_large_vp8(&bytes)?;
         }
         result.chunks(&bytes[12..], false)?;
+    } else if bytes.get(4..8) == Some(b"ftyp") {
+        result.avif(&bytes, source)?;
     } else {
         return Err("unsupported or malformed image");
     }
@@ -88,6 +90,67 @@ fn confirm_large_vp8(bytes: &[u8]) -> Result<()> {
 }
 
 impl Metadata {
+    // Check all metadata items, including those attached to thumbnails or
+    // lacking a reference. Only the primary's EXIF belongs in a gallery.
+    fn avif(&mut self, bytes: &[u8], source: Source) -> Result<()> {
+        let (file, _) = super::avif::parse(bytes).map_err(|_| INVALID)?;
+        // XML, UUID and other private boxes can live outside the item
+        // table. Report their presence without interpreting the contents.
+        for outer in heifer_isobmff::BoxIter::new(bytes) {
+            let outer = outer.map_err(|_| INVALID)?;
+            match &outer.header.box_type.0 {
+                b"ftyp" | b"mdat" | b"free" | b"skip" => (),
+                b"meta" => {
+                    for child in
+                        heifer_isobmff::BoxIter::new(outer.content.get(4..).ok_or(INVALID)?)
+                    {
+                        if !matches!(
+                            &child.map_err(|_| INVALID)?.header.box_type.0,
+                            b"hdlr" | b"pitm" | b"iloc" | b"iinf" | b"iprp" | b"iref" | b"dinf"
+                        ) {
+                            self.blocks.insert("application metadata");
+                        }
+                    }
+                }
+                _ => {
+                    self.blocks.insert("application metadata");
+                }
+            }
+        }
+        for property in &file.properties {
+            if let heifer_isobmff::boxes::Property::Unknown(tag, _) = property
+                && !matches!(&tag.0, b"av1C" | b"pasp")
+            {
+                self.blocks.insert("application metadata");
+            }
+        }
+        for item in &file.items {
+            let kind = match &item.item_type.0 {
+                b"av01" => continue,
+                b"Exif" => {
+                    if matches!(source, Source::Gallery { .. })
+                        && !file
+                            .referenced_items(item.id, b"cdsc")
+                            .contains(&file.primary_id)
+                    {
+                        continue;
+                    }
+                    if file.stored_size(item.id).map_err(|_| INVALID)? > 256 * 1024 + 10 {
+                        return Err(LIMIT);
+                    }
+                    let data = file.item_data(item.id).map_err(|_| INVALID)?;
+                    self.exif(heifer_isobmff::exif_tiff(&data).ok_or(INVALID)?)?;
+                    continue;
+                }
+                b"mime" if item.content_type.as_deref() == Some("application/rdf+xml") => "XMP",
+                b"iptc" => "IPTC/Photoshop",
+                _ => "application metadata",
+            };
+            self.blocks.insert(kind);
+        }
+        Ok(())
+    }
+
     // Compare whole seconds on the camera clock. Validate calendar and clock
     // ranges too, since the EXIF parser checks only the field's syntax.
     pub(super) fn date_taken(&self) -> Option<time::PrimitiveDateTime> {

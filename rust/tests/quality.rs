@@ -140,6 +140,54 @@ fn valid_png_over_chunk_budget_is_incomplete_instead_of_corrupt() -> io::Result<
 }
 
 #[test]
+fn avif_inspection_checks_late_compatible_brands_and_the_primary_item() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut bytes = include_bytes!("fixtures/wide.avif").to_vec();
+    // Keep ftyp the same length and the media offsets unchanged.
+    bytes[8..28].copy_from_slice(b"mif1\0\0\0\0mif1miafavif");
+    fs::write(dir.path().join("late.avif"), &bytes)?;
+    let mut corrupt = bytes.clone();
+    let media = bytes.windows(4).position(|s| s == b"mdat").expect("media");
+    corrupt[media + 4..].fill(0);
+    fs::write(dir.path().join("corrupt.avif"), corrupt)?;
+    let mut other = bytes.clone();
+    let item = bytes.windows(4).position(|s| s == b"av01").expect("item");
+    other[item..item + 4].copy_from_slice(b"hvc1");
+    fs::write(dir.path().join("wrong-codec.avif"), other)?;
+    bytes[24..28].copy_from_slice(b"heic");
+    fs::write(dir.path().join("no-brand.avif"), bytes)?;
+    let out = run(dir.path(), &["."], 1);
+    assert!(
+        out.contains(r#""late.avif" advice: small (32×16)"#),
+        "{out}"
+    );
+    assert!(
+        out.contains("1 inspected, 1 small, 1 unreadable, 2 unsupported, 0 incomplete"),
+        "{out}"
+    );
+    Ok(())
+}
+
+#[test]
+fn avif_inspection_decodes_the_frame_and_limits_the_uncropped_canvas() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut bytes = include_bytes!("fixtures/crop.avif").to_vec();
+    let locate = |tag: &[u8]| bytes.windows(4).position(|s| s == tag).expect("box");
+    let start = locate(b"mdat") + 4;
+    let width = locate(b"ispe") + 8;
+    bytes[start..].fill(0);
+    fs::write(dir.path().join("bad.avif"), &bytes)?;
+    bytes[width..width + 4].copy_from_slice(&4_000_000u32.to_be_bytes());
+    fs::write(dir.path().join("large.avif"), &bytes)?;
+    let report = check_quality(dir.path(), io::sink())?;
+    assert_eq!(
+        (report.inspected, report.unreadable, report.incomplete),
+        (0, 1, 1)
+    );
+    Ok(())
+}
+
+#[test]
 fn accepts_supported_originals_including_rotated_webp() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     for name in [
