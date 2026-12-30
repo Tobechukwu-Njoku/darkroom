@@ -874,6 +874,17 @@ body .viewer.exhibition:has(.shot) { overflow: hidden; background: black; }
   .photo-actions:has(.favourite:not([hidden])) { gap: 5px; }
   .photo-actions:has(.favourite:not([hidden])) a { padding-inline: 8px; font-size: 13px; }
 }
+/* Keep the optional download, heart and language switch clear of Close. */
+.controls .photo-actions a.download { width: 44px; padding: 0; }
+@media (width <= 480px) {
+  .viewer .controls .photo-actions:has(.download) { --start: 6px; left: var(--start); gap: 3px; }
+  .controls .photo-actions:has(.download) .permalink { width: 44px; font-size: 0; gap: 0; padding: 0; }
+  .controls .photo-actions:has(.download) .permalink svg { display: block; }
+  .controls .photo-actions:has(.download) .enquire { padding-inline: 2px; font-size: 13px; }
+}
+@media (width <= 350px) {
+  .viewer .controls .photo-actions:has(.download) { --start: 4px; gap: 1px; }
+}
 body:has(#favourites[open]) { overflow: hidden; }
 #favourites:not([open]) { display: none; }
 #favourites {

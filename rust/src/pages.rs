@@ -274,7 +274,7 @@ impl AppState {
         let mut photos = Library::default();
         if let Some(cfg) = cfg {
             photos = Library::scan(cfg, None, None)?;
-            content = Self::render_content(cfg, &cfg.appearance, &photos, Some(content))?;
+            content = Self::render_content(cfg, &cfg.appearance, &mut photos, Some(content))?;
             icon = icons.load(&cfg.config_dir.join("favicon.png"), &icon);
         }
         Ok(Self {
@@ -339,7 +339,7 @@ impl AppState {
     fn render_content(
         cfg: &Config,
         appearance: &Appearance,
-        photos: &Library,
+        photos: &mut Library,
         supplied: Option<Content>,
     ) -> io::Result<Content> {
         // The startup model sees filenames before the cache is verified.
@@ -373,6 +373,9 @@ impl AppState {
             crate::templates::organise_photos(category, appearance);
             photos::label_positions(category, languages);
         }
+        if cfg.downloads {
+            photos.select_downloads(&cfg.config_dir, &mut content.model);
+        }
         Ok(content)
     }
 
@@ -384,8 +387,8 @@ impl AppState {
         writes: Option<&photos::Writes>,
     ) -> io::Result<()> {
         let current = self.pages.load_full();
-        let photos = Library::scan(cfg, Some(&current.photos), writes)?;
-        let content = Self::render_content(cfg, &current.appearance, &photos, content)?;
+        let mut photos = Library::scan(cfg, Some(&current.photos), writes)?;
+        let content = Self::render_content(cfg, &current.appearance, &mut photos, content)?;
         let icon = self
             .icons
             .load(&cfg.config_dir.join("favicon.png"), &current.icon);
@@ -603,6 +606,27 @@ async fn serve_static(state: &AppState, request: Request) -> Response {
         });
     let respond = |resource: &Resource, status| resource.respond(&request.headers, status, head);
     let missing = || respond(&pages.missing, StatusCode::NOT_FOUND);
+    if let Some((mode, key)) = path
+        .strip_prefix("/download/")
+        .and_then(|s| s.split_once('/'))
+    {
+        let Some(photo) = pages
+            .published
+            .get(key)
+            .filter(|photo| photo.download.segment() == Some(mode))
+        else {
+            return missing();
+        };
+        if !read {
+            return respond(&pages.wrong_method, StatusCode::METHOD_NOT_ALLOWED);
+        }
+        return pages
+            .photos
+            .clone()
+            .download(&photo.file, photo.download, &request.headers, head)
+            .await
+            .unwrap_or_else(missing);
+    }
     if !read
         && (resource.is_some()
             || image

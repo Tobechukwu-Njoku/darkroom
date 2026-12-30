@@ -72,14 +72,19 @@ impl Job {
         let mut output = encode(&pixels, self.format)?;
         // A small photo already encoded with our settings can round-trip
         // byte for byte. Try a different quality before failing closed.
-        if library.copies == crate::appearance::Copies::Unmarked && output == bytes {
+        let distinct = library.copies.id().is_some()
+            || (self.format == "webp" && library.downloads.web.contains(&self.path));
+        if distinct
+            && output == bytes
+            && !matches!(library.copies, crate::appearance::Copies::Marked(_))
+        {
             output = if self.format == "webp" {
                 encode_webp(&pixels, 75.)?
             } else {
                 encode_avif(&pixels, 75.)?
             };
         }
-        if library.copies.id().is_some() && output == bytes {
+        if distinct && output == bytes {
             return Err(io::Error::other("display copy matches original bytes"));
         }
         manifest::publish(library, &self.path, self.w, self.format, &output)
@@ -213,7 +218,12 @@ impl Pipeline {
                     if w == DETAIL && !library.needs_display_copy(path) {
                         continue;
                     }
-                    if !eligible(path, photo, w) {
+                    // A selected public photo may fit entirely inside the web
+                    // box. Produce that one WebP even with no normal resizes.
+                    let download = format == "webp"
+                        && library.downloads.web.contains(path)
+                        && photo.web_width() == w;
+                    if !eligible(path, photo, w, download) {
                         continue;
                     }
                     let job = Job {
@@ -226,7 +236,9 @@ impl Pipeline {
                     let missing = job.missing(&library);
                     count.ready += usize::from(!missing);
                     if missing
-                        && (retry || !job.missing(&self.library))
+                        && (retry
+                            || !job.missing(&self.library)
+                            || (download && !self.library.downloads.web.contains(path)))
                         && !self.running.contains(&job)
                     {
                         jobs.push_back(job);
@@ -326,12 +338,12 @@ const MAX_PIXELS: u64 = 100_000_000;
 
 // Bound the snapshot, decoded pixels and working buffers per worker.
 // Marked, protected and compatibility images need copies even at full size.
-fn eligible(path: &str, photo: &Photo, w: u32) -> bool {
+fn eligible(path: &str, photo: &Photo, w: u32, download: bool) -> bool {
     photo.width > 0
         && photo.source.size <= 128 * 1024 * 1024
         && u64::from(photo.width) * u64::from(photo.height) <= MAX_PIXELS
         && photo.first_width(w) == w
-        && (photo.requires_copy(path) || photo.fit(w) != (photo.width, photo.height))
+        && (download || photo.requires_copy(path) || photo.fit(w) != (photo.width, photo.height))
         && path.rsplit_once('.').is_some_and(|(_, ext)| {
             ["jpg", "jpeg", "png", "webp", "avif", "heic", "heif", "jxl"]
                 .iter()

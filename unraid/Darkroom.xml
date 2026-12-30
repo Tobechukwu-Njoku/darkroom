@@ -78,5 +78,6 @@
   <Config Name="Var 52: User ID" Target="PUID" Default="99" Mode="" Description="Positive numeric user ID for root starts only. Keep 99 unless changing users. The standard non-root image ignores this field." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
   <Config Name="Var 53: Group ID" Target="PGID" Default="100" Mode="" Description="Positive numeric group ID for root starts only. Keep 100 unless changing groups. The standard non-root image ignores this field." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
   <Config Name="Var 54: Multilingual Navigation" Target="MULTILINGUAL" Default="false|true" Mode="" Description="Offer English, French, Spanish, German and Italian navigation. Your text and captions stay as written. Uses more memory for extra page versions." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="Var 55: Selective Downloads" Target="DOWNLOADS" Default="false|true" Mode="" Description="Offer only selections in downloads.json under Config. Originals include embedded metadata. Protection or a watermark limits downloads to web copies. Visitors can still save displayed images when this is off." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <TailscaleStateDir/>
 </Container>

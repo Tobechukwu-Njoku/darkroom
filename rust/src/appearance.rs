@@ -387,7 +387,7 @@ fn invalid(reason: &str) -> io::Error {
 
 // Open the fixed entry once. Reject symlinks, avoid blocking on a FIFO, and
 // bound reads on the descriptor even if a file grows during startup.
-fn read(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn read(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let file = match open(path, flags, Mode::empty()) {
         Ok(fd) => File::from(fd),

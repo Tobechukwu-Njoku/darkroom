@@ -182,6 +182,7 @@ struct Mounts {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Library {
+    pub(super) downloads: super::downloads::Selections,
     pub(super) copies: crate::appearance::Copies,
     pub(super) root: PathBuf,
     pub(super) locale: Option<String>,
@@ -597,7 +598,7 @@ fn discover(
 // Renumbering changes the name and ctime. The file identity keeps separate
 // copies distinct, while the bytes distinguish even same-size edits with
 // restored mtimes. Only newly discovered or changed originals need a read.
-fn original_id(file: &mut File, source: Stamp) -> io::Result<String> {
+pub(super) fn original_id(file: &mut File, source: Stamp) -> io::Result<String> {
     let (dev, ino) = source.identity();
     let mut hash = Sha256::new();
     hash.update(dev.to_le_bytes());

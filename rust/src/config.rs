@@ -203,6 +203,8 @@ pub struct Config {
     pub home_covers: bool,
     /// Offer the five built-in interface languages.
     pub multilingual: bool,
+    /// Only an explicit opt-in enables selections from downloads.json.
+    pub downloads: bool,
     /// Choose layouts from the shapes of published folder photos.
     pub smart_layouts: bool,
     /// Trimmed `GALLERIES` for callers inspecting the diagnostic. Omit it from logs.
@@ -328,6 +330,7 @@ impl Config {
             },
             home_covers: env.get_or_empty("HOME_PAGE") == "covers",
             multilingual: env.exact_true_dialect("MULTILINGUAL"),
+            downloads: env.exact_true_dialect("DOWNLOADS"),
             smart_layouts: env.exact_true_dialect("SMART_LAYOUTS"),
             galleries_raw,
             gallery_overrides,

@@ -7,15 +7,15 @@ use std::{
 
 use axum::{
     body::Body,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::Response,
 };
 use percent_encoding::percent_decode_str;
 
 use super::{
-    Library,
+    Download, Library,
     files::{self, Stamp},
-    manifest::{DETAIL, LADDER, Photo, digest, source_key},
+    manifest::{DETAIL, LADDER, Photo, Variant, digest, source_key},
 };
 use crate::{jsenv::js_trim, representation::Resource};
 
@@ -210,21 +210,13 @@ impl Library {
             .rev()
             .filter(|v| prefer_copy && v.format == "webp" && (original || detail || v.w != DETAIL));
         for variant in preferred.chain(backup) {
-            if let Ok(file) = files::source(&self.cache, &variant.file)
-                && let Ok(stamp) = Stamp::read(&file)
-                && Some(stamp) == variant.stamp
-            {
-                return Some(Selected {
-                    file,
-                    stamp,
-                    mime: mime(&variant.file),
-                    tag: variant.hash.clone(),
-                    cache: if hash.as_deref() == Some(&variant.hash) {
-                        "public, max-age=31536000, immutable"
-                    } else {
-                        fallback
-                    },
-                });
+            let cache = if hash.as_deref() == Some(&variant.hash) {
+                "public, max-age=31536000, immutable"
+            } else {
+                fallback
+            };
+            if let Some(selected) = self.open_variant(variant, cache) {
+                return Some(selected);
             }
         }
         if display || self.protected() {
@@ -239,6 +231,72 @@ impl Library {
         })
     }
 
+    fn open_variant(&self, variant: &Variant, cache: &'static str) -> Option<Selected> {
+        let file = files::source(&self.cache, &variant.file).ok()?;
+        let stamp = Stamp::read(&file).ok()?;
+        (Some(stamp) == variant.stamp).then(|| Selected {
+            file,
+            stamp,
+            mime: mime(&variant.file),
+            tag: variant.hash.clone(),
+            cache,
+        })
+    }
+
+    fn attachment(&self, path: &str, mode: Download) -> Option<Selected> {
+        let (file, stamp, Some(photo)) = self.open_source(path)? else {
+            return None;
+        };
+        if !self.downloads.current() {
+            return None;
+        }
+        match mode {
+            Download::Original if self.copies.id().is_none() => Some(Selected {
+                file,
+                stamp,
+                mime: mime(path),
+                tag: photo.id.clone(),
+                cache: "no-store",
+            }),
+            Download::Web => self.open_variant(photo.web_copy()?, "no-store"),
+            _ => None,
+        }
+    }
+
+    pub(crate) async fn download(
+        self: std::sync::Arc<Self>,
+        file: &str,
+        mode: Download,
+        request: &HeaderMap,
+        head: bool,
+    ) -> Option<Response> {
+        let path = image_route(&format!("/{file}")).into_path()?;
+        let (selected, name) = tokio::task::spawn_blocking(move || {
+            let selected = self.attachment(&path, mode)?;
+            // Only a server-generated identifier and a known extension
+            // enter the header, even for names containing control characters.
+            let ext = if mode == Download::Web {
+                "webp"
+            } else {
+                path.rsplit_once('.')?.1
+            };
+            let name = format!(
+                "attachment; filename=\"photo-{}.{}\"",
+                self.photos[&path].id, ext
+            );
+            Some((selected, name))
+        })
+        .await
+        .ok()??;
+        let mut response = selected.respond(request, head);
+        if response.status() == StatusCode::OK {
+            response
+                .headers_mut()
+                .insert(header::CONTENT_DISPOSITION, name.parse().ok()?);
+        }
+        Some(response)
+    }
+
     pub(crate) async fn serve(
         self: std::sync::Arc<Self>,
         path: String,
@@ -249,17 +307,18 @@ impl Library {
         let selected = tokio::task::spawn_blocking(move || self.select(&path, &query))
             .await
             .ok()??;
-        let mut response = Resource::photo(
-            selected.mime,
-            selected.stamp.size,
-            &selected.tag,
-            selected.cache,
-        )
-        .respond(request, StatusCode::OK, head);
+        Some(selected.respond(request, head))
+    }
+}
+
+impl Selected {
+    fn respond(self, request: &HeaderMap, head: bool) -> Response {
+        let mut response = Resource::photo(self.mime, self.stamp.size, &self.tag, self.cache)
+            .respond(request, StatusCode::OK, head);
         if !head && response.status() == StatusCode::OK {
-            *response.body_mut() = stream(selected.file, selected.stamp);
+            *response.body_mut() = stream(self.file, self.stamp);
         }
-        Some(response)
+        response
     }
 }
 
