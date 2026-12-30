@@ -554,6 +554,7 @@ fn discover(
     }) {
         return Ok(old.clone());
     }
+    super::jxl::check_extension(&file, source.size, name)?;
     let (width, height, orientation) = probe(&file)?.unwrap_or((0, 0, 1));
     let (id, colour) = if width > 0 {
         (

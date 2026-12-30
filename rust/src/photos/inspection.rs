@@ -171,7 +171,10 @@ impl Metadata {
         match tag {
             b"Exif" => {
                 let tiff = heifer_isobmff::exif_tiff(data).ok_or(invalid)?;
-                self.exif(tiff).map_err(|_| invalid)?;
+                self.exif(tiff).map_err(|reason| match reason {
+                    LIMIT => io::ErrorKind::FileTooLarge,
+                    _ => invalid,
+                })?;
             }
             b"xml " => {
                 self.blocks.insert("XMP");

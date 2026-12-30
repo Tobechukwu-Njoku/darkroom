@@ -269,6 +269,50 @@ async fn jxl_public_protected_and_replaced_still() -> io::Result<()> {
 }
 
 #[tokio::test]
+async fn jxl_gallery_rejects_misnamed_stills_across_refresh() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut env = Env::empty();
+    env.set("GALLERIES", "featured");
+    let (cfg, content) = startup_at(&env, root.path()).expect("config");
+    let folder = cfg.photos_dir.join("featured");
+    fs::create_dir_all(&folder)?;
+    let raw = jxl_tests::blue(32, 16);
+    let container = jxl_tests::private_blue();
+    let png = solid(32, 16, [0, 0, 255, 255]);
+    fs::write(folder.join("raw.JXL"), &raw)?;
+    fs::write(folder.join("boxed.jxl"), &container)?;
+    fs::write(folder.join("wrong.png"), &raw)?;
+    fs::write(folder.join("swap.png"), &png)?;
+    let state = AppState::new(&cfg, content.clone(), 2026)?;
+    let app = router_with(state.clone());
+    let page = get(&app, "/featured", StatusCode::OK).await;
+    let page = String::from_utf8_lossy(&page);
+    assert!(page.contains("swap.png"));
+    for hidden in ["wrong.png", "raw.JXL", "boxed.jxl"] {
+        assert!(!page.contains(hidden), "{hidden}");
+    }
+    get(&app, "/images/featured/wrong.png", StatusCode::NOT_FOUND).await;
+    let library = Library::scan(&cfg, None, None)?;
+    for path in ["featured/raw.JXL", "featured/boxed.jxl"] {
+        job(&library, path, 400, "webp").run(&library)?;
+    }
+    fs::write(folder.join("swap.png"), &container)?;
+    fs::write(folder.join("wrong.png"), &png)?;
+    let original_url = "/images/featured/swap.png?original";
+    get(&app, original_url, StatusCode::NOT_FOUND).await;
+    state.refresh(&cfg, content, 2026)?;
+    let page = get(&app, "/featured", StatusCode::OK).await;
+    let page = String::from_utf8_lossy(&page);
+    assert!(!page.contains("swap.png"));
+    assert!(page.contains("wrong.png"));
+    get(&app, original_url, StatusCode::NOT_FOUND).await;
+    for name in ["raw.JXL", "boxed.jxl"] {
+        assert!(page.contains(&format!("{name}?w=400&amp;format=webp&amp;hash=")));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn jxl_about_waits_for_verified_webp() -> io::Result<()> {
     let root = tempfile::tempdir()?;
     let path = "about/portrait.jxl";

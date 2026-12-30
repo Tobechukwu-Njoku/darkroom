@@ -2,8 +2,10 @@
 //! they can contain compressed metadata, including after the last frame.
 use std::{
     borrow::Cow,
+    fs::File,
     io::{self, Cursor, ErrorKind, Read, Seek, SeekFrom},
     ops::Range,
+    os::unix::fs::FileExt,
 };
 
 use image::RgbaImage;
@@ -32,6 +34,20 @@ pub(super) fn matches(path: &str) -> bool {
 
 pub(super) fn signature(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\xff\x0a") || bytes.starts_with(SIGNATURE)
+}
+
+// Browser fallback and original MIME are selected by filename. Never let
+// a different extension bypass JPEG XL's verified-copy requirement.
+pub(super) fn check_extension(file: &File, size: u64, path: &str) -> io::Result<()> {
+    let mut header = [0; SIGNATURE.len()];
+    let len = usize::try_from(size)
+        .unwrap_or(usize::MAX)
+        .min(header.len());
+    file.read_exact_at(&mut header[..len], 0)?;
+    if signature(&header[..len]) != matches(path) {
+        return Err(INVALID.into());
+    }
+    Ok(())
 }
 
 struct Parts {

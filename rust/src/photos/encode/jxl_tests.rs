@@ -12,8 +12,8 @@ use zune_core::{
 
 #[path = "../../../tests/fixtures/jxl.rs"]
 mod fixture;
-pub(super) use fixture::private_blue;
-use fixture::{append, blue, container, encode};
+use fixture::{append, container, encode};
+pub(super) use fixture::{blue, private_blue};
 
 const BUDGET: usize = 16 * 1024 * 1024;
 
@@ -183,6 +183,26 @@ fn jxl_checks_extents_identity_and_allocation_limits() -> io::Result<()> {
     assert!(metadata::complete(&file, raw.len() as u64));
     file.set_len(raw.len() as u64 - 1)?;
     assert!(!metadata::complete(&file, raw.len() as u64 - 1));
+    Ok(())
+}
+
+#[test]
+fn jxl_oversized_exif_reports_inspection_limit() -> io::Result<()> {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("large.jxl");
+    let mut bytes = container(&blue(32, 16), false);
+    // Four-byte TIFF offset followed by a block one byte over the limit.
+    let mut exif = b"\0\0\0\0II*\0\x08\0\0\0".to_vec();
+    exif.resize(4 + 256 * 1024 + 1, 0);
+    append(&mut bytes, *b"Exif", &exif);
+    fs::write(path, bytes)?;
+    let mut report = Vec::new();
+    assert_eq!(check_metadata(folder.path(), &mut report)?, 2);
+    let text = String::from_utf8(report).expect("report");
+    assert!(
+        text.contains(r#""large.jxl" incomplete: inspection limit"#),
+        "{text}"
+    );
     Ok(())
 }
 

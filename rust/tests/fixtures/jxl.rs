@@ -31,7 +31,7 @@ pub(super) fn encode(
     bytes
 }
 
-pub(super) fn blue(width: usize, height: usize) -> Vec<u8> {
+pub(crate) fn blue(width: usize, height: usize) -> Vec<u8> {
     encode(
         &[0, 0, 255].repeat(width * height),
         EncoderOptions::new(width, height, ColorSpace::RGB, BitDepth::Eight),
