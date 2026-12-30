@@ -22,6 +22,7 @@ fn clear_render_fields(photo: &mut Value) {
     let fields = photo.as_object_mut().expect("validated photo");
     fields.remove("sources");
     fields.remove("photoId");
+    fields.remove("download");
     fields.remove("originalBytes");
     fields.remove("viewerExif");
     fields.remove("viewerDescription");
@@ -904,6 +905,7 @@ mod responsive_tests {
             date_taken: None,
             captions: None,
             variants: vec![],
+            download: None,
         };
         for w in LADDER {
             for (format, max) in [("webp", webp), ("avif", avif)] {

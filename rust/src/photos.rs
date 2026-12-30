@@ -1,6 +1,8 @@
 //! Photographs shared by the content model, rendered site and legacy routes.
 mod captions;
 mod colour;
+mod downloads;
+pub(crate) use downloads::Download;
 mod duplicates;
 pub(crate) use duplicates::Duplicates;
 mod encode;

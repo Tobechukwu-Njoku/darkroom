@@ -84,6 +84,123 @@ fn check_unmarked(bytes: &[u8], size: (u32, u32)) {
 }
 
 #[tokio::test]
+async fn downloads_never_offer_a_cached_public_original_as_a_web_copy() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut env = Env::empty();
+    env.set("DOWNLOADS", "true").set("GALLERIES", "featured");
+    let (cfg, content) = startup_at(&env, dir.path()).expect("config");
+    fs::create_dir_all(&cfg.config_dir)?;
+    fs::write(
+        cfg.config_dir.join("downloads.json"),
+        r#"[{"gallery":"featured","default":"web"}]"#,
+    )?;
+    fs::create_dir_all(cfg.photos_dir.join("featured"))?;
+    let path = "featured/small.webp";
+    let bytes = include_bytes!("../../../tests/fixtures/lossy.webp");
+    fs::write(cfg.photos_dir.join(path), bytes)?;
+    let library = Library::scan(&cfg, None, None)?;
+    manifest::publish(&library, path, 400, "webp", bytes)?;
+    let app = router_with(AppState::new(&cfg, content, 2026)?);
+    let url = format!("/download/web/featured.photo-{}", library.photos[path].id);
+    get(&app, &url, StatusCode::NOT_FOUND).await;
+    let page = String::from_utf8(get(&app, "/", StatusCode::OK).await.to_vec()).expect("HTML");
+    assert!(page.contains("small.webp?w=400"));
+    assert!(!page.contains("class=\"download\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn downloads_use_only_verified_web_copies_in_every_protection_mode() -> io::Result<()> {
+    for (mode, watermark, choice) in [
+        ("true", true, "original"),
+        ("unmarked", false, "original"),
+        ("false", true, "original"),
+        ("false", false, "web"),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let config = dir.path().join("config");
+        fs::create_dir(&config)?;
+        fs::write(
+            config.join("downloads.json"),
+            format!(
+                r#"[{{"gallery":"featured","photos":[{{"file":"sky.png","mode":"{choice}"}}]}}]"#
+            ),
+        )?;
+        if watermark {
+            fs::write(config.join("watermark.png"), solid(8, 8, [255, 0, 0, 255]))?;
+        }
+        let mut env = Env::empty();
+        env.set("DOWNLOADS", "true")
+            .set("JXL_OUTPUT", "true")
+            .set("GALLERIES", "featured")
+            .set("PROTECT_ORIGINALS", mode)
+            .set("WATERMARK_POSITION", "center")
+            .set("WATERMARK_OPACITY", "100");
+        let (cfg, content) = startup_at(&env, dir.path()).expect("config");
+        fs::create_dir_all(cfg.photos_dir.join("featured"))?;
+        let original = solid(200, 120, [0, 0, 255, 255]);
+        fs::write(cfg.photos_dir.join(PATH), &original)?;
+        let state = AppState::new(&cfg, content.clone(), 2026)?;
+        let app = router_with(state.clone());
+        let library = Library::scan(&cfg, None, None)?;
+        let id = &library.photos[PATH].id;
+        let url = format!("/download/web/featured.photo-{id}");
+        get(&app, &url, StatusCode::NOT_FOUND).await;
+        if watermark || mode == "unmarked" {
+            job(&library, PATH, 400, "jxl").run(&library)?;
+            state.refresh(&cfg, content.clone(), 2026)?;
+            let jxl = get(&app, &format!("{URL}?w=400&format=jxl"), StatusCode::OK).await;
+            assert!(jxl.starts_with(&[0xff, 0x0a]));
+            get(&app, &url, StatusCode::NOT_FOUND).await;
+        }
+        job(&library, PATH, 400, "webp").run(&library)?;
+        state.refresh(&cfg, content.clone(), 2026)?;
+        let html = String::from_utf8(get(&app, "/", StatusCode::OK).await.to_vec()).expect("page");
+        assert!(html.contains(&format!("href=\"{url}\" download")));
+        assert!(!html.contains("/download/original/"));
+        get(
+            &app,
+            &url.replace("/web/", "/original/"),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+        let copy = get(
+            &app,
+            &format!("{url}?original&w=3840&format=png"),
+            StatusCode::OK,
+        )
+        .await;
+        assert_ne!(copy, original);
+        assert_eq!(
+            get(&app, &format!("{url}?format=jxl"), StatusCode::OK).await,
+            copy
+        );
+        if watermark {
+            check_mark(&copy, 200);
+        } else {
+            check_unmarked(&copy, (200, 120));
+        }
+        if mode == "false" {
+            assert_eq!(
+                get(&app, &format!("{URL}?original"), StatusCode::OK).await,
+                original
+            );
+        }
+        let warm = Library::scan(&cfg, None, None)?;
+        let variant = cfg
+            .cache_dir
+            .join(&warm.photos[PATH].web_copy().expect("copy").file);
+        fs::write(&variant, &original)?;
+        get(&app, &url, StatusCode::NOT_FOUND).await;
+        fs::remove_file(&variant)?;
+        get(&app, &url, StatusCode::NOT_FOUND).await;
+        state.refresh(&cfg, content, 2026)?;
+        get(&app, &url, StatusCode::NOT_FOUND).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "requires Node, Playwright and its browsers"]
 async fn protected_viewer_preview_browsers() -> io::Result<()> {
     let dir = tempfile::tempdir()?;

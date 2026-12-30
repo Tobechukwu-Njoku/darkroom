@@ -107,6 +107,7 @@ fn unraid_choices(target: &str) -> String {
         | "MOBILE_PANORAMA"
         | "SMART_LAYOUTS"
         | "MULTILINGUAL"
+        | "DOWNLOADS"
         | "SHOW_GALLERY_INTROS" => "false|true".into(),
         "RESOURCE_PROFILE" => "balanced|low-power|performance".into(),
         "ENCODE_CONCURRENCY" => format!("profile|{}", numbers(1, 8)),
@@ -192,6 +193,8 @@ fn unraid_selects_the_first_choice_and_passes_only_that_value() {
     assert_eq!(selected.photo_order, defaults.photo_order);
     assert!(!selected.home_covers && !defaults.home_covers);
     assert!(!selected.multilingual && !defaults.multilingual);
+    assert!(!selected.downloads && !defaults.downloads);
+    assert_eq!(env.raw("DOWNLOADS"), Some("false"));
     assert_eq!(selected.show_exif, defaults.show_exif);
     assert!(!selected.show_photo_captions);
     assert!(!selected.show_gallery_intros);

@@ -626,6 +626,7 @@ fn fit_inside_respects_both_limits_without_upscaling() {
             date_taken: None,
             captions: None,
             variants: vec![],
+            download: None,
         };
         assert_eq!(photo.fit(w), expected);
     }

@@ -21,7 +21,7 @@ const cases = [
 const fonts = ['source-sans-3', 'manrope', 'dm-sans', 'nunito-sans', 'ibm-plex-mono'].map(name =>
   [name, readFileSync(join(__dirname, '../assets/fonts', name + '.woff2'), 'base64')]);
 
-async function checkActions(page, code, scripts) {
+async function checkActions(page, code, scripts, downloads = false) {
   await page.evaluate(files => {
     for (const [name, bytes] of files) {
       const data = Uint8Array.from(atob(bytes), c => c.charCodeAt(0));
@@ -31,14 +31,15 @@ async function checkActions(page, code, scripts) {
   await page.waitForFunction(() => [...document.fonts].every(face => face.status === 'loaded'));
   const shot = page.locator('.shot:target');
   const close = shot.locator('.close');
-  for (const width of [440, 441, 390, 391, 350, 351, 393, 320]) {
+  const tile = downloads ? '#tile-2' : '#tile-1';
+  for (const width of downloads ? [393, 320] : [440, 441, 390, 391, 350, 351, 393, 320]) {
     await page.setViewportSize({ width, height: 568 });
     await page.waitForFunction(expected => innerWidth === expected, width);
-    await page.locator('#tile-1').press('Enter');
+    await page.locator(tile).press('Enter');
     await close.waitFor();
     const checks = await shot.evaluate((group, names) => {
       const row = group.querySelector('.photo-actions');
-      const controls = group.querySelectorAll('.close, .permalink, .enquire, .favourite:not([hidden]), .photo-language summary');
+      const controls = group.querySelectorAll('.close, .permalink, .enquire, .download, .favourite:not([hidden]), .photo-language summary');
       return names.map(name => {
         row.style.fontFamily = name;
         row.style.fontWeight = name === 'ibm-plex-mono' ? '400' : '300';
@@ -52,7 +53,7 @@ async function checkActions(page, code, scripts) {
     }, ['Inter', ...fonts.map(([name]) => name)]);
     for (const { name, boxes } of checks) {
       const detail = JSON.stringify({ code, scripts, width, name, boxes });
-      assert.equal(boxes.length, scripts ? 5 : 4, detail);
+      assert.equal(boxes.length, (scripts ? 5 : 4) + Number(downloads), detail);
       const [exit, ...actions] = boxes;
       assert.equal(exit.right, width - 12, detail);
       let edge = 0;
@@ -66,7 +67,7 @@ async function checkActions(page, code, scripts) {
     // for an overlay to move or choose a different point inside the link.
     const box = await close.boundingBox();
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await page.locator('#tile-1:target').waitFor();
+    await page.locator(tile + ':target').waitFor();
   }
 }
 
@@ -245,3 +246,5 @@ module.exports = async function viewer(browser, origin, javaScriptEnabled) {
     await page.close();
   }
 };
+
+module.exports.checkActions = checkActions;

@@ -102,29 +102,29 @@ struct Settings {
     protect_originals: Option<Protection>,
     galleries: Vec<GallerySettings>,
     use_gallery_order: bool,
-    photo_text: Vec<PhotoTextObject>,
+    photo_text: Vec<JsonObject<PhotoText>>,
 }
 
 // Derived structs also accept positional arrays. Require explicit field names
-// for public text and pass the map directly to Serde so it sees duplicate keys.
-struct PhotoTextObject(PhotoText);
+// for publishing settings and let Serde see duplicate keys in the original map.
+pub(crate) struct JsonObject<T>(pub T);
 
-impl<'de> Deserialize<'de> for PhotoTextObject {
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for JsonObject<T> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
-        struct Object;
-        impl<'de> Visitor<'de> for Object {
-            type Value = PhotoTextObject;
+        struct Object<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
+            type Value = JsonObject<T>;
 
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a photo text object")
+                f.write_str("a JSON object with named fields")
             }
 
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-                PhotoText::deserialize(MapAccessDeserializer::new(map)).map(PhotoTextObject)
+                T::deserialize(MapAccessDeserializer::new(map)).map(JsonObject)
             }
         }
-        d.deserialize_map(Object)
+        d.deserialize_map(Object(std::marker::PhantomData))
     }
 }
 
@@ -165,9 +165,9 @@ impl PhotoText {
 
 pub(crate) type PhotoTexts = HashMap<String, HashMap<String, PhotoText>>;
 
-fn photo_text(entries: Vec<PhotoTextObject>) -> io::Result<PhotoTexts> {
+fn photo_text(entries: Vec<JsonObject<PhotoText>>) -> io::Result<PhotoTexts> {
     let mut result = PhotoTexts::new();
-    for PhotoTextObject(entry) in entries {
+    for JsonObject(entry) in entries {
         photo_name(&entry.file)?;
         if !valid_gallery_id(&entry.gallery)
             || entry.fields().next().is_none()
@@ -387,7 +387,7 @@ fn invalid(reason: &str) -> io::Error {
 
 // Open the fixed entry once. Reject symlinks, avoid blocking on a FIFO, and
 // bound reads on the descriptor even if a file grows during startup.
-fn read(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn read(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let file = match open(path, flags, Mode::empty()) {
         Ok(fd) => File::from(fd),
