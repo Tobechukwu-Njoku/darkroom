@@ -72,8 +72,12 @@ git() {
                 output = subprocess.check_output(
                     ["bash", "-ec", stubs + script], text=True,
                     env={"TZ": "UTC+08", "GITHUB_REF": ref, "GITHUB_OUTPUT": "/dev/null"})
-                self.assertEqual(output.strip(),
-                                 f"info=version={version} revision=0123456789ab build-date=1970-01-02")
+                self.assertEqual(output.splitlines(), [
+                    f"info=version={version} revision=0123456789ab build-date=1970-01-02",
+                    f"version={version}",
+                    "revision=0123456789abcdef0123456789abcdef01234567",
+                    "created=1970-01-02T00:00:00Z",
+                ])
 
     def test_late_older_build_does_not_displace_current_main(self):
         # A is publishing. C finishes checks before B, so both must stay queued.

@@ -50,12 +50,26 @@ jobs:
             version=${GITHUB_REF#refs/tags/v}
           fi
           # Use the source timestamp so both architectures and retries agree.
-          day=$(date -u -d "@$(git show -s --format=%ct HEAD)" +%F)
-          echo "info=version=$version revision=${revision:0:12} build-date=$day" | tee -a "$GITHUB_OUTPUT"
+          created=$(date -u -d "@$(git show -s --format=%ct HEAD)" +%FT%TZ)
+          {
+            echo "info=version=$version revision=${revision:0:12} build-date=${created%T*}"
+            echo "version=$version"
+            echo "revision=$revision"
+            echo "created=$created"
+          } | tee -a "$GITHUB_OUTPUT"
       - name: Build on the target architecture
         env:
           DARKROOM_BUILD_INFO: ${{ steps.build.outputs.info }}
-        run: docker build --provenance=false --platform linux/${{ matrix.arch }} --build-arg DARKROOM_BUILD_INFO -t "$IMAGE" .
+          VERSION: ${{ steps.build.outputs.version }}
+          REVISION: ${{ steps.build.outputs.revision }}
+          CREATED: ${{ steps.build.outputs.created }}
+        run: |
+          docker build --provenance=false --platform linux/${{ matrix.arch }} \
+            --build-arg DARKROOM_BUILD_INFO \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$REVISION" \
+            --label "org.opencontainers.image.created=$CREATED" \
+            -t "$IMAGE" .
       - name: Inspect and exercise the scratch image
         env:
           EXPECTED_BUILD: ${{ steps.build.outputs.info }}

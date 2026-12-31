@@ -31,7 +31,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     install -d -m 1777 /rootfs/tmp
 
 FROM scratch
-LABEL org.opencontainers.image.source="https://github.com/Tobechukwu-Njoku/darkroom" \
+# CI adds the version, revision and created labels for each published build.
+LABEL org.opencontainers.image.title="darkroom" \
+      org.opencontainers.image.description="Photography portfolio with one site per container" \
+      org.opencontainers.image.url="https://github.com/Tobechukwu-Njoku/darkroom" \
+      org.opencontainers.image.source="https://github.com/Tobechukwu-Njoku/darkroom" \
       org.opencontainers.image.licenses="MIT"
 COPY --from=build /rootfs/ /
 WORKDIR /app

@@ -25,6 +25,9 @@ jobs:
       - name: Check rollback handling without registry access
         run: python3 ../.github/scripts/test_preserve_node.py
 
+      - name: Check version and tag publishing without registry access
+        run: python3 ../.github/scripts/test_publish.py
+
       # rust-toolchain.toml pins the compiler; rustup installs it on first use.
       - name: Toolchain
         run: rustup show active-toolchain
