@@ -17,7 +17,19 @@ def docker(*args):
     return subprocess.check_output(["docker", *args], text=True, stderr=subprocess.STDOUT).strip()
 
 
-def inspect_image(image, arch, root):
+def check_labels(labels, expected_build):
+    """The labels update tools read must name the same build as the startup log."""
+    expected = dict(part.split("=", 1) for part in expected_build.split())
+    if expected["version"] == "local":
+        return
+    label = "org.opencontainers.image."
+    assert labels[label + "version"] == expected["version"], labels
+    revision, created = labels[label + "revision"], labels[label + "created"]
+    assert len(revision) == 40 and revision.startswith(expected["revision"]), labels
+    assert created.startswith(expected["build-date"] + "T"), labels
+
+
+def inspect_image(image, arch, root, expected_build):
     (info,) = json.loads(docker("image", "inspect", image))
     assert info["Architecture"] == arch
     config = info["Config"]
@@ -25,6 +37,7 @@ def inspect_image(image, arch, root):
     assert config["WorkingDir"] == "/app"
     assert config["Healthcheck"]["Test"] == ["CMD", "/darkroom", "--healthcheck"]
     assert "8080/tcp" in config["ExposedPorts"]
+    check_labels(config["Labels"], expected_build)
     # Docker can supply missing paths at runtime. Inspect the staged filesystem.
     archive = f"image-{arch}.tar"
     docker("save", "-o", archive, image)
@@ -126,7 +139,7 @@ def check_pages(base, photos):
 
 
 def smoke(image, arch, root, expected_build):
-    inspect_image(image, arch, root)
+    inspect_image(image, arch, root, expected_build)
     photos, config, cache = (root / key for key in ["photos", "config", "cache"])
     config.mkdir()
     (config / "content.js").write_text('window.PORTFOLIO = {"name":"Legacy"};')

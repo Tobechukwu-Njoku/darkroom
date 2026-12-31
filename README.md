@@ -106,6 +106,14 @@ so rebuilding later keeps the same date. Local builds without image metadata
 show `version=local revision=unknown build-date=unknown`. The capabilities
 describe what the binary supports. Check your settings to see what's enabled.
 
+Published images carry the same version in the `org.opencontainers.image.version`
+label, with the full commit in `revision` and its UTC time in `created`. Update tools
+and container dashboards can read these. To check a running container, use
+
+```bash
+docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' portfolio
+```
+
 ## Photos
 
 ### Private draft galleries
