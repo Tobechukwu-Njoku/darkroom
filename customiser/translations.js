@@ -19,7 +19,7 @@ const contentEditor = (() => {
   const photoText = { caption: 'Photo title', description: 'Photo description', alt: 'Alt text' };
   let content;
   let dirty = false;
-  let failed = false;
+  let importWarning = '';
   let attempt = 0;
 
   // Mirror the supported content.rs fields, rejecting unknown data instead
@@ -190,13 +190,14 @@ const contentEditor = (() => {
     }
   }
 
-  // Read only a decoded filename. Never load a URL from content.json.
+  // Match image_path and local_path. Check the entire source first, then
+  // normalize dot segments and decode each path component exactly once.
   function filename(photo) {
-    const path = photo.src.split(/[?#]/, 1)[0];
-    if (photo.placeholder || !/^\/?images\//.test(path) || /[\\:]/.test(path)) return;
+    if (photo.placeholder || /[\\:\p{Cc}]/u.test(photo.src)) return;
     try {
-      const parts = path.split('/').map(decodeURIComponent);
-      if (parts.some(part => part.startsWith('.') || /[/\\\0]/.test(part))) return;
+      const url = new URL('https://local.invalid/' + photo.src.replace(/^\/+/, ''));
+      const [route, ...parts] = url.pathname.slice(1).split('/').map(decodeURIComponent);
+      if (route !== 'images' || parts.some(part => part.startsWith('.') || /[/\\\0]/.test(part))) return;
       if (photoName(parts.at(-1))) return parts.at(-1);
     } catch { /* Unusable local URL. Preserve the original entry. */ }
   }
@@ -309,7 +310,8 @@ const contentEditor = (() => {
   function reset(next) {
     ++attempt;
     content = next;
-    dirty = failed = false;
+    dirty = false;
+    importWarning = '';
     saved.hidden = true;
     panel.inert = false;
     panel.hidden = byId('contentReminder').hidden = !content;
@@ -320,9 +322,18 @@ const contentEditor = (() => {
     if (content) showTargets();
   }
 
-  byId('openTranslations').onclick = () => {
+  function cancelRead() {
+    if (!panel.inert) return;
     ++attempt;
     panel.inert = false;
+    importWarning = 'Opening content.json was cancelled.' +
+      (content ? ' Downloading will use the earlier draft.' : '');
+    message(importWarning, true);
+  }
+
+  byId('openTranslations').onclick = () => {
+    // A rapid reopen can precede the queued close event.
+    cancelRead();
     if (content) showTargets();
     dialog.showModal();
     byId('translationTitle').focus();
@@ -331,8 +342,7 @@ const contentEditor = (() => {
   byId('closeTranslations').onclick = () => dialog.close();
   dialog.onclose = () => {
     if (dialog.open) return;
-    ++attempt;
-    panel.inert = false;
+    cancelRead();
     targets.replaceChildren();
     fields.replaceChildren();
   };
@@ -348,20 +358,21 @@ const contentEditor = (() => {
     if (!file) return;
     const token = ++attempt;
     panel.inert = true;
+    saved.hidden = true;
+    message('Opening content.json…');
     try {
       if (file.size > limit) throw new Error();
       const bytes = await file.arrayBuffer();
       if (token !== attempt || !dialog.open) return;
       const next = readContent(bytes);
-      if (content && !confirm('Open this file?' + warning())) return;
+      if (content && !confirm('Open this file?' + warning())) return cancelRead();
       reset(next);
       message('Opened content.json. Other supported settings will be kept.');
     } catch {
       if (token !== attempt || !dialog.open) return;
-      failed = true;
+      panel.inert = false;
+      importWarning = 'The last file could not be opened. This download uses the earlier draft.';
       message('Could not open content.json. Use UTF-8 JSON up to 1 MiB with supported fields and unique keys. Your draft is unchanged.', true);
-    } finally {
-      if (token === attempt) panel.inert = false;
     }
   };
 
@@ -373,7 +384,7 @@ const contentEditor = (() => {
       message('Over 1 MiB. Shorten the translations before downloading.', true);
       return;
     }
-    if (!confirm((failed ? 'The last file could not be opened. This download uses the earlier draft.\n\n' : '') +
+    if (!confirm((importWarning ? importWarning + '\n\n' : '') +
         'Installing this file replaces all of content.json. Did you open the current file first, or is this a new site?')) return;
     downloadFile(file, 'content.json');
     saved.hidden = !dirty;

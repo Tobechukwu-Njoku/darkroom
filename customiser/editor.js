@@ -44,7 +44,8 @@ const maxBytes = 16 * 1024;
 const textLabels = {
   caption: 'Title', description: 'Description', alt: 'Alt text for screen readers', copyright: 'Copyright',
 };
-const validText = value => typeof value === 'string' && !/[\p{Cs}\p{Cc}]/u.test(value.replaceAll('\n', ''));
+// Exempt line feeds in place so separated surrogate halves never become a pair.
+const validText = value => typeof value === 'string' && !/(?!\n)[\p{Cs}\p{Cc}]/u.test(value);
 let settings = {};
 const layouts = ['featured', 'fauna', 'people', 'landscape', 'urban', 'film'];
 const reservedIds = ['about', 'contact', 'thanks', 'healthz', 'sitemap', 'images', 'api', 'assets'];

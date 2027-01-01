@@ -291,12 +291,15 @@ English in the usual settings. To edit translations offline, open
    including Studio photo edits. Check environment settings, folder
    introductions and embedded captions separately. Pick imported gallery
    IDs and filenames or enter them exactly. **Use English** clears one
-   translation. Clearing the field by hand has the same effect.
+   translation. Clearing the field by hand has the same effect. Studio
+   resolves local photo paths to filenames and keeps the original paths
+   in the download.
 3. **Done** keeps your work in this tab. Use **Download content.json**
    before switching sites, opening a bundle, resetting or closing Studio.
    Verify the download. Keep a separate private copy for each site.
    Profiles, backups and Studio bundles exclude this file. Reopen it
-   separately after switching back.
+   separately after switching back. Closing Translations while a file is
+   opening cancels the import. The earlier draft stays open for download.
 4. Back up the original and put the new file in your private Config folder.
    Enable `MULTILINGUAL=true`, restart Darkroom and check the actual pages.
 
