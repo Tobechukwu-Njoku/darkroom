@@ -1831,10 +1831,14 @@ async function checkProfiles(page, load) {
   assert.equal(await list.locator('option').count(), 0);
   await page.locator('#siteName').fill('Keep draft');
   await open(saved);
+  assert.equal(await list.locator('option').count(), 0);
+  await press('applyBackup');
   assert.equal(await page.locator('#siteName').inputValue(), 'Keep draft');
   assert.deepEqual(await backup(), saved);
   const changed = { ...saved, profiles: [{ name: 'Third', bundle: south }, { name: 'North', bundle: south }] };
-  assert.match((await confirm(() => open(changed), false))[0], /North.*public/);
+  await open(changed);
+  assert.match(await page.locator('#backupEntries').textContent(), /Replace North.*public/s);
+  await press('cancelBackup');
   for (const text of [
     JSON.stringify({ ...saved, profiles: [saved.profiles[0], saved.profiles[0]] }),
     JSON.stringify(changed).replace('"North"', '" North "'),
@@ -1866,7 +1870,8 @@ async function checkProfiles(page, load) {
   assert.deepEqual(await backup(), saved);
   await confirm(() => press('reset'), false);
   assert.equal(await page.locator('#siteName').inputValue(), 'Winter II');
-  await confirm(() => open(changed), true);
+  await open(changed);
+  await press('applyBackup');
   assert.equal(await page.locator('#siteName').inputValue(), 'Winter II');
   assert.deepEqual((await backup()).profiles, [changed.profiles[1], saved.profiles[1], changed.profiles[0]]);
   await list.selectOption('South');

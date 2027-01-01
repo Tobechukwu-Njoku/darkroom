@@ -1,7 +1,7 @@
 'use strict';
 
 // A private content file can include contact details and unpublished paths.
-// Keep one draft outside appearance, site settings and saved profiles.
+// Only an explicit private save may copy this draft into a profile.
 const contentEditor = (() => {
   const dialog = byId('translations');
   const panel = byId('translationDraft');
@@ -27,6 +27,12 @@ const contentEditor = (() => {
   function readContent(bytes) {
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     const data = JSON.parse(text);
+    const keys = validateContent(data);
+    if (text.replace(/"(?:[^"\\]|\\.)*"/gu, '').split(':').length !== keys + 1) throw new Error();
+    return data;
+  }
+
+  function validateContent(data) {
     let keys = 0;
     function check(ok) {
       if (!ok) throw new Error();
@@ -93,9 +99,25 @@ const contentEditor = (() => {
         });
       }),
     });
-    // Count every original member, including escaped duplicate keys.
-    check(text.replace(/"(?:[^"\\]|\\.)*"/gu, '').split(':').length === keys + 1);
-    return data;
+    return keys;
+  }
+
+  function validateBackupContent(data) {
+    const keys = validateContent(data);
+    if (new Blob([JSON.stringify(data)]).size > limit) throw new Error();
+    // References only. Don't embed image data or URL credentials in a backup.
+    function reference(value) {
+      if (!value) return;
+      const url = new URL(value, 'https://local.invalid/');
+      if (url.username || url.password || !['http:', 'https:', 'mailto:'].includes(url.protocol)) throw new Error();
+    }
+    reference(data.about?.photo);
+    reference(data.contact?.endpoint);
+    for (const social of data.socials ?? []) reference(social.url);
+    for (const gallery of data.categories ?? []) {
+      for (const photo of gallery.photos) reference(photo.src);
+    }
+    return keys;
   }
 
   // Gallery IDs can be JavaScript property names, including "__proto__".
@@ -362,9 +384,11 @@ const contentEditor = (() => {
     byId('downloadContent').focus();
   };
   window.addEventListener('beforeunload', event => {
-    if (!dirty) return;
+    if (!dirty || savedFile('content', content)) return;
     event.preventDefault();
     event.returnValue = true;
   });
-  return { reset, warning, galleryIds, photoNames };
+  return { reset, warning, galleryIds, photoNames, validateBackupContent,
+    get draft() { return content ?? null; },
+    get uncertain() { return panel.inert || Boolean(importWarning); } };
 })();

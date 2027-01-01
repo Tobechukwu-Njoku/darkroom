@@ -24,6 +24,12 @@ const downloadsEditor = (() => {
   function readRules(bytes) {
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     const data = JSON.parse(text);
+    const fields = validateRules(data);
+    if (text.replace(/"(?:[^"\\]|\\.)*"/gu, '').split(':').length !== fields + 1) throw new Error();
+    return data;
+  }
+
+  function validateRules(data) {
     const ids = new Set();
     let fields = 0;
     if (!Array.isArray(data)) throw new Error();
@@ -45,9 +51,8 @@ const downloadsEditor = (() => {
         names.add(item.file);
       }
     }
-    // Count original members too. JSON.parse silently folds duplicate keys.
-    if (text.replace(/"(?:[^"\\]|\\.)*"/gu, '').split(':').length !== fields + 1) throw new Error();
-    return data;
+    if (new Blob([JSON.stringify(data)]).size > limit) throw new Error();
+    return fields;
   }
 
   function fileFor(data) {
@@ -264,9 +269,11 @@ const downloadsEditor = (() => {
     byId('downloadRules').focus();
   };
   window.addEventListener('beforeunload', event => {
-    if (!dirty) return;
+    if (!dirty || savedFile('downloads', rules)) return;
     event.preventDefault();
     event.returnValue = true;
   });
-  return { reset, warning };
+  return { reset, warning, validateRules,
+    get draft() { return rules ?? null; },
+    get uncertain() { return panel.inert || Boolean(importWarning); } };
 })();
