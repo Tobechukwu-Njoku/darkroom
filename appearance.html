@@ -20,12 +20,14 @@
   <script defer src="customiser/portfolio.js"></script>
   <script defer src="customiser/organiser.js"></script>
   <script defer src="customiser/translations.js"></script>
+  <script defer src="customiser/downloads.js"></script>
 </head>
 <body>
   <header class="top">
     <h1><img src="assets/icon.png" alt="" width="32" height="32"> Darkroom Studio <span>Offline</span></h1>
     <div class="actions">
       <button id="openTranslations" aria-haspopup="dialog">Translations</button>
+      <button id="openDownloads" aria-haspopup="dialog">Downloads</button>
       <button id="openQr" aria-haspopup="dialog">QR code</button>
       <button id="reset" aria-describedby="protection">Reset</button>
       <button id="import" aria-describedby="protection">Import</button>
@@ -81,7 +83,7 @@
         <details id="profiles">
           <summary>Profiles for multiple sites</summary>
           <p>Save each site’s settings under a private name in this tab. Save again after edits. Photos, logos and other previews stay out of profiles.</p>
-          <p>Download <code>content.json</code> separately in Translations before switching sites. Profiles and backups leave it out.</p>
+          <p>Save <code>content.json</code> in Translations and <code>downloads.json</code> in Downloads before switching sites. Profiles and backups leave both out.</p>
           <label for="profileName">Profile name</label>
           <input type="text" id="profileName" maxlength="60" autocomplete="off" placeholder="e.g. Prints">
           <div class="actions">
@@ -288,6 +290,7 @@
         <p>Review Desktop and Mobile. Studio can’t read your current site or apply changes for you.</p>
         <p id="summary"></p>
         <p id="contentReminder" class="hint" hidden>Download your separate <code>content.json</code> in Translations. Check the file before switching sites or closing Studio.</p>
+        <p id="downloadsReminder" class="hint" hidden>Save <code>downloads.json</code> separately in Downloads before switching sites or closing Studio.</p>
         <details id="reviewText" hidden>
           <summary></summary>
           <p>Check every entry, including files outside this preview. Text applies when a filename matches, even after replacing a photo. Return to Galleries to change it.</p>
@@ -362,6 +365,64 @@
     </div>
   </dialog>
 
+  <dialog id="downloads" aria-labelledby="downloadsTitle">
+    <div class="toolbar">
+      <h2 id="downloadsTitle" tabindex="-1">Selective downloads</h2>
+      <button id="closeDownloads">Done</button>
+    </div>
+    <p>Open this site’s current <code>downloads.json</code> to keep its other choices. Start new with all links off only if you want to replace them.</p>
+    <div class="actions">
+      <button id="importDownloads">Open downloads.json</button>
+      <input id="downloadsFile" type="file" accept=".json,application/json" hidden>
+      <button id="newDownloads">Start new</button>
+    </div>
+    <p id="downloadsStatus" role="status"></p>
+    <div id="downloadsDraft" hidden>
+      <p class="hint">All links are off unless <code>DOWNLOADS=true</code>. Original files can expose GPS coordinates and other metadata even when camera details are hidden. Web copies strip metadata.</p>
+      <h3>Expected links with DOWNLOADS=true</h3>
+      <p>Studio can’t read your server. Preview its settings here. The environment overrides Protect unless blank or set to inherit. These controls don’t change the file.</p>
+      <label>PROTECT_ORIGINALS
+        <select id="downloadsProtection" autocomplete="off">
+          <option value="inherit">Inherit from Protect</option>
+          <option value="true">true · Marked copies</option>
+          <option value="unmarked">unmarked · Plain copies</option>
+          <option value="false">false · Public originals</option>
+        </select>
+      </label>
+      <label class="sample"><input id="downloadsMark" type="checkbox" autocomplete="off"> Valid watermark.png installed</label>
+      <p id="downloadsPolicy" role="status"></p>
+      <div class="captionGrid">
+        <div id="downloadsGalleryPicker"></div>
+        <label>Gallery default
+          <select id="downloadsDefault" autocomplete="off">
+            <option value="off">Off</option>
+            <option value="web">Web</option>
+            <option value="original">Original</option>
+          </select>
+        </label>
+        <div id="downloadsPhotoPicker"></div>
+        <label>Photo override
+          <select id="downloadsMode" autocomplete="off">
+            <option value="">Use gallery default</option>
+            <option value="off">Off</option>
+            <option value="web">Web</option>
+            <option value="original">Original</option>
+          </select>
+        </label>
+      </div>
+      <p id="downloadsEffective" role="status"></p>
+      <p>Use exact site map IDs and filenames. Defaults include future photos. Overrides stay in effect even when the default is Off. They follow replacements and disable links for duplicate names. Only published local photos qualify. Web links need a verified WebP.</p>
+      <div class="actions">
+        <button id="clearDownloadGallery">Withdraw whole gallery</button>
+      </div>
+      <h3>Save separately</h3>
+      <p>Done keeps edits in this tab only. Profiles, backups and bundles exclude this file. Back up your current file, replace it in Config and check your site. Recreate the container after environment changes.</p>
+      <div class="actions">
+        <button id="downloadRules" class="primary">Download downloads.json</button>
+        <button id="savedDownloads" hidden>I saved downloads.json</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="translations" aria-labelledby="translationTitle">
     <div class="toolbar">
       <h2 id="translationTitle" tabindex="-1">Translate portfolio text</h2>

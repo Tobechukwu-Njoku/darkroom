@@ -1,5 +1,66 @@
 'use strict';
 
+// Separate private files belong only to the open site.
+function draftWarning() {
+  return contentEditor.warning() + downloadsEditor.warning();
+}
+
+function resetDrafts() {
+  contentEditor.reset();
+  downloadsEditor.reset();
+}
+
+function targetPicker(targets, prefix, label, values, selected, valid, change) {
+  function make(tag, text) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    return node;
+  }
+  const wrapper = document.createElement('div');
+  const select = document.createElement('select');
+  select.autocomplete = 'off';
+  select.id = prefix + label;
+  const caption = make('label', label);
+  caption.htmlFor = select.id;
+  for (const value of values) {
+    const folder = label === 'Gallery' && previews.get(value)?.folder;
+    select.add(new Option(folder && folder !== value ? folder + ' · ' + value : value, value));
+  }
+  if (selected && values.has(selected)) select.value = selected;
+  select.disabled = !values.size;
+  select.onchange = () => change(select.value);
+  const more = document.createElement('details');
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  const hint = label === 'Gallery' ? 'Exact gallery ID' : 'Exact filename with extension';
+  const manual = make('label', hint);
+  const add = make('button', 'Select');
+  add.onclick = () => {
+    if (!valid(input.value)) {
+      input.setCustomValidity('Check the ' + hint.toLowerCase() + '.');
+      input.reportValidity();
+      return;
+    }
+    if (!values.has(input.value)) select.add(new Option(input.value, input.value));
+    values.add(input.value);
+    select.value = input.value;
+    select.disabled = false;
+    input.value = '';
+    more.open = false;
+    select.onchange();
+    select.focus();
+  };
+  input.oninput = () => input.setCustomValidity('');
+  input.onkeydown = event => { if (event.key === 'Enter') add.click(); };
+  manual.append(input);
+  more.append(make('summary', 'Enter another ' + label.toLowerCase()), manual, add);
+  wrapper.append(caption, select, more);
+  targets.append(wrapper);
+  return select;
+}
+
 // Site setup is separate from the appearance file. Never infer publication
 // choices from the organiser, sample galleries or a previous download.
 const publishing = byId('publishing');
