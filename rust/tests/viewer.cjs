@@ -473,6 +473,61 @@ async function checkEnquiry(page, expected) {
   await page.locator('.shot:target .close').waitFor();
 }
 
+async function checkNavigation(browser) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  try {
+    const native = await page.evaluate(() =>
+      CSS.supports('view-timeline: --photo x') && CSS.supports('animation-timeline: --photo'));
+    for (const direction of [1, -1]) {
+      await page.emulateMedia({ reducedMotion: direction < 0 ? 'reduce' : 'no-preference' });
+      for (const input of native ? ['key', 'wheel'] : ['key', 'wheel', 'touch']) {
+        await page.goto(new URL('/urban', process.argv[2]).href);
+        const last = await page.locator('.shot').count();
+        const from = native ? 5 : direction > 0 ? last : 1;
+        const to = native ? from + direction : direction > 0 ? 1 : last;
+        await page.locator('#tile-' + from).focus();
+        await page.keyboard.press('Enter');
+        const current = page.locator(shot(from));
+        await current.locator('.filmstrip [aria-current]').waitFor();
+        if (input === 'key') {
+          await page.keyboard.press(direction > 0 ? 'ArrowRight' : 'ArrowLeft');
+        } else if (input === 'wheel') {
+          await page.mouse.move(195, 350);
+          await page.mouse.wheel(direction * 320, 0);
+        } else {
+          // Synthetic touch exercises the fallback handler only. Native
+          // scrolling requires trusted events (see checkSwipe).
+          await current.locator('picture img').evaluate((img, direction) => {
+            for (const type of ['touchstart', 'touchmove', 'touchend']) {
+              const clientX = 195 + (type === 'touchstart' ? 120 : -120) * direction;
+              const changedTouches = [{ clientX, clientY: 350 }];
+              img.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }),
+                { changedTouches, touches: type === 'touchend' ? [] : changedTouches }));
+            }
+          }, direction);
+        }
+        const next = page.locator(shot(to));
+        await next.locator('.filmstrip [aria-current]').waitFor();
+        await next.locator('.close').waitFor();
+        await page.keyboard.press('Tab');
+        await next.locator('.close:focus').waitFor();
+        await page.keyboard.press('Enter');
+        await page.locator('#tile-' + to + ':focus').waitFor();
+        if (!native && input === 'key') {
+          await page.goBack();
+          await next.locator('.filmstrip [aria-current]').waitFor();
+          await page.goBack();
+          await current.locator('.filmstrip [aria-current]').waitFor();
+          await current.locator('.close').waitFor();
+        }
+      }
+    }
+  } finally {
+    await page.close();
+  }
+}
+
 async function check(page, width) {
   const key = k => page.keyboard.press(k);
   const focused = selector => page.locator(selector + ':focus').waitFor();
@@ -641,6 +696,7 @@ async function check(page, width) {
         await checkSwipe(browser, 'favourite');
         await checkSwipe(browser, 'slideshow');
       }
+      await checkNavigation(browser);
       await checkShare(browser);
       await slideshow(browser, process.argv[2]);
       await favourites(browser, process.argv[2], process.argv.includes('--exif'), checkIcon);
