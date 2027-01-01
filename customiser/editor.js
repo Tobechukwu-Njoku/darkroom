@@ -379,7 +379,7 @@ function save() {
 let importing = 0;
 let failedImport = false;
 function disableDownloads(disabled) {
-  byId('openTranslations').disabled = disabled;
+  byId('openTranslations').disabled = byId('openDownloads').disabled = disabled;
   byId('download').disabled = byId('downloadBundle').disabled = disabled;
   byId('saveProfile').disabled = byId('backupProfiles').disabled = disabled;
 }
@@ -402,7 +402,7 @@ function freshTextField(field, value = '') {
 
 function openSettings({ site, appearance }, name) {
   if (site) {
-    contentEditor.reset();
+    resetDrafts();
     // A pending import may finish while another tool is open.
     for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
     labelDraft(name);
@@ -435,8 +435,8 @@ byId('settings').onchange = async event => {
     }
     const { site, appearance } = data;
     if (!confirmProtection(appearance.protectOriginals) ||
-        (site ? !confirm('Replace all Studio settings, including site and gallery choices? This clears local previews.' + contentEditor.warning()) :
-          (profiles.size || contentEditor.warning()) && !confirm('Replace appearance edits for this site? Site details, content and saved profiles stay unchanged.'))) {
+        (site ? !confirm('Replace all Studio settings, including site and gallery choices? This clears local previews.' + draftWarning()) :
+          (profiles.size || draftWarning()) && !confirm('Replace appearance edits for this site? Site details, separate files and saved profiles stay unchanged.'))) {
       notice('Import cancelled. Your settings are unchanged.');
       return;
     }
@@ -496,8 +496,8 @@ byId('download').onclick = () => downloadSettings(false);
 byId('downloadBundle').onclick = () => downloadSettings(true);
 
 byId('reset').onclick = () => {
-  if ((profiles.size || contentEditor.warning()) &&
-      !confirm('Reset this draft and discard unsaved edits? Saved profiles stay unchanged.' + contentEditor.warning())) return;
+  if ((profiles.size || draftWarning()) &&
+      !confirm('Reset this draft and discard unsaved edits? Saved profiles stay unchanged.' + draftWarning())) return;
   cancelSettingsImport();
   const protectedReset = settings.protectOriginals;
   const appearance = protectedReset

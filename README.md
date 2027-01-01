@@ -587,9 +587,38 @@ even with JavaScript off. Landscape screens and wider galleries keep the usual l
 
 ### Offer selective downloads
 
-Download links are off by default. To offer a web copy of one photograph,
-save this as `downloads.json` in the Config folder. Use the gallery ID from
-the site map and the exact filename, including its extension.
+Download links are off by default. To choose them offline, open **Downloads**
+in [Darkroom Studio](#preview-changes-offline).
+
+1. Open the site’s current `downloads.json` to keep its other choices.
+   **Start new** begins with all links off. Installing a new file replaces
+   every previous selection.
+2. Choose a gallery and its default, then select a filename to override it.
+   Studio lists imported choices, local gallery settings, folder previews
+   and names from the open `content.json`. You can also enter the exact
+   gallery ID from the site map and filename including extension.
+   **Off** keeps one photo out even if the default changes. **Use gallery
+   default** removes its override. **Withdraw whole gallery** removes the
+   default and every override for just that gallery.
+3. Check the possible links. Preview your server’s `PROTECT_ORIGINALS`
+   setting and whether a valid `watermark.png` is installed. Blank or
+   `inherit` uses the protection choice in **Protect**. Setting `false`
+   makes originals public even with a protected appearance file. A watermark
+   alone limits download links to web copies but leaves direct original
+   URLs public. These previews leave your saved choices intact. An
+   `original` choice can expose metadata if protection or a mark is removed.
+   Studio shows **unavailable** for a selected GIF whenever a web copy
+   would be required. For other photos, the server still has to verify a
+   distinct WebP for web links. An override matching more than one published
+   photo in a gallery suppresses links for all those matches.
+4. Choose **Download downloads.json**, check the saved file and keep it
+   private. **Done** keeps the draft in this tab. Save separately before
+   switching sites, resetting or closing Studio. Profiles, backups and
+   bundles exclude the draft. Back up the previous file and replace it in
+   Config. Verify the published links after background processing.
+
+To offer a web copy of one photograph by hand, save this as
+`downloads.json` in the Config folder.
 
 ```json
 [
@@ -998,7 +1027,8 @@ dark theme, Inter and the original spacing and corners for each gallery.
 
 **Darkroom Studio** is an optional offline editor. It gives you an appearance
 file and separate values to copy into Unraid. Use [Translations](#translate-your-portfolio-text)
-to edit and download `content.json` separately. You can also [save a Studio
+for `content.json` and [Downloads](#offer-selective-downloads) for
+`downloads.json`. Save both separately. You can also [save a Studio
 bundle](#save-and-reopen-a-studio-bundle) to continue later on another computer
 or [keep separate profiles](#keep-separate-profiles) for several sites.
 Studio can't read or change a running site. Visitors never load Studio.
@@ -1183,8 +1213,8 @@ profiles, reload or close Studio. Browsing adds nothing to exports.
    environment overrides and protection before applying or restarting.
 
 Supply your Photos folder, `logo.png`, any required `watermark.png`,
-`content.json` and other container settings separately. The bundle contains
-no image files, folder paths, mail settings or credentials. Enter only public
+`content.json`, `downloads.json` and other container settings separately.
+The bundle contains no image files, folder paths, mail settings or credentials. Enter only public
 text in Studio. Anyone with the bundle can read it.
 
 ### Keep separate profiles

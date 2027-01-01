@@ -202,50 +202,22 @@ const contentEditor = (() => {
     } catch { /* Unusable local URL. Preserve the original entry. */ }
   }
 
-  function picker(label, values, selected, valid, change) {
-    const wrapper = document.createElement('div');
-    const select = document.createElement('select');
-    select.autocomplete = 'off';
-    select.id = 'translation' + label;
-    const caption = element('label', label);
-    caption.htmlFor = select.id;
-    for (const value of values) {
-      const folder = label === 'Gallery' && previews.get(value)?.folder;
-      select.add(new Option(folder && folder !== value ? folder + ' · ' + value : value, value));
-    }
-    if (selected && values.has(selected)) select.value = selected;
-    select.disabled = !values.size;
-    select.onchange = () => change(select.value);
-    const more = document.createElement('details');
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.autocomplete = 'off';
-    input.spellcheck = false;
-    const hint = label === 'Gallery' ? 'Exact gallery ID' : 'Exact filename with extension';
-    const manual = element('label', hint);
-    const add = element('button', 'Select');
-    add.onclick = () => {
-      if (!valid(input.value)) {
-        input.setCustomValidity('Check the ' + hint.toLowerCase() + '.');
-        input.reportValidity();
-        return;
-      }
-      if (!values.has(input.value)) select.add(new Option(input.value, input.value));
-      values.add(input.value);
-      select.value = input.value;
-      select.disabled = false;
-      input.value = '';
-      more.open = false;
-      select.onchange();
-      select.focus();
-    };
-    input.oninput = () => input.setCustomValidity('');
-    input.onkeydown = event => { if (event.key === 'Enter') add.click(); };
-    manual.append(input);
-    more.append(element('summary', 'Enter another ' + label.toLowerCase()), manual, add);
-    wrapper.append(caption, select, more);
-    targets.append(wrapper);
-    return select;
+  function galleryIds() {
+    return [...(content?.categories ?? []).map(item => item.id), ...entries.map(entry => entry.id),
+      ...Object.values(content?.translations ?? {}).flatMap(site => Object.keys(site.galleries ?? {})), ...layouts];
+  }
+
+  function localPhotos(id) {
+    return content?.categories?.find(item => item.id === id)?.photos ?? [];
+  }
+
+  function photoNames(id) {
+    const local = entries.find(item => item.id === id);
+    return [...localPhotos(id).map(filename), ...(previews.get(id)?.photos ?? []).map(p => p.name),
+      local?.cover, ...(local?.photoOrder ?? []), ...Object.keys(local?.focalPoints ?? {}),
+      ...(settings.photoText ?? []).filter(item => item.gallery === id).map(item => item.file),
+      ...Object.values(content?.translations ?? {}).flatMap(site =>
+        Object.keys(own(site.galleries, id)?.photos ?? {}))].filter(photoName);
   }
 
   function showTargets() {
@@ -260,11 +232,9 @@ const contentEditor = (() => {
       return;
     }
     const categories = content.categories ?? [];
-    const variants = () => Object.values(content.translations ?? {});
-    const ids = new Set([...categories.map(item => item.id), ...entries.map(entry => entry.id),
-      ...variants().flatMap(site => Object.keys(site.galleries ?? {})), ...layouts]);
+    const ids = new Set(galleryIds());
     if (previous) ids.add(previous);
-    const gallery = picker('Gallery', ids, previous ?? activeGallery?.id, galleryId, showGallery);
+    const gallery = targetPicker(targets, 'translation', 'Gallery', ids, previous ?? activeGallery?.id, galleryId, showGallery);
     showGallery(gallery.value);
 
     function showGallery(id) {
@@ -276,13 +246,8 @@ const contentEditor = (() => {
         rows(galleryText, category ?? { title: layouts.includes(id) ? title(id) : undefined }, path);
         return;
       }
-      const local = entries.find(item => item.id === id);
       const photos = category?.photos ?? [];
-      const names = new Set([...photos.map(filename), ...(previews.get(id)?.photos ?? []).map(p => p.name),
-        local?.cover, ...(local?.photoOrder ?? []), ...Object.keys(local?.focalPoints ?? {}),
-        ...(settings.photoText ?? []).filter(item => item.gallery === id).map(item => item.file),
-        ...variants().flatMap(site => Object.keys(own(site.galleries, id)?.photos ?? {}))].filter(photoName));
-      const file = picker('Filename', names, '', photoName, showPhoto);
+      const file = targetPicker(targets, 'translation', 'Filename', new Set(photoNames(id)), '', photoName, showPhoto);
       showPhoto(file.value);
 
       function showPhoto(name) {
@@ -401,5 +366,5 @@ const contentEditor = (() => {
     event.preventDefault();
     event.returnValue = true;
   });
-  return { reset, warning };
+  return { reset, warning, galleryIds, photoNames };
 })();
