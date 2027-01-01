@@ -74,7 +74,7 @@ async fn request(app: &Router, method: &str, path: &str, fields: &[(&str, &str)]
     let policy = parts.headers[header::CONTENT_SECURITY_POLICY]
         .to_str()
         .expect("policy");
-    let hash = "'sha256-3xn5Be+k2mnP3ZUIVroW0swuiE54nX+Omw69Y5Rz/kU=' 'sha256-fo/mTaO9Sxg+JfUYGFDzOfs3n9vG5yMRR9j6lffYu5c=' ";
+    let hash = "'sha256-rx64hThXOBgAHImZvMXOIC9Va4epIjZGkqLkdJ2pczs=' 'sha256-fo/mTaO9Sxg+JfUYGFDzOfs3n9vG5yMRR9j6lffYu5c=' ";
     assert_eq!(
         policy.replacen(hash, "", 1),
         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'inline-speculation-rules'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"

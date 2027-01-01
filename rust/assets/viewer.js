@@ -460,6 +460,22 @@
   const toggle = point => change(scale() > 1 ? 1 : 2, point);
   const photo = e => !exhibition && e.target.matches('picture img') && e.target.closest('.shot') === visible();
   const modified = e => e.ctrlKey || e.metaKey || e.altKey;
+  // Match the CSS gate. Without timelines only fragment navigation
+  // exposes the right controls, so follow the existing wrapping links.
+  const nativeScroll = CSS.supports('view-timeline: --photo x') && CSS.supports('animation-timeline: --photo');
+  function stepPhoto(delta) {
+    visible()?.querySelector(delta > 0 ? '.next' : '.prev')?.click();
+  }
+  if (!nativeScroll) {
+    // Back can restore the fragment but leave the hidden scroller at
+    // the last photo. Only the target has focusable controls here.
+    window.addEventListener('hashchange', () => {
+      const shot = viewer.querySelector(':target')?.closest('.shot');
+      if (shot && shot !== visible()) {
+        viewer.scrollLeft = Array.prototype.indexOf.call(viewer.children, shot) * viewer.clientWidth;
+      }
+    });
+  }
 
   // Keep the fitted picture in place while the controls fade.
   let playing, interval, idle, exhibition;
@@ -554,7 +570,23 @@
   viewer.addEventListener('dblclick', e => {
     if (photo(e) && !modified(e)) toggle(e);
   });
+  let wheelEnd, travel = 0;
   viewer.addEventListener('wheel', e => {
+    if (!nativeScroll && !exhibition && !modified(e) && !e.shiftKey && scale() === 1 &&
+        !e.target.closest('.filmstrip, dialog') && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      e.preventDefault();
+      // Consume the inertial tail of a trackpad swipe as one movement.
+      clearTimeout(wheelEnd);
+      wheelEnd = setTimeout(() => { travel = 0; }, 180);
+      if (travel !== null) {
+        travel += e.deltaX * (e.deltaMode ? 40 : 1);
+        if (Math.abs(travel) >= 40) {
+          stepPhoto(travel);
+          travel = null;
+        }
+      }
+      return;
+    }
     if (modified(e) || e.shiftKey || !photo(e) || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
     e.preventDefault();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1;
@@ -568,7 +600,20 @@
       case '-': change(scale() / step); break;
       case '0': fitPhoto(); break;
       default: {
-        if (scale() === 1) return;
+        // After a reverse native scroll, Tab can skip the visible
+        // controls because the focused fragment follows them in the DOM.
+        if (e.key === 'Tab' && !e.shiftKey && e.target.matches('.shot, .shot-alias') &&
+            !visible().contains(e.target)) {
+          const close = visible().querySelector('.close');
+          close.focus({ preventScroll: true });
+          if (document.activeElement !== close) return;
+          break;
+        }
+        if (scale() === 1) {
+          if (nativeScroll || e.shiftKey || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+          stepPhoto(e.key === 'ArrowRight' ? 1 : -1);
+          break;
+        }
         const pan = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] };
         if (!Object.hasOwn(pan, e.key)) return;
         change(scale(), null, ...pan[e.key]);
@@ -592,7 +637,7 @@
   });
   viewer.addEventListener('lostpointercapture', () => { drag = null; });
 
-  // Leave single-finger fitted swipes to scroll snap. Only take a pinch
+  // Prefer scroll snap for single-finger fitted swipes. Only take a pinch
   // that starts on a photograph, never one on a zoomed browser page.
   function position([a, b = a]) {
     return {
@@ -625,6 +670,11 @@
       }
       tap = null;
       if (scale() === 1) {
+        if (!nativeScroll && gesture.shot && Math.abs(dx) > Math.abs(dy)) {
+          e.preventDefault();
+          gesture.swipe = true;
+          return;
+        }
         gesture = null;
         return;
       }
@@ -640,7 +690,11 @@
       gesture = position(e.touches);
       return;
     }
-    if (gesture.shot === visible() && e.timeStamp - gesture.start < 300) {
+    if (gesture.swipe) {
+      e.preventDefault();
+      const dx = gesture.x - e.changedTouches[0].clientX;
+      if (gesture.shot === visible() && Math.abs(dx) >= 40) stepPhoto(dx);
+    } else if (gesture.shot === visible() && e.timeStamp - gesture.start < 300) {
       if (tap && tap.shot === gesture.shot && e.timeStamp - tap.start < 350 &&
           Math.hypot(tap.x - gesture.x, tap.y - gesture.y) < 32) {
         e.preventDefault();

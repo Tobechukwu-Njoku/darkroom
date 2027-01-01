@@ -1537,12 +1537,15 @@ without JavaScript. After a swipe or arrow scroll the address bar can still
 show the previous photo. **Share** points to the visible photo in its named
 gallery, even from the home page.
 Use Previous, Next and Close, or tap the empty space around the photo to close.
-Swipe and arrow scrolling depend on browser support. Escape does not close the viewer.
+Use Left and Right, swipe the photo or scroll horizontally to move between photos.
+Without JavaScript these gestures depend on browser support. Previous and Next
+always wrap at the ends. Escape does not close the viewer.
 
 With JavaScript enabled, Previous, Next, thumbnail selections and slideshow
 advances briefly crossfade between photos when both views have pixels ready.
 The viewer reuses the displayed image without another download. Swipes keep
-their natural scrolling, and turning on reduced motion stops the fade.
+their natural scrolling where the browser supports it. Elsewhere they move
+like Previous and Next. Turning on reduced motion stops the fade.
 
 With JavaScript enabled, the viewer can show a temporary preview while the
 larger photo loads. It uses the matching gallery tile already in the browser,
