@@ -213,6 +213,87 @@ fn mapping_conflicts_include_aliases_overlaps_protocol_and_overrides() {
 }
 
 #[test]
+fn missing_mount_does_not_remove_a_container_root() {
+    for (key, path, mode) in [
+        ("CONFIG_DIR", "/photos/film", "ro"),
+        ("CACHE_DIR", "/photos/other/../film", "rw"),
+        ("PHOTOS_DIR", "/config/gallery", "ro"),
+        ("CONFIG_DIR", "/app/.cache/settings", "ro"),
+    ] {
+        let out = check(
+            &format!(
+                r#"
+            <Config Type="Variable" Target="{key}">{path}</Config>
+            <Config Type="Path" Target="{path}" Mode="{mode}">/PRIVATE</Config>
+        "#
+            ),
+            1,
+        );
+        assert!(out.contains("Overlapping mappings") && out.contains("container folders"));
+    }
+}
+
+#[test]
+fn gallery_mounts_must_not_expose_private_sources() {
+    let site = r#"
+        <Config Type="Path" Target="/photos" Mode="ro">/PRIVATE/photos</Config>
+        <Config Type="Path" Target="/config" Mode="ro">/PRIVATE/settings</Config>
+        <Config Type="Path" Target="/app/.cache" Mode="rw">/PRIVATE/cache</Config>"#;
+    let gallery = |source: &str| {
+        format!(
+            r#"
+        <Config Type="Path" Target="/photos/film" Mode="ro">{source}</Config>"#
+        )
+    };
+    for source in [
+        "/PRIVATE/settings",
+        "/PRIVATE/cache",
+        "/PRIVATE/settings/art",
+        "/PRIVATE/else/../cache/art",
+        "/PRIVATE",
+    ] {
+        let out = check(&format!("{site}{}", gallery(source)), 1);
+        assert!(out.contains("out of all Photos mounts"));
+    }
+    for source in [
+        "/PRIVATE/settings-public",
+        "/PRIVATE/photos/film",
+        "PRIVATE-volume",
+    ] {
+        let out = check(&format!("{site}{}", gallery(source)), 0);
+        assert!(!out.contains("Extra or obsolete mount"));
+    }
+    let custom = r#"
+        <Config Type="Variable" Target="PHOTOS_DIR">/library</Config>
+        <Config Type="Path" Target="/library" Mode="ro">/PRIVATE/photos</Config>
+        <Config Type="Path" Target="/config" Mode="ro">PRIVATE-volume</Config>
+        <Config Type="Path" Target="/library/film" Mode="ro">PRIVATE-volume</Config>"#;
+    assert!(check(custom, 1).contains("out of all Photos mounts"));
+    let galleries_only = r#"
+        <Config Type="Variable" Target="PHOTOS_DIR">/library</Config>
+        <Config Type="Path" Target="/library/film" Mode="ro">/PRIVATE/film</Config>
+        <Config Type="Path" Target="/config" Mode="ro">/PRIVATE/config</Config>"#;
+    check(galleries_only, 0);
+    let conflict = galleries_only.replace("/PRIVATE/film", "/PRIVATE/config");
+    assert!(check(&conflict, 1).contains("out of all Photos mounts"));
+}
+
+#[test]
+fn only_exact_inherit_or_no_override_gets_file_protection_advice() {
+    let entry = |value: &str| {
+        format!(r#"<Config Type="Variable" Target="PROTECT_ORIGINALS">{value}</Config>"#)
+    };
+    for value in ["INHERIT", " inherit ", "inherit&#xFEFF;"] {
+        let out = check(&entry(value), 1);
+        assert!(out.contains("prevents startup"));
+        assert!(!out.contains("With inherit or no override"));
+    }
+    for value in ["inherit", ""] {
+        assert!(check(&entry(value), 0).contains("With inherit or no override"));
+    }
+}
+
+#[test]
 fn refuses_ambiguous_or_external_xml_and_never_echoes_parser_errors() {
     for xml in [
         "<PRIVATE/>",

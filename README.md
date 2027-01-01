@@ -74,7 +74,8 @@ run this on the machine holding the backup. Replace `my-Darkroom.xml` with your
 saved filename and use the tag you plan to install.
 
 ```bash
-cat my-Darkroom.xml | docker run --rm -i --pull=never --network=none --read-only --log-driver=none \
+cat my-Darkroom.xml | docker run --rm -i --pull=never --network=none --no-healthcheck \
+  --read-only --log-driver=none \
   ghcr.io/tobechukwu-njoku/darkroom:latest check-unraid
 ```
 
@@ -95,10 +96,11 @@ values and custom labels, but its advice can reveal which features need review.
 - Exit status is `0` with no errors (there may be review items), `1` for
   conflicts and `2` if the check could not finish.
 
-An empty dropdown can pass the entire option list. Select `inherit` explicitly
-to follow `appearance.json`. Check **Protect originals** in particular.
+An empty dropdown can pass the entire option list. Select lowercase `inherit`
+without surrounding spaces to follow `appearance.json`. Check **Protect originals** in particular.
 Choosing `false` overrides file protection. Check the [protection rules](#watermarks-and-original-protection)
-before publishing. The checker compares folder names lexically and expects
+before publishing. Keep Config and Photo Cache separate from Photos even
+when mounting galleries individually. The checker compares folder names lexically and expects
 individual port and folder mappings. It cannot inspect extra Docker arguments,
 symlinks, permissions, the contents of Config or a running container.
 

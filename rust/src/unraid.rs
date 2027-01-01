@@ -287,13 +287,16 @@ fn check_choices(
 
 fn check_protection(report: &mut Report, env: &Env, config: bool) {
     let key = "PROTECT_ORIGINALS";
-    let protection = env.get_or_empty(key).to_ascii_lowercase();
+    // Only the exact raw sentinel inherits. Appearance normalises other
+    // values afterwards, so padded or uppercase variants fail startup.
+    let raw = env.raw(key).filter(|&raw| raw != "inherit").unwrap_or("");
+    let protection = js_trim(raw).to_ascii_lowercase();
     match protection.as_str() {
         "false" => report.review(key, "Overrides file protection and makes originals public. Select inherit to follow the file or choose a protected mode."),
         "true" if !config => report.error(key, "Map Config with a readable, visible watermark.png before startup."),
         "true" => report.note(key, "Overrides appearance.json. Check that Config contains a readable, visible watermark.png."),
         "unmarked" => report.note(key, "Overrides file protection and suppresses the visible mark. Select inherit to follow the file."),
-        "" | "inherit" => report.note(key, "With inherit or no override, verify appearance.json in Config. Without file protection originals are public."),
+        "" => report.note(key, "With inherit or no override, verify appearance.json in Config. Without file protection originals are public."),
         _ => report.note(key, "Choose inherit, true, unmarked or false explicitly. An invalid protection override prevents startup."),
     }
     if env.exact_true_dialect("DOWNLOADS") {
