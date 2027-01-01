@@ -334,7 +334,7 @@ impl<'a> Site<'a> {
                 }
                 body {
                     a.skip href="#page" { (self.lang.skip) }
-                    div.ambient aria-hidden="true" {
+                    div.ambient data-background=(self.appearance.background()) aria-hidden="true" {
                         span.blob.blob--1 {} span.blob.blob--2 {} span.blob.blob--3 {}
                     }
                     @if self.multilingual() {
@@ -428,6 +428,12 @@ impl<'a> Site<'a> {
                             }
                         }
                     }
+                }
+            }
+            @if self.appearance.background() != "still" {
+                label.motion-toggle {
+                    input type="checkbox" autocomplete="off";
+                    (self.lang.pause_background)
                 }
             }
         }

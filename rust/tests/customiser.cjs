@@ -2,6 +2,7 @@
 // node rust/tests/customiser.cjs rust/target/debug/darkroom
 // node rust/tests/customiser.cjs --settings-only  (no server binary needed)
 // node rust/tests/customiser.cjs --portfolio-only (local gallery preview)
+// node rust/tests/customiser.cjs rust/target/debug/darkroom --backgrounds-only
 // node rust/tests/customiser.cjs [rust/target/debug/darkroom] --text-only
 // Photo text, previews and profiles, plus protected delivery with a binary.
 // Run in an isolated network. Only the renderer round trip needs loopback.
@@ -61,6 +62,11 @@ async function inspect(doc) {
       weight: name.fontWeight, bodyWeight: css('body').fontWeight,
       body: css('body').fontFamily.split(',')[0].replace(/["']/g, ''),
       background: css('body').backgroundColor, accent: css('.intro__index').color,
+      effect: document.querySelector('.ambient').dataset.background,
+      layers: [...document.querySelectorAll('.blob')].map(node => {
+        const style = getComputedStyle(node);
+        return [style.animationName, style.backgroundImage, style.backgroundColor];
+      }),
       layout: document.querySelector('.book').classList[1] ?? 'fauna',
       gap: css('.book').gap, radius: css('.book img').borderRadius,
       logo: document.querySelector('.brand__logo:not([hidden])') ? css('.brand__logo').width : null,
@@ -68,11 +74,56 @@ async function inspect(doc) {
   });
 }
 
+async function checkMotion(doc, effect) {
+  const moving = effect !== 'still';
+  const pause = doc.getByRole('checkbox', { name: 'Pause background motion' });
+  const layers = doc.locator('.ambient .blob');
+  const states = () => layers.evaluateAll(nodes => nodes.map(node => getComputedStyle(node))
+    .filter(style => style.animationName !== 'none').map(style => style.animationPlayState));
+  const count = moving ? (effect === 'ambient' ? 3 : 2) : 0;
+  assert.equal(await pause.isVisible(), moving);
+  assert.deepEqual(await states(), Array(count).fill('running'));
+  assert.ok(await doc.locator('.ambient').evaluate(node =>
+    node.clientWidth === document.documentElement.clientWidth && node.clientHeight === innerHeight &&
+    document.documentElement.scrollWidth <= innerWidth && getComputedStyle(node).pointerEvents === 'none'));
+  if (!moving) return;
+  await pause.press('Space');
+  assert.deepEqual(await states(), Array(count).fill('paused'));
+  await pause.press('Space');
+  assert.deepEqual(await states(), Array(count).fill('running'));
+  await doc.page().emulateMedia({ reducedMotion: 'reduce' });
+  assert.deepEqual(await states(), []);
+  assert.ok(await pause.isHidden());
+  await doc.page().emulateMedia({ reducedMotion: 'no-preference' });
+}
+
+async function checkBackgrounds(browser, page, load) {
+  const preview = await load();
+  await step(page, 'style');
+  const picker = page.locator('#background');
+  assert.equal(await picker.inputValue(), 'ambient');
+  const snapshot = async device => {
+    await page.locator('#' + device).click();
+    return [...await preview.evaluate(() => [innerWidth, innerHeight]), await inspect(preview)];
+  };
+  for (const background of ['still', 'aurora', 'starfield', 'rain', 'ambient']) {
+    await picker.selectOption(background);
+    await checkMotion(preview, background);
+    const desktop = await snapshot('desktop');
+    const mobile = await snapshot('mobile');
+    assert.equal(mobile[2].effect, background);
+    const json = await download(page);
+    assert.deepEqual(JSON.parse(json), { background });
+    await renderer(browser, json, desktop, mobile);
+  }
+}
+
 async function renderer(browser, json, desktop, mobile, copies, setup) {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'roundtrip-'));
   try {
     await fs.writeFile(path.join(cwd, 'appearance.json'), json);
     const env = { CONFIG_DIR: cwd, PORT: '0', NO_COLOR: '1', ENCODE_CONCURRENCY: '1', ...setup };
+    if (process.argv.includes('--backgrounds-only')) env.GALLERIES = 'featured';
     if (copies) {
       if (copies.png) {
         const missing = spawnSync(binary, ['check'], { cwd, env, encoding: 'utf8' });
@@ -136,6 +187,15 @@ async function renderer(browser, json, desktop, mobile, copies, setup) {
         const page = await browser.newPage({ viewport: { width, height }, javaScriptEnabled: false });
         await page.goto(base + '/featured');
         assert.deepEqual(await inspect(page), expected);
+        if (JSON.parse(json).background) {
+          await checkMotion(page.mainFrame(), expected.effect);
+          await page.locator('#tile-1').click();
+          await page.locator('.viewer').waitFor();
+          assert.ok(await page.locator('.ambient').isHidden());
+          assert.ok(await page.locator('.motion-toggle').isHidden());
+          await page.locator('.shot:target .close').click();
+          await page.locator('.ambient').waitFor();
+        }
         if (setup) {
           assert.equal(await page.locator('.brand__name').textContent(), setup.SITE_NAME);
           assert.equal(await page.locator('.brand__slogan').textContent(), setup.SITE_SLOGAN);
@@ -143,6 +203,16 @@ async function renderer(browser, json, desktop, mobile, copies, setup) {
           assert.equal((await page.request.get(base + '/urban')).status(), 404);
         }
         assert.equal((await page.request.get(base + '/appearance.html')).status(), 404);
+        await page.close();
+      }
+      if (desktop[2].effect === 'aurora') {
+        const page = await browser.newPage();
+        await page.goto(base + '/featured');
+        await page.locator('#tile-1').click();
+        await page.locator('.shot:target .exhibit').click();
+        await page.locator('.viewer.exhibition').waitFor();
+        assert.ok(await page.locator('.ambient').isHidden());
+        assert.ok(await page.locator('.motion-toggle').isHidden());
         await page.close();
       }
     } finally {
@@ -686,7 +756,7 @@ async function checkPortfolio(page, load) {
   await page.locator('#siteName').fill('Winter');
   await page.locator('#siteSlogan').fill('Local work');
   await importSettings(page, {
-    ...protectedFile, typography: 'gallery', theme: 'ocean', gallerySpacing: 21, useGalleryOrder: true,
+    ...protectedFile, typography: 'gallery', theme: 'ocean', background: 'rain', gallerySpacing: 21, useGalleryOrder: true,
     galleries: [{ id: 'film', photoOrder: ['missing.png', '4.png'], focalPoints: { '4.png': [25, 75] } }],
   });
   await page.getByText(/Imported appearance/).waitFor();
@@ -716,6 +786,7 @@ async function checkPortfolio(page, load) {
   await full.locator('.cover').first().press('Enter');
   assert.equal(await full.locator('.urban .ph').count(), 32);
   assert.equal(await background(), 'rgb(5, 17, 29)');
+  assert.equal(await full.locator('.ambient').getAttribute('data-background'), 'rain');
   assert.equal(await full.locator('.urban').evaluate(node => getComputedStyle(node).gap), '21px');
   await original('.urban .ph:first-child img[src^="blob:"] >> nth=0', 304);
   assert.ok(await live() <= 11);
@@ -725,6 +796,8 @@ async function checkPortfolio(page, load) {
   await last.locator('.watermark:not([hidden])').waitFor();
   await last.press('Enter');
   await original('.single img[src^="blob:"]', 332);
+  assert.ok(await full.locator('.ambient').isHidden());
+  assert.ok(await full.locator('.motion-toggle').isHidden());
   assert.equal(await full.locator('.single img').getAttribute('alt'), 'Snow on a roof');
   assert.equal(await full.locator('.single figcaption').textContent(),
     '<b>Last</b>\nWinter light\nCopyright · 2026 <Studio>');
@@ -1395,7 +1468,7 @@ async function checkBundle(page, load) {
   assert.deepEqual(await backup(/make originals public/), blank);
   const site = { name: 'A & B', slogan: 'Light · Montréal', galleries: 'featured,urban,film' };
   const appearance = {
-    ...protectedFile, typography: 'natural', theme: 'auto', cornerRadius: 0, useGalleryOrder: true,
+    ...protectedFile, typography: 'natural', theme: 'auto', background: 'still', cornerRadius: 0, useGalleryOrder: true,
     galleries: [{ id: 'film', layout: 'urban', cover: 'sea.png', photoOrder: ['sea.png'],
       focalPoints: { 'sea.png': [0, 91] } }],
     photoText: [{ gallery: 'film', file: 'sea.png', caption: '', description: 'I\nII', alt: 'Blue' }],
@@ -1615,7 +1688,7 @@ async function checkProfiles(page, load) {
   const north = {
     format: 'darkroom-studio', version: 1,
     site: { name: 'Winter', slogan: 'In the snow', galleries: 'film' },
-    appearance: { ...protectedFile, theme: 'auto', useGalleryOrder: true,
+    appearance: { ...protectedFile, theme: 'auto', background: 'starfield', useGalleryOrder: true,
       galleries: [{ id: 'film', layout: 'film', cover: 'ice.png', photoOrder: ['ice.png'],
         focalPoints: { 'frost.png': [3, 88] } }],
       photoText: [{ gallery: 'film', file: 'ice.png', caption: 'Glacier', alt: 'Ridge', copyright: 'North credit' },
@@ -1907,6 +1980,14 @@ async function check(browser, screenshots) {
     await page.frameLocator('iframe').locator('.book img').first().waitFor();
     return page.frames()[1];
   };
+  if (!process.argv[2].startsWith('--') && !process.argv.includes('--text-only')) {
+    await checkBackgrounds(browser, page, load);
+  }
+  if (process.argv.includes('--backgrounds-only')) {
+    assert.deepEqual(errors, []);
+    await page.close();
+    return;
+  }
   await checkPortfolio(page, load);
   if (process.argv.includes('--text-only')) {
     await checkBulkText(page, load);
@@ -1993,6 +2074,8 @@ async function check(browser, screenshots) {
   // Require a fresh error after each attempt without a burst of downloads.
   for (const text of [
     '{', '[]', 'null', '{"theme":"unknown"}', '{"typography":null}', '{"extra":true}',
+    '{"background":null}', '{"background":"inherit"}', '{"background":"url(bad)"}',
+    '{"background":"still","background":"rain"}',
     '{"theme":"ocean","th\\u0065me":"ember"}', '{"logoSize":"56"}', '{"nameSize":16.0}',
     '{"cornerRadius":-0}', '{"gallerySpacing":3}', '{"cornerRadius":33}', '{"logoSize":81}',
     '{"nameSize":37}', '{"nameSize":16e0}', ' '.repeat(16384) + '{}',

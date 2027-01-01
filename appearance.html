@@ -218,6 +218,16 @@
           <div id="swatches"></div>
           <p id="autoHelp" hidden>Auto estimates colours from the cover among your preview photos. The site samples a resized WebP, so colours may differ. Grey or unavailable covers use neutral colours.</p>
         </fieldset>
+        <label class="position" for="background">Background
+          <select id="background" autocomplete="off" aria-describedby="backgroundHelp">
+            <option value="ambient">Ambient glow (default)</option>
+            <option value="still">Still</option>
+            <option value="aurora">Flowing aurora</option>
+            <option value="starfield">Drifting starfield</option>
+            <option value="rain">Gentle rain</option>
+          </select>
+        </label>
+        <p id="backgroundHelp">Pause motion in the preview without changing your file. Reduced motion keeps every background still.</p>
         <h3>Layout &amp; branding</h3>
         <p>Move a slider to set pixels. Choose Default to follow the gallery and screen size.</p>
         <div id="sizes"></div>
@@ -413,7 +423,9 @@
     <link rel="stylesheet" href="customiser/fonts.css">
     <link rel="stylesheet" href="rust/assets/site.css">
     <style>
-      * { animation: none !important; transition: none !important; }
+      * { transition: none !important; }
+      .site-header__glass { animation: none !important; }
+      body:has(.single) :is(.ambient, .motion-toggle) { display: none; }
       button.menu { cursor: default; }
       .watermark { position: absolute; background: center / 100% 100% no-repeat; pointer-events: none; }
       .strip .frame { container-type: size; display: grid; place-items: center; }
@@ -434,7 +446,7 @@
       .single:not(.film) img { border-radius: min(8px, var(--corner-radius, 8px)); }
       .single figcaption { max-height: 23dvh; overflow: auto; white-space: pre-line; }
     </style>
-    <div class="ambient" aria-hidden="true">
+    <div class="ambient" data-background="ambient" aria-hidden="true">
       <span class="blob blob--1"></span><span class="blob blob--2"></span><span class="blob blob--3"></span>
     </div>
     <header class="site-header">
@@ -450,6 +462,7 @@
         </nav>
       </div>
     </header>
+    <label class="motion-toggle"><input type="checkbox" autocomplete="off">Pause background motion</label>
     <main class="page">
       <header class="intro">
         <div class="intro__index">01 / 04</div>

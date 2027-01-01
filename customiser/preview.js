@@ -329,6 +329,8 @@ function render() {
 function stylePreview(doc, layout, palette) {
   const root = doc.documentElement.style;
   const style = { ...settings, ...previewTemplate()?.style };
+  doc.querySelector('.ambient').dataset.background = style.background ?? 'ambient';
+  doc.querySelector('.motion-toggle').hidden = style.background === 'still';
   const [heading, body] = presets[style.typography ?? 'modern'];
   const [bg, glass, accent] = style.theme === 'auto' ? palette() : themes[style.theme ?? 'classic'];
   const tinted = Boolean(style.theme && style.theme !== 'classic');

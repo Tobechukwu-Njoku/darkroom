@@ -120,6 +120,7 @@ fn unraid_choices(target: &str) -> String {
                 .into()
         }
         "THEME" => "inherit|classic|auto|ocean|forest|ember".into(),
+        "BACKGROUND" => "inherit|ambient|still|aurora|starfield|rain".into(),
         "CORNER_RADIUS" => format!("inherit|{}", numbers(0, 32)),
         "GALLERY_SPACING" => format!("inherit|{}", numbers(4, 32)),
         "NAME_SIZE" => format!("inherit|{}", numbers(16, 36)),
@@ -195,6 +196,7 @@ fn unraid_selects_the_first_choice_and_passes_only_that_value() {
     assert!(!selected.multilingual && !defaults.multilingual);
     assert!(!selected.downloads && !defaults.downloads);
     assert_eq!(env.raw("DOWNLOADS"), Some("false"));
+    assert_eq!(env.raw("BACKGROUND"), Some("inherit"));
     assert_eq!(selected.show_exif, defaults.show_exif);
     assert!(!selected.show_photo_captions);
     assert!(!selected.show_gallery_intros);
