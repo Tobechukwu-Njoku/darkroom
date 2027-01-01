@@ -43,10 +43,18 @@ function readSettings(bytes) {
   const backup = data.format === backupFormat;
   const standalone = !Object.hasOwn(data, 'format');
   if (!backup && bytes.byteLength > (standalone ? maxBytes : bundleLimit)) throw new Error();
+  if (backup && data.version === 1 && bytes.byteLength > legacyBackupLimit) throw new Error();
   const fields = backup ? validateBackup(data) : standalone ? validateAppearance(data) : validateBundle(data);
   // JSON.parse collapses duplicate keys and turns 16.0 or 16e0 into integers.
   // Check the original tokens across the whole file, skipping quoted strings.
-  const structure = text.replace(/"(?:[^"\\]|\\.)*"/gu, '""').replace(/\b(true|false)\b/g, '');
+  // Only content photo dimensions can be fractional. Match whole strings
+  // first so quoted JSON in a caption cannot hide a duplicate or a number.
+  const structure = text.replace(/"(?:[^"\\]|\\.)*"(?:\s*:\s*[-+.\deE]+)?/gu, token => {
+    if (token.endsWith('"')) return '""';
+    const colon = token.lastIndexOf(':');
+    const key = JSON.parse(token.slice(0, colon));
+    return key === 'w' || key === 'h' ? ':1' : token.slice(colon);
+  }).replace(/\b(true|false)\b/g, '');
   if (structure.split(':').length - 1 !== fields || /[-.eE]/.test(structure)) throw new Error();
   return standalone ? { appearance: data } : data;
 }

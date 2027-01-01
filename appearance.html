@@ -83,11 +83,12 @@
         <details id="profiles">
           <summary>Profiles for multiple sites</summary>
           <p>Save each site’s settings under a private name in this tab. Save again after edits. Photos, logos and other previews stay out of profiles.</p>
-          <p>Save <code>content.json</code> in Translations and <code>downloads.json</code> in Downloads before switching sites. Profiles and backups leave both out.</p>
+          <p><strong>Save profile</strong> keeps site, gallery and appearance settings only. To include private files, open this site’s content.json in Translations and downloads.json in Downloads, then choose <strong>Save with private files</strong>.</p>
           <label for="profileName">Profile name</label>
           <input type="text" id="profileName" maxlength="60" autocomplete="off" placeholder="e.g. Prints">
           <div class="actions">
             <button id="saveProfile" class="primary">Save profile</button>
+            <button id="savePrivateProfile">Save with private files</button>
             <button id="newProfile">Start blank</button>
           </div>
           <div id="savedProfiles" hidden>
@@ -95,11 +96,12 @@
             <select id="profileList" autocomplete="off"></select>
             <div class="actions">
               <button id="switchProfile">Switch to saved profile</button>
-              <button id="backupProfiles">Back up all profiles</button>
+              <button id="backupProfiles">Back up all profiles · settings only</button>
+              <button id="completeBackup" class="primary" aria-haspopup="dialog">Review complete backup</button>
               <button id="confirmBackup" hidden>I saved the backup</button>
             </div>
           </div>
-          <p>Back up before closing or refreshing. The private file includes all saved profiles, filenames and photo text. Unsaved edits stay out. Use <strong>Import</strong> to restore it, then switch to a profile.</p>
+          <p>Both backups include all saved profiles, filenames and photo text. Only the complete backup includes private files you chose to save. Unsaved edits stay out. Keep backups private and outside Config. Use <strong>Import</strong> to review and restore.</p>
           <p id="profileStatus" role="status"></p>
         </details>
       </section>
@@ -417,11 +419,21 @@
         <button id="clearDownloadGallery">Withdraw whole gallery</button>
       </div>
       <h3>Save separately</h3>
-      <p>Done keeps edits in this tab only. Profiles, backups and bundles exclude this file. Back up your current file, replace it in Config and check your site. Recreate the container after environment changes.</p>
+      <p>Done keeps edits in this tab only. Before switching sites, download separately or use Save with private files in Site. Back up your current file, replace it in Config and check your site. Recreate the container after environment changes.</p>
       <div class="actions">
         <button id="downloadRules" class="primary">Download downloads.json</button>
         <button id="savedDownloads" hidden>I saved downloads.json</button>
       </div>
+    </div>
+  </dialog>
+  <dialog id="backupReview" aria-labelledby="backupTitle">
+    <h2 id="backupTitle" tabindex="-1"></h2>
+    <p id="backupScope"></p>
+    <ol id="backupEntries"></ol>
+    <p class="hint">Anyone with this file can read unpublished text, filenames and any included contact details. Keep photos, logos, watermarks, folder text, other environment settings and credentials separate. Never include secrets in site text or links.</p>
+    <div class="actions">
+      <button id="cancelBackup">Cancel</button>
+      <button id="applyBackup" class="primary"></button>
     </div>
   </dialog>
   <dialog id="translations" aria-labelledby="translationTitle">
@@ -437,7 +449,7 @@
     </div>
     <p id="contentStatus" role="status"></p>
     <div id="translationDraft" hidden>
-      <p class="hint">Done keeps edits in this tab only. Download separately before switching sites. Profiles, backups and bundles exclude this file.</p>
+      <p class="hint">Done keeps edits in this tab only. Before switching sites, download separately or use Save with private files in Site. Ordinary saves and bundles exclude this file.</p>
       <div class="actions">
         <button id="downloadContent" class="primary">Download content.json</button>
         <button id="savedContent" hidden>I saved content.json</button>

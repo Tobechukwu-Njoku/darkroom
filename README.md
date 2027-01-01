@@ -297,8 +297,8 @@ English in the usual settings. To edit translations offline, open
 3. **Done** keeps your work in this tab. Use **Download content.json**
    before switching sites, opening a bundle, resetting or closing Studio.
    Verify the download. Keep a separate private copy for each site.
-   Profiles, backups and Studio bundles exclude this file. Reopen it
-   separately after switching back. Closing Translations while a file is
+   To save it with the site, use a [complete backup](#make-a-complete-backup).
+   Ordinary saves and Studio bundles exclude it. Closing Translations while a file is
    opening cancels the import. The earlier draft stays open for download.
 4. Back up the original and put the new file in your private Config folder.
    Enable `MULTILINGUAL=true`, restart Darkroom and check the actual pages.
@@ -613,8 +613,8 @@ in [Darkroom Studio](#preview-changes-offline).
    photo in a gallery suppresses links for all those matches.
 4. Choose **Download downloads.json**, check the saved file and keep it
    private. **Done** keeps the draft in this tab. Save separately before
-   switching sites, resetting or closing Studio. Profiles, backups and
-   bundles exclude the draft. Back up the previous file and replace it in
+   switching sites, resetting or closing Studio, or include it in a
+   [complete backup](#make-a-complete-backup). Back up the previous file and replace it in
    Config. Verify the published links after background processing.
 
 To offer a web copy of one photograph by hand, save this as
@@ -1028,7 +1028,8 @@ dark theme, Inter and the original spacing and corners for each gallery.
 **Darkroom Studio** is an optional offline editor. It gives you an appearance
 file and separate values to copy into Unraid. Use [Translations](#translate-your-portfolio-text)
 for `content.json` and [Downloads](#offer-selective-downloads) for
-`downloads.json`. Save both separately. You can also [save a Studio
+`downloads.json`. Save both separately or [make a complete backup](#make-a-complete-backup).
+You can also [save a Studio
 bundle](#save-and-reopen-a-studio-bundle) to continue later on another computer
 or [keep separate profiles](#keep-separate-profiles) for several sites.
 Studio can't read or change a running site. Visitors never load Studio.
@@ -1169,7 +1170,8 @@ text in Studio. Anyone with the bundle can read it.
 1. Set up one site or import its Studio bundle. In **Site → Profiles for
    multiple sites**, give it a private name and choose **Save profile**.
    This saves a copy in the current tab. Save again after edits. A new
-   name saves another copy of the open site.
+   name saves another copy of the open site. This ordinary save excludes
+   `content.json` and `downloads.json`, even when the drafts are open.
 2. To set up a different site, choose **Start blank** before entering its
    details or importing its `appearance.json`. A blank site starts with
    protection off. **Reset** keeps active protection and watermark settings,
@@ -1178,19 +1180,62 @@ text in Studio. Anyone with the bundle can read it.
    discard unsaved edits and clear local previews. Choose images again if
    needed. **Export** uses the open draft only. Check the site name, galleries
    and protection before installing its files.
-4. **Back up all profiles** before refreshing or closing. Keep
+4. Choose **Back up all profiles · settings only** for a version 1 backup. Keep
    `darkroom-profiles.json` private and outside Config. It contains every
    saved name and [Studio bundle](#save-and-reopen-a-studio-bundle),
-   including filenames and captions. It excludes unsaved edits and images.
+   including filenames and captions. It excludes unsaved edits, images and
+   both private files. Use a complete backup below to keep those files.
    Check that the download finished before choosing **I saved the backup**
    to dismiss the close reminder. Saving a profile again restores the reminder.
    Browsers can skip close warnings, so always check your files.
 5. On any computer, open Studio and **Import** the backup. Studio validates
-   the whole file and asks before overwriting matching names. Other profiles
+   the whole file. Review the list, then choose **Restore profiles**. A
+   matching name replaces the entire profile, including any saved private
+   files. A version 1 backup always removes those copies. Other profiles
    and the open draft stay unchanged. Switch to the profile you want to edit.
 
 Version 1 backups can hold up to 50 profiles in 1 MiB. Names are case
 sensitive. Profiles disappear when the tab closes or reloads.
+
+### Make a complete backup
+
+1. In **Site → Profiles for multiple sites**, switch to the site you want
+   or start blank for a new one. Set up its public name, slogan, gallery
+   selection and appearance. Open that same site’s `content.json` in
+   **Translations** and `downloads.json` in **Downloads** if you use them.
+   Studio cannot tell which installation a file came from.
+2. Give a new site a unique profile name. Choose **Save with private files**
+   and check the name and files before confirming. This saves the whole
+   open content file, including translations, contact details and curated
+   galleries, and the open download rules. Missing files stay absent. An
+   empty file such as `[]` for downloads is a real choice and stays empty.
+   Save again after edits. Repeat for each site. Keep private files with
+   their own profile by switching sites before opening the next files.
+3. Choose **Review complete backup**. Check the included files for every
+   saved profile, then **Download complete backup**. Verify
+   `darkroom-backup.json` before closing the tab. Unsaved changes stay out.
+   This is readable JSON. Keep it private, outside Config and Photos.
+   Version 2 accepts up to 50 profiles in 8 MiB total, with up to 16 KiB
+   of appearance settings, 1 MiB of content and 64 KiB of download rules
+   per profile. Studio checks compact UTF-8 sizes and rejects the whole
+   import if a file is invalid or the combined list would exceed the limits.
+4. In a fresh Studio tab, choose **Import**, review additions, replacements,
+   protection and file omissions, then choose **Restore profiles**.
+   **Cancel** or Escape leaves everything unchanged. If you replace the
+   profile you were editing, the open draft stays separate until you switch.
+5. **Switch to saved profile** for one site at a time. Follow **Export**
+   to download `appearance.json` and copy the displayed container values.
+   Download each included `content.json` and `downloads.json` in its own
+   editor. Check the protection and original download choices. Keep the
+   files for each site in separate folders. Back up Config before installing
+   those individual files. Never install the backup itself.
+
+Keep photo originals, preview images, branding, watermarks, folder text
+and other container settings separately. Set credentials in the environment.
+Never put secrets in free text or links. Use image paths in content files.
+Studio rejects embedded data URLs and URL credentials in image references
+and links. Server overrides and the preview-only download controls are
+outside the backup.
 
 ### Organise galleries
 

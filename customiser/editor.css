@@ -201,7 +201,7 @@ summary { color: var(--ink); padding: .8rem; background: #edf5f1; border-radius:
 #covers .actions { grid-column: 2 / -1; margin: 0; }
 #covers .actions button { flex: 1 1 auto; font-size: .9rem; }
 #covers .saved { color: var(--ink); background: #e4f1eb; }
-#focal, #captionEditor, #bulkEditor, #translations, #downloads {
+#focal, #captionEditor, #bulkEditor, #translations, #downloads, #backupReview {
   width: min(94vw, 46rem);
   max-height: 94svh;
   padding: 1.2rem;
@@ -211,7 +211,8 @@ summary { color: var(--ink); padding: .8rem; background: #edf5f1; border-radius:
   overflow-wrap: anywhere;
 }
 dialog::backdrop { background: #0c161acc; }
-#translations .actions, #downloads .actions { margin-top: .75rem; }
+#translations .actions, #downloads .actions, #backupReview .actions { margin-top: .75rem; }
+#backupEntries { white-space: pre-line; }
 #translations select, #translations textarea, #downloads select { display: block; width: 100%; margin-top: .35rem; font-size: 16px; }
 #downloads .captionGrid > * { min-width: 0; }
 /* WebKit can include the full native option in the dialog's scroll area.

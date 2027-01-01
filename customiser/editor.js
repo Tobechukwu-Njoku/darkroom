@@ -370,6 +370,7 @@ function disableDownloads(disabled) {
   byId('openTranslations').disabled = byId('openDownloads').disabled = disabled;
   byId('download').disabled = byId('downloadBundle').disabled = disabled;
   byId('saveProfile').disabled = byId('backupProfiles').disabled = disabled;
+  byId('savePrivateProfile').disabled = byId('completeBackup').disabled = disabled;
 }
 
 function cancelSettingsImport() {
@@ -417,7 +418,7 @@ byId('settings').onchange = async event => {
     const data = readSettings(await file.arrayBuffer());
     if (attempt !== importing) return;
     if (data.format === backupFormat) {
-      restoreProfiles(data.profiles);
+      reviewBackup(data, true);
       return;
     }
     const { site, appearance } = data;
@@ -434,7 +435,7 @@ byId('settings').onchange = async event => {
   } catch {
     if (attempt !== importing) return;
     failedImport = true;
-    notice('Could not import. Use appearance.json up to 16 KiB, a Studio v1 bundle up to 18 KiB or a v1 profile backup up to 1 MiB. Your settings are unchanged. Do not replace your site file with this earlier version.', true);
+    notice('Could not import. Use appearance.json up to 16 KiB, a Studio v1 bundle up to 18 KiB, a v1 profile backup up to 1 MiB or a v2 backup up to 8 MiB. Your settings are unchanged. Do not replace your site file with this earlier version.', true);
   } finally {
     if (attempt === importing) disableDownloads(false);
   }
