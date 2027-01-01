@@ -41,7 +41,8 @@ To work on unpublished galleries, [keep private drafts](#private-draft-galleries
 in a separate folder.
 Before sharing, you can [check publication readiness](#check-publication-readiness).
 
-For **Unraid**, update the Darkroom image before applying the new template.
+For **Unraid**, [check a saved template offline](#check-a-saved-unraid-template)
+before replacing it. Update the Darkroom image before applying the new template.
 Older images may reject `inherit` or `unmarked` for `PROTECT_ORIGINALS`. Back up any existing
 Darkroom template, then run this in the Unraid terminal.
 
@@ -55,7 +56,7 @@ For automatic galleries, enter `auto` by itself in **Var 17: Galleries** once.
 Then add folders without changing any more settings.
 Open **Advanced View** for more settings. The first choice in each dropdown is
 the default. For appearance settings, `inherit` uses `/config/appearance.json`, then the
-built-in default. Keep **Var 46: Protect originals** on `inherit` to follow the file.
+built-in default. Keep **Protect originals** on `inherit` to follow the file.
 Choose `unmarked` to protect originals without a visible watermark, or `true`
 to require a watermark. Choosing `false` makes originals public even if the
 file protects them. If you want custom
@@ -64,6 +65,42 @@ gallery titles or taglines, add them as extra variables. Click **Apply**.
 [Docker Compose](docker-compose.yml) shows two sites on loopback ports 8080 and 8081.
 Create the photos and config folders for each, then run `docker compose up -d`.
 Adjust the host binding if your proxy runs elsewhere.
+
+### Check a saved Unraid template
+
+Back up the saved XML somewhere private. It can contain mail credentials even
+when the fields are masked. With the image you intend to use already downloaded,
+run this on the machine holding the backup. Replace `my-Darkroom.xml` with your
+saved filename and use the tag you plan to install.
+
+```bash
+cat my-Darkroom.xml | docker run --rm -i --pull=never --network=none --read-only --log-driver=none \
+  ghcr.io/tobechukwu-njoku/darkroom:latest check-unraid
+```
+
+The same command works with a local binary as `cat my-Darkroom.xml | ./darkroom check-unraid`.
+Supply one UTF-8 Docker Manager template (up to 512 KiB, no DTD). The checker
+reads standard input and compares it with the XML and settings built into that
+version. It never fetches a template, loads your site, exports settings or
+applies changes. Keep both the file and the report private. The report omits
+values and custom labels, but its advice can reveal which features need review.
+
+- **Error** means a setting or mapping conflicts with the current template.
+  Fix it in **Docker → Edit → Advanced View** and check a fresh backup.
+  **Config #** counts `<Config>` entries from one in file order, including paths
+  and ports. It can differ from the number in a field label.
+- **Review** flags possible old options and choices to confirm. **Note** explains
+  precedence. Missing optional fields are listed separately. Keep intentional
+  custom host ports, folders and extra settings.
+- Exit status is `0` with no errors (there may be review items), `1` for
+  conflicts and `2` if the check could not finish.
+
+An empty dropdown can pass the entire option list. Select `inherit` explicitly
+to follow `appearance.json`. Check **Protect originals** in particular.
+Choosing `false` overrides file protection. Check the [protection rules](#watermarks-and-original-protection)
+before publishing. The checker compares folder names lexically and expects
+individual port and folder mappings. It cannot inspect extra Docker arguments,
+symlinks, permissions, the contents of Config or a running container.
 
 ### Mounts and health
 

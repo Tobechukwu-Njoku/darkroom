@@ -16,6 +16,7 @@ mod publication;
 mod representation;
 mod templates;
 mod typography;
+mod unraid;
 pub mod vars;
 
 use std::io;
@@ -27,6 +28,7 @@ pub use pages::AppState;
 pub use publication::{
     check_publication, check_publication_html, check_publication_with_duplicates,
 };
+pub use unraid::check_unraid;
 
 use axum::Router;
 
