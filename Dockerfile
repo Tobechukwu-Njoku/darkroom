@@ -14,6 +14,7 @@ RUN set -eu; \
 
 WORKDIR /src/rust
 COPY defaults.json /src/
+COPY unraid/Darkroom.xml /src/unraid/
 COPY assets/icon.png /src/assets/
 COPY assets/placeholders /src/assets/placeholders
 COPY rust/Cargo.toml rust/Cargo.lock ./

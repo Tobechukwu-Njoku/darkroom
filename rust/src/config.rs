@@ -121,7 +121,7 @@ pub struct HttpOptions {
 pub(crate) struct PublicUrl(String);
 
 impl PublicUrl {
-    fn parse(raw: &str) -> Option<Self> {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
         // A URL parser alone would repair backslashes, missing slashes,
         // dot segments and some malformed authorities. Require a bare origin.
         let (scheme, host) = raw.split_once("://")?;
@@ -423,7 +423,7 @@ impl std::fmt::Display for InvalidSmtpPort {
 
 impl std::error::Error for InvalidSmtpPort {}
 
-fn smtp_port(value: &str) -> Result<u16, InvalidSmtpPort> {
+pub(crate) fn smtp_port(value: &str) -> Result<u16, InvalidSmtpPort> {
     let lower = value.to_ascii_lowercase();
     for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
         if let Some(digits) = lower.strip_prefix(prefix) {
