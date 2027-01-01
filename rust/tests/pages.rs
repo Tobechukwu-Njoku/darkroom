@@ -1000,3 +1000,5 @@ mod downloads;
 mod languages;
 #[path = "pages/seo.rs"]
 mod seo;
+#[path = "pages/upgrade.rs"]
+mod upgrade;

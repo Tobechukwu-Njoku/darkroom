@@ -1810,6 +1810,11 @@ Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` an
 from the repository root. The optional Playwright tests in `rust/tests/` use Node
 on the test machine only.
 
+Run `cargo test --locked --test pages upgrade::` inside `rust/` to check an
+upgrade from v2.0.0. The regular Rust suite runs these tests with a
+[synthetic site and released cache](rust/tests/fixtures/v2.0.0/README.md).
+They need no registry image, Git history or running server.
+
 [CI](.github/workflows/docker.yml) checks the Rust release and smoke-tests native
 amd64 and arm64 images. Only the current main build promotes the tested images to
 `:latest`, after verifying `:node-final`. Revision tags use `:sha-xxxxxxx` and version

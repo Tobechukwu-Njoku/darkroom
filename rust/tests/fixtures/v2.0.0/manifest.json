@@ -1,0 +1,38 @@
+{
+  ".v2-swept": true,
+  "film/coast.jpg": {
+    "source": {
+      "size": 272,
+      "mtime": [
+        0,
+        0
+      ],
+      "ctime": [
+        0,
+        0
+      ],
+      "dev": 0,
+      "ino": 0
+    },
+    "watermark": "unmarked-v1",
+    "width": 32,
+    "height": 16,
+    "orientation": 1,
+    "variants": [
+      {
+        "w": 400,
+        "format": "webp",
+        "file": "v3-KEY-400.webp",
+        "hash": "55fd6fd9c2eade300bf81a418ba1c4164d6aad7426f60f2fd2c92c7b69443f46",
+        "bytes": 74
+      },
+      {
+        "w": 400,
+        "format": "avif",
+        "file": "v3-KEY-400.avif",
+        "hash": "83fdb4bed143c4be064102a526d34f780a8ae2c24b13fd93d5e8f4e050f91491",
+        "bytes": 286
+      }
+    ]
+  }
+}
