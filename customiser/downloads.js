@@ -77,13 +77,19 @@ const downloadsEditor = (() => {
       : policy === 'true' ? 'Originals protected. Watermarked web copies only.'
       : marked ? 'Watermarked web links only. Direct original URLs remain public.'
       : 'Originals are public. Off hides download links only.';
-    const effective = choice => {
+    const effective = (choice, filename = '') => {
       if (choice === 'off' || missing) return 'off';
-      if (marked) return 'watermarked web';
-      return policy === 'unmarked' ? 'web' : choice;
+      const web = choice === 'web' || marked || policy === 'unmarked';
+      // GIFs are accepted in download rules but excluded by the WebP encoder.
+      if (web && /\.gif$/i.test(filename)) return 'unavailable (no web copy for GIFs)';
+      const conditions = [];
+      if (filename && mode.value) conditions.push('the published filename is unique');
+      if (web) conditions.push('a distinct verified WebP is available');
+      const link = marked ? 'watermarked web' : web ? 'web' : 'original';
+      return link + (conditions.length ? ' if ' + conditions.join(' and ') : '');
     };
     const selected = mode.value || fallback.value;
-    const file = photo.value ? ' · ' + JSON.stringify(photo.value) + ' → ' + effective(selected) : '';
+    const file = photo.value ? ' · ' + JSON.stringify(photo.value) + ' → ' + effective(selected, photo.value) : '';
     byId('downloadsEffective').textContent = gallery.value + ' default → ' + effective(fallback.value) + file;
   }
   protection.onchange = mark.onchange = showPolicy;

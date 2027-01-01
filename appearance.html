@@ -379,7 +379,7 @@
     <p id="downloadsStatus" role="status"></p>
     <div id="downloadsDraft" hidden>
       <p class="hint">All links are off unless <code>DOWNLOADS=true</code>. Original files can expose GPS coordinates and other metadata even when camera details are hidden. Web copies strip metadata.</p>
-      <h3>Expected links with DOWNLOADS=true</h3>
+      <h3>Possible links with DOWNLOADS=true</h3>
       <p>Studio can’t read your server. Preview its settings here. The environment overrides Protect unless blank or set to inherit. These controls don’t change the file.</p>
       <label>PROTECT_ORIGINALS
         <select id="downloadsProtection" autocomplete="off">
@@ -411,7 +411,8 @@
         </label>
       </div>
       <p id="downloadsEffective" role="status"></p>
-      <p>Use exact site map IDs and filenames. Defaults include future photos. Overrides stay in effect even when the default is Off. They follow replacements and disable links for duplicate names. Only published local photos qualify. Web links need a verified WebP.</p>
+      <p>Use exact site map IDs and filenames. Defaults include future photos. Overrides follow replacements and stay in effect even when the default is Off. If an override matches multiple published photos in this gallery, none gets a link.</p>
+      <p>Only published local photos qualify. Studio can’t verify publication or WebP availability. GIFs have no web copy, even when protection or a watermark limits Original to Web.</p>
       <div class="actions">
         <button id="clearDownloadGallery">Withdraw whole gallery</button>
       </div>

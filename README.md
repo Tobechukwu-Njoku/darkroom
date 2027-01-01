@@ -600,13 +600,17 @@ in [Darkroom Studio](#preview-changes-offline).
    **Off** keeps one photo out even if the default changes. **Use gallery
    default** removes its override. **Withdraw whole gallery** removes the
    default and every override for just that gallery.
-3. Check the expected links. Preview your server’s `PROTECT_ORIGINALS`
+3. Check the possible links. Preview your server’s `PROTECT_ORIGINALS`
    setting and whether a valid `watermark.png` is installed. Blank or
    `inherit` uses the protection choice in **Protect**. Setting `false`
    makes originals public even with a protected appearance file. A watermark
    alone limits download links to web copies but leaves direct original
    URLs public. These previews leave your saved choices intact. An
    `original` choice can expose metadata if protection or a mark is removed.
+   Studio shows **unavailable** for a selected GIF whenever a web copy
+   would be required. For other photos, the server still has to verify a
+   distinct WebP for web links. An override matching more than one published
+   photo in a gallery suppresses links for all those matches.
 4. Choose **Download downloads.json**, check the saved file and keep it
    private. **Done** keeps the draft in this tab. Save separately before
    switching sites, resetting or closing Studio. Profiles, backups and
