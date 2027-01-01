@@ -85,6 +85,8 @@ struct Settings {
     #[serde(deserialize_with = "present")]
     theme: Option<String>,
     #[serde(deserialize_with = "present")]
+    background: Option<String>,
+    #[serde(deserialize_with = "present")]
     corner_radius: Option<u8>,
     #[serde(deserialize_with = "present")]
     gallery_spacing: Option<u8>,
@@ -288,6 +290,12 @@ fn galleries(entries: Vec<GallerySettings>) -> io::Result<HashMap<String, Galler
     Ok(choices)
 }
 
+fn background(name: &str) -> Option<&'static str> {
+    ["ambient", "still", "aurora", "starfield", "rain"]
+        .into_iter()
+        .find(|choice| choice.eq_ignore_ascii_case(name))
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 enum Theme {
     #[default]
@@ -366,6 +374,7 @@ pub(crate) struct Logo {
 pub(crate) struct Appearance {
     typography: Option<Typography>,
     theme: Option<Theme>,
+    background: Option<&'static str>,
     corner_radius: Option<u8>,
     pub gallery_spacing: Option<u8>,
     name_size: Option<u8>,
@@ -449,6 +458,13 @@ impl Appearance {
                     tracing::warn!("Ignoring THEME. Choose classic, auto, ocean, forest or ember.");
                 }
                 theme
+            }),
+            background: setting("BACKGROUND").and_then(|s| {
+                let choice = background(s);
+                if choice.is_none() {
+                    tracing::warn!("Ignoring BACKGROUND. Choose ambient, still, aurora, starfield or rain.");
+                }
+                choice
             }),
             corner_radius: number("CORNER_RADIUS", RADIUS),
             gallery_spacing: number("GALLERY_SPACING", SPACING),
@@ -555,6 +571,12 @@ impl Appearance {
                     invalid("unknown theme. Choose classic, auto, ocean, forest or ember.")
                 })?);
         }
+        if let Some(name) = file.background {
+            self.background
+                .get_or_insert(background(name.trim()).ok_or_else(|| {
+                    invalid("unknown background. Choose ambient, still, aurora, starfield or rain.")
+                })?);
+        }
         if let Some(name) = file.watermark_position {
             self.watermark_position.get_or_insert(
                 Position::select(name.trim())
@@ -610,6 +632,10 @@ impl Appearance {
         self.typography.unwrap_or_default()
     }
 
+    pub fn background(&self) -> &'static str {
+        self.background.unwrap_or("ambient")
+    }
+
     pub fn automatic(&self) -> bool {
         matches!(self.theme, Some(Theme::Auto))
     }
@@ -651,6 +677,34 @@ mod tests {
         assert_eq!(style.stylesheet(), Typography::default().stylesheet());
         style.merge(br#"{"theme":"classic","typography":"modern"}"#)?;
         assert_eq!(style.stylesheet(), Typography::default().stylesheet());
+        Ok(())
+    }
+
+    #[test]
+    fn background_inherits_and_validates_even_with_an_override() -> io::Result<()> {
+        assert_eq!(Appearance::default().background(), "ambient");
+        let mut env = Env::empty();
+        for choice in ["inherit", "", "unknown", "inherit|ambient|rain"] {
+            env.set("BACKGROUND", choice);
+            let mut style = Appearance::from_env(&env);
+            assert_eq!(style.background(), "ambient");
+            style.merge(br#"{"background":" Aurora "}"#)?;
+            assert_eq!(style.background(), "aurora");
+        }
+        for choice in ["ambient", "still", "aurora", "starfield", "rain"] {
+            env.set("BACKGROUND", format!(" {} ", choice.to_uppercase()));
+            let mut style = Appearance::from_env(&env);
+            style.merge(br#"{"background":"still"}"#)?;
+            assert_eq!(style.background(), choice);
+            for invalid in [
+                r#"{"background":"inherit"}"#,
+                r#"{"background":"url(bad)"}"#,
+                r#"{"background":null}"#,
+                r#"{"background":"still","background":"rain"}"#,
+            ] {
+                assert!(style.merge(invalid.as_bytes()).is_err());
+            }
+        }
         Ok(())
     }
 

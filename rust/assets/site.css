@@ -58,7 +58,7 @@ ul { list-style: none; margin: 0; padding: 0; }
   border-radius: 6px;
 }
 
-/* ───────────── Ambient liquid background ───────────── */
+/* Shared by the public pages and both Studio viewports. */
 .ambient {
   position: fixed;
   inset: 0;
@@ -76,8 +76,8 @@ ul { list-style: none; margin: 0; padding: 0; }
   opacity: 0.05;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
-.blob {
-  position: absolute;
+.blob { position: absolute; }
+[data-background="ambient"] .blob {
   width: 46vmax;
   height: 46vmax;
   border-radius: 50%;
@@ -85,12 +85,87 @@ ul { list-style: none; margin: 0; padding: 0; }
   opacity: 0.22;
   will-change: transform;
 }
-.blob--1 { background: var(--glow, #3a2c8a); top: -18vmax; left: -10vmax; animation: drift1 38s ease-in-out infinite alternate; }
-.blob--2 { background: var(--glow, #0f5a6b); bottom: -22vmax; right: -12vmax; animation: drift2 44s ease-in-out infinite alternate; }
-.blob--3 { background: var(--glow, #6b1f4f); top: 40%; left: 45%; width: 30vmax; height: 30vmax; opacity: 0.14; animation: drift3 52s ease-in-out infinite alternate; }
+[data-background="ambient"] .blob--1 { background: var(--glow, #3a2c8a); top: -18vmax; left: -10vmax; animation: drift1 38s ease-in-out infinite alternate; }
+[data-background="ambient"] .blob--2 { background: var(--glow, #0f5a6b); bottom: -22vmax; right: -12vmax; animation: drift2 44s ease-in-out infinite alternate; }
+[data-background="ambient"] .blob--3 { background: var(--glow, #6b1f4f); top: 40%; left: 45%; width: 30vmax; height: 30vmax; opacity: 0.14; animation: drift3 52s ease-in-out infinite alternate; }
 @keyframes drift1 { to { transform: translate(18vw, 22vh) scale(1.15); } }
 @keyframes drift2 { to { transform: translate(-20vw, -18vh) scale(0.9); } }
 @keyframes drift3 { to { transform: translate(-30vw, 10vh) scale(1.25); } }
+
+/* Still keeps just the base wash and grain. Aurora uses two soft arcs. */
+[data-background="aurora"] .blob--1 {
+  inset: -15%;
+  background: radial-gradient(ellipse 75% 54% at 22% -6%, transparent 52%, #53f2cc 77%, transparent);
+  opacity: .15;
+  animation: aurora 23s ease-in-out infinite alternate;
+}
+[data-background="aurora"] .blob--2 {
+  inset: -15%;
+  background: radial-gradient(ellipse 65% 70% at 92% 92%, transparent 42%, #9574ff 73%, transparent);
+  opacity: .21;
+  animation: aurora 31s ease-in-out infinite alternate-reverse;
+}
+@keyframes aurora {
+  from { transform: translate(-6%, 4%) scaleX(1.12); }
+  to { transform: translate(7%, -4%) scaleY(1.18); }
+}
+
+/* Move a whole tile per loop. The second plane has a different pitch
+   and velocity so the points drift past one another without blinking. */
+:is([data-background="starfield"], [data-background="rain"]) :is(.blob--1, .blob--2) {
+  --pitch: 193px;
+  inset: calc(-1 * var(--pitch)) 0 0;
+  background-image:
+    radial-gradient(var(--point) at 8% 19%, currentColor, transparent),
+    radial-gradient(var(--point) at 71% 9%, currentColor, transparent),
+    radial-gradient(var(--point) at 35% 73%, currentColor, transparent),
+    radial-gradient(var(--point) at 87% 52%, currentColor, transparent);
+  background-size: var(--pitch) var(--pitch);
+  color: var(--accent, #d5e3ff);
+  opacity: .22;
+  animation: fall 9s linear infinite;
+}
+:is([data-background="starfield"], [data-background="rain"]) .blob--2 {
+  --pitch: 139px;
+  opacity: .12;
+  animation-duration: 13s;
+}
+[data-background="rain"] { --point: 1px 13px; }
+[data-background="starfield"] { --point: 2px 2px; }
+[data-background="starfield"] :is(.blob--1, .blob--2) {
+  animation-name: stars;
+  animation-duration: 42s;
+  animation-direction: reverse;
+  left: calc(-1 * var(--pitch));
+}
+[data-background="starfield"] .blob--2 { animation-duration: 69s; }
+@keyframes fall { to { transform: translateY(var(--pitch)); } }
+@keyframes stars { to { transform: translate(var(--pitch), var(--pitch)); } }
+
+.motion-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  min-height: 40px;
+  margin: 0 var(--gutter) 0 auto;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.motion-toggle input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent, var(--text));
+  cursor: inherit;
+}
+.ambient:has(~ .motion-toggle :checked) .blob { animation-play-state: paused; }
+@media (prefers-reduced-motion: no-preference) {
+  .motion-toggle:not([hidden]) ~ .page { padding-top: clamp(8px, 4.8vh - 40px, 22px); }
+}
 
 /* ───────────── Glass primitive ───────────── */
 .glass {
@@ -516,7 +591,8 @@ figcaption { font-size: 13px; text-align: center; margin: 14px auto 0; color: va
    app removed the fragment. Any explicit target (including Close) wins. */
 body:has(.viewer :target), body:not(:has(:target)):has(.shot[autofocus]) {
   overflow: hidden;
-  & :is(.site-header,.skip,.gallery,.site-footer) { visibility: hidden; }
+  & :is(.site-header,.skip,.gallery,.site-footer,.motion-toggle,.ambient) { visibility: hidden; }
+  & .ambient .blob { animation-play-state: paused; }
   & [popover], & [popover]::backdrop { display: none; }
 }
 .viewer:has(:target), body:not(:has(:target)) .viewer:has([autofocus]) {
@@ -929,6 +1005,7 @@ body:has(#favourites[open]) { overflow: hidden; }
 #favourites summary { padding: 14px; margin-top: 1rem; cursor: pointer; background: var(--text); color: var(--bg); border-radius: var(--radius-sm); }
 
 @media (prefers-reduced-motion: reduce) {
-  .blob, .site-header__glass { animation: none; }
+  .blob, .site-header__glass { animation: none !important; }
+  .motion-toggle { display: none; }
   *, *::before, *::after { transition: none !important; }
 }

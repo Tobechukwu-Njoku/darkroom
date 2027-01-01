@@ -993,7 +993,9 @@ file changes. Environment settings take priority, including an explicit `false`.
    takes priority. You can also [organise your galleries](#organise-galleries)
    independently of which ones you publish. After choosing photos, use
    [Browse portfolio](#browse-a-local-portfolio) to look through them.
-3. In **Style**, preview a portfolio template or pick a font pair and a theme.
+3. In **Style**, choose a background and preview it on Desktop and Mobile.
+   Studio saves the choice in your appearance file, bundles and profiles.
+   You can also preview a portfolio template or pick a font pair and a theme.
    **Still waters** gives landscapes room, **Field notes** groups photos in
    rounded rows and **After hours** pairs warm colours with a tight urban grid.
    Choose **Apply template** to set typography, theme, spacing and corners.
@@ -1276,6 +1278,7 @@ discovery, order and links intact. No curated gallery list is needed.
 |---|---|---|---|
 | `typography` | `TYPOGRAPHY` | `modern` | Any [font pair below](#choosing-fonts) |
 | `theme` | `THEME` | `classic` | Classic dark, automatic colour from each gallery cover (`auto`), or fixed blue (`ocean`), green (`forest`) or warm (`ember`) accents |
+| `background` | `BACKGROUND` | `ambient` | Ambient glow (`ambient`), a still wash of colour (`still`), flowing aurora (`aurora`), drifting points of light (`starfield`) or gentle rain (`rain`) |
 | `cornerRadius` | `CORNER_RADIUS` | 10–18 by layout, 8 in the viewer | 0–32 pixels, with 0 for square. The viewer caps rounding at 8 pixels. Film, zoomed photos and fullscreen slideshows stay square |
 | `gallerySpacing` | `GALLERY_SPACING` | Varies by layout | 4–32 pixels between tiles. Isolated photos keep extra breathing room |
 | `nameSize` | `NAME_SIZE` | Responsive | 16–36 pixels for your name in the header |
@@ -1299,8 +1302,17 @@ lowercase `inherit`. Use `inherit` only in the environment. In JSON, omit the
 field to use the built-in default. The process environment
 takes precedence over a local `.env`. Remove the sample `TYPOGRAPHY: gallery`
 from Compose or select `inherit` for **Typography** in Unraid to let the file choose your fonts.
-Invalid theme or size overrides in the environment give a warning and are ignored.
+Invalid theme, background or size overrides in the environment give a warning and are ignored.
 An unknown environment font preset selects Modern.
+
+Leave **Background** on `inherit` in Unraid to use the file or the original
+ambient glow. To turn off motion for everyone, choose `still` or put
+`{"background":"still"}` in your appearance file. Restart after a change.
+All effects use local CSS. Visitors can check **Pause background motion**
+below the header for the current page, even without JavaScript. The same
+control in Studio pauses only the preview. Every background stays still
+when the device requests reduced motion. The viewer and exhibition hide
+the background and its control.
 
 To match each gallery to its photos, put `{"theme":"auto"}` in `appearance.json`
 or set `THEME=auto`, then restart. Darkroom uses the same cover you see on the
@@ -1408,7 +1420,7 @@ fallback fonts for missing characters.
 | `SITE_NAME` | `[Your Name]` | Header, About panel, page title, email sender name |
 | `PUBLIC_URL` | *(empty)* | Public site address for absolute links and the XML sitemap |
 | `SITE_SLOGAN` | *(empty)* | Line under the name; hidden when empty |
-| `TYPOGRAPHY`, `THEME`, `CORNER_RADIUS`, `GALLERY_SPACING`, `NAME_SIZE`, `LOGO_SIZE` | [Appearance defaults](#changing-the-appearance) | Override individual appearance settings |
+| `TYPOGRAPHY`, `THEME`, `BACKGROUND`, `CORNER_RADIUS`, `GALLERY_SPACING`, `NAME_SIZE`, `LOGO_SIZE` | [Appearance defaults](#changing-the-appearance) | Override individual appearance settings |
 | `ABOUT_BIO` | placeholder text | Biography in the About panel |
 | `ABOUT_CITY`, `ABOUT_COUNTRY` | *(empty)* | Shown as "City, Country" |
 | `ABOUT_LOCATION` | *(empty)* | Free-text location; replaces city + country |

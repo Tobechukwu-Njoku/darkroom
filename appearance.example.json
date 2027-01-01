@@ -1,6 +1,7 @@
 {
   "typography": "gallery",
   "theme": "ocean",
+  "background": "aurora",
   "cornerRadius": 8,
   "gallerySpacing": 16,
   "nameSize": 24,
