@@ -23,7 +23,7 @@ function displayPalette({ background, glass, accent, text }) {
 
 let themeAttempt = 0;
 let themePreview;
-let previousTheme;
+let lastTheme;
 const themeStatus = byId('themeStatus');
 const chooseTheme = byId('chooseTheme');
 const applyTheme = byId('applyTheme');
@@ -41,7 +41,7 @@ function cancelThemePreview() {
 
 function resetThemeImport() {
   cancelThemePreview();
-  previousTheme = undefined;
+  lastTheme = undefined;
   undoTheme.disabled = true;
   themeStatus.textContent = '';
   themeStatus.classList.remove('error');
@@ -49,8 +49,8 @@ function resetThemeImport() {
 
 function keepThemeEdit(key) {
   cancelThemePreview();
-  if (previousTheme) delete previousTheme[key];
-  undoTheme.disabled = !previousTheme || !Object.keys(previousTheme).length;
+  if (lastTheme) delete lastTheme.previous[key];
+  undoTheme.disabled = !lastTheme || !Object.keys(lastTheme.previous).length;
 }
 
 chooseTheme.onclick = () => byId('themeFile').click();
@@ -99,8 +99,7 @@ applyTheme.onclick = () => {
     themeStatus.textContent = 'This theme would exceed the 16 KiB appearance limit. Shorten your settings first.';
     return;
   }
-  previousTheme = { theme: settings.theme, background: settings.background };
-  if (lastTemplate) delete lastTemplate.previous.theme;
+  lastTheme = rememberStyle(style);
   Object.assign(settings, style);
   cancelThemePreview();
   refreshStyle();
@@ -111,10 +110,7 @@ applyTheme.onclick = () => {
 };
 
 undoTheme.onclick = () => {
-  for (const [key, value] of Object.entries(previousTheme)) {
-    if (value === undefined) delete settings[key];
-    else settings[key] = value;
-  }
+  restoreStyle(lastTheme, lastTemplate);
   resetThemeImport();
   refreshStyle();
   save();

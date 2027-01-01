@@ -166,22 +166,23 @@ async function readLinkStack(file) {
     requireTheme(lines.length === 1, 'Expected one ' + key + ' in readme.md.');
     return lines[0].slice(key.length + 1).trim();
   }
-  const name = field('Theme Name') + ' ' + field('Theme Version');
+  const name = field('Theme Name');
+  const version = field('Theme Version');
   const css = entry('skeleton-auto.css');
   let background, theme, description;
-  if (name === 'Galaxy 2.1') {
+  if (name === 'Galaxy' && version === '2.1') {
     const keys = ['--bgColor', '--bgColor2', '--accentColor'];
     const [glass, base, accent] = themeColours(await themeText(css, 96 * 1024), keys);
     background = 'galaxy';
     theme = { background: base, glass, accent, text: '#ffffff' };
     description = keys.join(', ') + '. Local radial gradient and drifting stars replace the parallax animation.';
-  } else if (name === 'PolySleek 1.2') {
+  } else if (name === 'PolySleek' && version === '1.2') {
     const keys = ['--background-color', '--menu-active-text-color', '--button-background-color', '--button-text-color'];
     const [base, accent, glass, text] = themeColours(await themeText(css, 96 * 1024), keys);
     background = 'polysleek';
     theme = { background: base, glass, accent, text };
     description = keys.join(', ') + '. Drifting connected dots replace interactive Particles.js.';
-  } else if (name === 'Cloudy Storm 1.4') {
+  } else if (name === 'Cloudy Storm' && version === '1.4') {
     requireTheme(css?.size && entry('extra/custom-body-end.blade.php')?.size &&
       entry('extra/custom-assets/fog.png')?.size && entry('extra/custom-assets/three.min.js')?.size,
       'Incomplete Cloudy Storm 1.4 package.');
@@ -191,5 +192,5 @@ async function readLinkStack(file) {
   } else {
     throw new ThemeError('Unsupported theme or version. Choose Galaxy 2.1, PolySleek 1.2 or Cloudy Storm 1.4.');
   }
-  return { name, style: { theme, background }, description };
+  return { name: name + ' ' + version, style: { theme, background }, description };
 }

@@ -1056,6 +1056,9 @@ settings first, then choose **Style → Preview theme ZIP**. Review the colours
 and the description of the local effect. **Apply theme** replaces only the
 palette and background. Leaving Style cancels an unapplied preview.
 **Undo theme** restores the previous choices, keeping later manual edits.
+You can undo the last theme and the last portfolio template in either order.
+Undoing the earlier change first keeps the newer palette visible. Undoing
+both restores your starting palette unless you picked a colour preset yourself.
 Opening another appearance file, switching profiles or resetting clears undo.
 
 | Release and upstream licence | What Darkroom uses |
@@ -1070,7 +1073,7 @@ keeps your fonts, navigation, viewer and layouts. It never installs the
 upstream code, markup, fonts or artwork. No theme download or upload happens
 inside Studio.
 
-Studio matches **Theme Name** and **Theme Version** in one `readme.md`
+Studio checks **Theme Name** and **Theme Version** separately in one `readme.md`
 (16 KiB maximum). For Galaxy and PolySleek it reads literal `#RGB` or
 `#RRGGBB` edits in one simple `:root` block in `skeleton-auto.css`
 (96 KiB maximum). For Cloudy Storm it checks for the stylesheet, body-end

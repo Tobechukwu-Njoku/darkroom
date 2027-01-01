@@ -3,7 +3,7 @@
 // node rust/tests/customiser.cjs --settings-only  (no server binary needed)
 // node rust/tests/customiser.cjs --portfolio-only (local gallery preview)
 // node rust/tests/customiser.cjs rust/target/debug/darkroom --backgrounds-only
-// node rust/tests/customiser.cjs rust/target/debug/darkroom --themes-only
+// node rust/tests/customiser.cjs [rust/target/debug/darkroom] --themes-only
 // node rust/tests/customiser.cjs [rust/target/debug/darkroom] --text-only
 // Photo text, previews and profiles, plus protected delivery with a binary.
 // Run in an isolated network. Only the renderer round trip needs loopback.
@@ -1998,7 +1998,7 @@ async function check(browser, screenshots) {
     await page.frameLocator('iframe').locator('.book img').first().waitFor();
     return page.frames()[1];
   };
-  if (!process.argv[2].startsWith('--') && !process.argv.includes('--text-only')) {
+  if (process.argv[2] === '--themes-only' || (!process.argv[2].startsWith('--') && !process.argv.includes('--text-only'))) {
     if (!process.argv.includes('--backgrounds-only')) {
       await require('./linkstack.cjs')({ browser, page, load, step, inspect, checkMotion, download, importSettings, renderer });
     }

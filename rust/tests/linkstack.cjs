@@ -1,4 +1,4 @@
-// Synthetic ZIP fixtures only. Run via customiser.cjs --themes-only with the server binary.
+// Synthetic ZIP fixtures only. Pass a server binary before --themes-only to check deployed pages too.
 const assert = require('node:assert/strict');
 const { crc32, deflateRawSync } = require('node:zlib');
 
@@ -70,6 +70,7 @@ module.exports = async function checkThemes({ browser, page, load, step, inspect
     zip([galaxy, css(stars), ['README.md', 'duplicate']]),
     zip([galaxy, css(stars), ['second/readme.md', 'multiple']]),
     zip([readme('Galaxy', '2.2'), css(stars)]),
+    zip([readme('Cloudy', 'Storm 1.4'), ...storm.slice(1)]),
     zip([readme('Galaxy', '2.1\n* Theme Version: 2.1'), css(stars)]),
     zip([galaxy, css(stars + '--bgColor: #fff;')]),
     zip([galaxy, css(stars.replace('#234', 'url(https://example.invalid/)'))]),
@@ -121,9 +122,48 @@ module.exports = async function checkThemes({ browser, page, load, step, inspect
     const [background, glass, accent, text] = colours;
     const expected = { ...initial, theme: { background, glass, accent, text }, background: effect };
     assert.deepEqual(JSON.parse(json), expected);
-    await renderer(browser, json, desktop, mobile);
+    if (process.argv[2] !== '--themes-only') await renderer(browser, json, desktop, mobile);
     await press('undoTheme');
     assert.deepEqual(await current(), initial);
+  }
+
+  // Only the palette overlaps. Undoing either tool leaves the other one's
+  // settings intact, even when the older operation is undone first.
+  for (const [themeFirst, look, files] of [
+    [false, 'Still waters', [galaxy, css(stars)]],
+    [true, 'After hours', storm],
+  ]) {
+    for (const undoThemeFirst of [false, true]) {
+      for (const manual of [false, true]) {
+        const applyLook = async () => {
+          await page.locator('#template').selectOption(look);
+          await press('applyTemplate');
+        };
+        if (!themeFirst) await applyLook();
+        await choose(zip(files));
+        await press('applyTheme');
+        const imported = await current();
+        if (themeFirst) await applyLook();
+        const template = themeFirst
+          ? { typography: 'analog', theme: 'ember', gallerySpacing: 6, cornerRadius: 4 }
+          : { typography: 'gallery', theme: 'ocean', gallerySpacing: 28, cornerRadius: 0 };
+        const theme = { theme: imported.theme, background: imported.background };
+        assert.deepEqual(await current(), themeFirst ? { ...theme, ...template } : { ...template, ...theme });
+        const edits = manual ? { theme: 'classic', cornerRadius: 32 } : {};
+        if (manual) {
+          await page.locator('[name=theme][value=classic]').press('Space');
+          await page.locator('#cornerRadius').press('End');
+        }
+        await press(undoThemeFirst ? 'undoTheme' : 'undoTemplate');
+        assert.deepEqual(await current(), { ...initial, ...(undoThemeFirst ? template : theme), ...edits });
+        await press(undoThemeFirst ? 'undoTemplate' : 'undoTheme');
+        assert.deepEqual(JSON.parse(await download(page)), { ...initial, ...edits });
+        if (manual) {
+          await importSettings(page, initial);
+          await page.getByText(/Imported appearance/).waitFor();
+        }
+      }
+    }
   }
 
   await choose(zip(storm));
