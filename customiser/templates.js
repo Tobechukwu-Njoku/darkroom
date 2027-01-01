@@ -61,6 +61,7 @@ function saveStyle(key) {
 }
 
 templatePicker.onchange = () => {
+  cancelThemePreview();
   const look = previewTemplate();
   if (!look) return cancelTemplate();
   const { typography, theme, gallerySpacing, cornerRadius } = look.style;
@@ -86,6 +87,7 @@ function finishTemplate(message) {
 }
 
 applyTemplate.onclick = () => {
+  keepThemeEdit('theme');
   const { style, layout } = previewTemplate();
   const previous = {};
   for (const key of Object.keys(style)) previous[key] = settings[key];
@@ -101,6 +103,7 @@ applyTemplate.onclick = () => {
 };
 
 undoTemplate.onclick = () => {
+  cancelThemePreview();
   // Keep later edits and the organiser's references to local photos intact.
   for (const [key, value] of Object.entries(lastTemplate.previous)) {
     if (value === undefined) delete settings[key];

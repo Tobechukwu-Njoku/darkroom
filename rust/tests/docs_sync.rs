@@ -120,7 +120,9 @@ fn unraid_choices(target: &str) -> String {
                 .into()
         }
         "THEME" => "inherit|classic|auto|ocean|forest|ember".into(),
-        "BACKGROUND" => "inherit|ambient|still|aurora|starfield|rain".into(),
+        "BACKGROUND" => {
+            "inherit|ambient|still|aurora|starfield|rain|galaxy|polysleek|cloudy-storm".into()
+        }
         "CORNER_RADIUS" => format!("inherit|{}", numbers(0, 32)),
         "GALLERY_SPACING" => format!("inherit|{}", numbers(4, 32)),
         "NAME_SIZE" => format!("inherit|{}", numbers(16, 36)),

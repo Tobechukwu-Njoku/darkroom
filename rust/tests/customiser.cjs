@@ -3,6 +3,7 @@
 // node rust/tests/customiser.cjs --settings-only  (no server binary needed)
 // node rust/tests/customiser.cjs --portfolio-only (local gallery preview)
 // node rust/tests/customiser.cjs rust/target/debug/darkroom --backgrounds-only
+// node rust/tests/customiser.cjs rust/target/debug/darkroom --themes-only
 // node rust/tests/customiser.cjs [rust/target/debug/darkroom] --text-only
 // Photo text, previews and profiles, plus protected delivery with a binary.
 // Run in an isolated network. Only the renderer round trip needs loopback.
@@ -62,10 +63,12 @@ async function inspect(doc) {
       weight: name.fontWeight, bodyWeight: css('body').fontWeight,
       body: css('body').fontFamily.split(',')[0].replace(/["']/g, ''),
       background: css('body').backgroundColor, accent: css('.intro__index').color,
+      text: css('body').color, glass: css('body').getPropertyValue('--glow').trim(),
+      wash: css('.ambient').backgroundImage,
       effect: document.querySelector('.ambient').dataset.background,
       layers: [...document.querySelectorAll('.blob')].map(node => {
         const style = getComputedStyle(node);
-        return [style.animationName, style.backgroundImage, style.backgroundColor];
+        return [style.animationName, style.backgroundImage, style.backgroundColor, style.maskImage];
       }),
       layout: document.querySelector('.book').classList[1] ?? 'fauna',
       gap: css('.book').gap, radius: css('.book img').borderRadius,
@@ -80,7 +83,7 @@ async function checkMotion(doc, effect) {
   const layers = doc.locator('.ambient .blob');
   const states = () => layers.evaluateAll(nodes => nodes.map(node => getComputedStyle(node))
     .filter(style => style.animationName !== 'none').map(style => style.animationPlayState));
-  const count = moving ? (effect === 'ambient' ? 3 : 2) : 0;
+  const count = moving ? (['ambient', 'cloudy-storm'].includes(effect) ? 3 : 2) : 0;
   assert.equal(await pause.isVisible(), moving);
   assert.deepEqual(await states(), Array(count).fill('running'));
   assert.ok(await doc.locator('.ambient').evaluate(node =>
@@ -94,6 +97,10 @@ async function checkMotion(doc, effect) {
   await doc.page().emulateMedia({ reducedMotion: 'reduce' });
   assert.deepEqual(await states(), []);
   assert.ok(await pause.isHidden());
+  if (effect === 'cloudy-storm') {
+    assert.ok(await layers.last().isHidden());
+    assert.ok(await layers.first().isVisible());
+  }
   await doc.page().emulateMedia({ reducedMotion: 'no-preference' });
 }
 
@@ -123,7 +130,7 @@ async function renderer(browser, json, desktop, mobile, copies, setup) {
   try {
     await fs.writeFile(path.join(cwd, 'appearance.json'), json);
     const env = { CONFIG_DIR: cwd, PORT: '0', NO_COLOR: '1', ENCODE_CONCURRENCY: '1', ...setup };
-    if (process.argv.includes('--backgrounds-only')) env.GALLERIES = 'featured';
+    if (process.argv.includes('--backgrounds-only') || process.argv.includes('--themes-only')) env.GALLERIES = 'featured';
     if (copies) {
       if (copies.png) {
         const missing = spawnSync(binary, ['check'], { cwd, env, encoding: 'utf8' });
@@ -185,10 +192,20 @@ async function renderer(browser, json, desktop, mobile, copies, setup) {
       }
       for (const [width, height, expected] of [desktop, mobile]) {
         const page = await browser.newPage({ viewport: { width, height }, javaScriptEnabled: false });
+        const remote = [];
+        page.on('request', request => {
+          if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== base) remote.push(request.url());
+        });
         await page.goto(base + '/featured');
         assert.deepEqual(await inspect(page), expected);
         if (JSON.parse(json).background) {
           await checkMotion(page.mainFrame(), expected.effect);
+          const menu = page.locator('button.menu');
+          if (await menu.isVisible()) await menu.press('Enter');
+          const currentLink = page.locator('.site-header .nav__link[aria-current]:visible');
+          await currentLink.focus();
+          assert.equal(await page.locator('.nav__link:focus').count(), 1);
+          if (await menu.isVisible()) await currentLink.press('Escape');
           await page.locator('#tile-1').click();
           await page.locator('.viewer').waitFor();
           assert.ok(await page.locator('.ambient').isHidden());
@@ -203,6 +220,7 @@ async function renderer(browser, json, desktop, mobile, copies, setup) {
           assert.equal((await page.request.get(base + '/urban')).status(), 404);
         }
         assert.equal((await page.request.get(base + '/appearance.html')).status(), 404);
+        assert.deepEqual(remote, []);
         await page.close();
       }
       if (desktop[2].effect === 'aurora') {
@@ -1981,9 +1999,12 @@ async function check(browser, screenshots) {
     return page.frames()[1];
   };
   if (!process.argv[2].startsWith('--') && !process.argv.includes('--text-only')) {
-    await checkBackgrounds(browser, page, load);
+    if (!process.argv.includes('--backgrounds-only')) {
+      await require('./linkstack.cjs')({ browser, page, load, step, inspect, checkMotion, download, importSettings, renderer });
+    }
+    if (!process.argv.includes('--themes-only')) await checkBackgrounds(browser, page, load);
   }
-  if (process.argv.includes('--backgrounds-only')) {
+  if (process.argv.includes('--backgrounds-only') || process.argv.includes('--themes-only')) {
     assert.deepEqual(errors, []);
     await page.close();
     return;

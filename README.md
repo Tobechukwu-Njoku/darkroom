@@ -995,7 +995,8 @@ file changes. Environment settings take priority, including an explicit `false`.
    [Browse portfolio](#browse-a-local-portfolio) to look through them.
 3. In **Style**, choose a background and preview it on Desktop and Mobile.
    Studio saves the choice in your appearance file, bundles and profiles.
-   You can also preview a portfolio template or pick a font pair and a theme.
+   You can also [import a LinkStack theme](#import-a-linkstack-theme),
+   preview a portfolio template or pick a font pair and a theme.
    **Still waters** gives landscapes room, **Field notes** groups photos in
    rounded rows and **After hours** pairs warm colours with a tight urban grid.
    Choose **Apply template** to set typography, theme, spacing and corners.
@@ -1046,6 +1047,54 @@ A failed import leaves the previous settings in place. Fix the file and import
 again before replacing it. **Reset** clears Unraid drafts and previews,
 keeping protection and watermark settings if **Protect originals** is on.
 Nothing is uploaded.
+
+### Import a LinkStack theme
+
+Download a supported ZIP from [LinkStack Themes](https://linkstack.org/themes/).
+Leave it zipped. Open Studio in a current browser, import your existing
+settings first, then choose **Style → Preview theme ZIP**. Review the colours
+and the description of the local effect. **Apply theme** replaces only the
+palette and background. Leaving Style cancels an unapplied preview.
+**Undo theme** restores the previous choices, keeping later manual edits.
+Opening another appearance file, switching profiles or resetting clears undo.
+
+| Release and upstream licence | What Darkroom uses |
+| --- | --- |
+| [Galaxy 2.1](https://github.com/LinkStackOrg/galaxy) · GPLv3 | `--bgColor` for glass and the centre of the gradient, `--bgColor2` for the outer background and `--accentColor` for accents. Two layers of stars drift upwards. |
+| [PolySleek 1.2](https://github.com/LinkStackOrg/PolySleek) · MIT | `--background-color`, `--menu-active-text-color`, `--button-background-color` and `--button-text-color` for background, accent, glass and text. Connected dots drift in two groups without pointer interaction. |
+| [Cloudy Storm 1.4](https://github.com/LinkStackOrg/Cloudy-Storm) · MIT | A fixed palette based on the `#11111f` fog. Layered clouds, rain and gradual illumination replace Three.js and lightning. Reduced motion leaves a still cloudscape. |
+
+The release readmes credit JulianPrieber and, for Galaxy and PolySleek, the
+LinkStack team. Darkroom draws its own approximations with local CSS. It
+keeps your fonts, navigation, viewer and layouts. It never installs the
+upstream code, markup, fonts or artwork. No theme download or upload happens
+inside Studio.
+
+Studio matches **Theme Name** and **Theme Version** in one `readme.md`
+(16 KiB maximum). For Galaxy and PolySleek it reads literal `#RGB` or
+`#RRGGBB` edits in one simple `:root` block in `skeleton-auto.css`
+(96 KiB maximum). For Cloudy Storm it checks for the stylesheet, body-end
+template, fog image and Three.js filenames without opening those files.
+Names identify compatibility only. Use a trusted download.
+
+Use one folder or a flat ZIP with simple filenames, stored or deflated
+entries and sizes in the local headers. Limits are 8 MiB zipped, 128 entries
+and 16 MiB declared expanded size. Encrypted, streaming and multi-theme
+archives are unsupported. Only the selected text is decoded in memory.
+
+Export as usual and install only `appearance.json`. The same choices travel
+in bundles and profiles. Keep **Theme** and **Background** on `inherit` in
+Unraid, or override them independently. For example, `BACKGROUND=still`
+keeps the palette. A custom theme has exactly four six-digit hex colours.
+Studio and the site darken bright surfaces and lighten dim text and accents
+for contrast while preserving the supplied values in the file.
+
+```json
+{
+  "theme": { "background": "#090a0f", "glass": "#223344", "accent": "#ffffff", "text": "#ffffff" },
+  "background": "galaxy"
+}
+```
 
 ### Browse a local portfolio
 
@@ -1277,8 +1326,8 @@ discovery, order and links intact. No curated gallery list is needed.
 | File setting | Environment override | Default | What you can choose |
 |---|---|---|---|
 | `typography` | `TYPOGRAPHY` | `modern` | Any [font pair below](#choosing-fonts) |
-| `theme` | `THEME` | `classic` | Classic dark, automatic colour from each gallery cover (`auto`), or fixed blue (`ocean`), green (`forest`) or warm (`ember`) accents |
-| `background` | `BACKGROUND` | `ambient` | Ambient glow (`ambient`), a still wash of colour (`still`), flowing aurora (`aurora`), drifting points of light (`starfield`) or gentle rain (`rain`) |
+| `theme` | `THEME` | `classic` | Classic dark, automatic colour from each gallery cover (`auto`), fixed blue (`ocean`), green (`forest`) or warm (`ember`) accents, or a [custom palette](#import-a-linkstack-theme) in JSON only |
+| `background` | `BACKGROUND` | `ambient` | Ambient glow (`ambient`), a still wash (`still`), aurora (`aurora`), drifting lights (`starfield`), gentle rain (`rain`), or [theme effects](#import-a-linkstack-theme) (`galaxy`, `polysleek`, `cloudy-storm`) |
 | `cornerRadius` | `CORNER_RADIUS` | 10–18 by layout, 8 in the viewer | 0–32 pixels, with 0 for square. The viewer caps rounding at 8 pixels. Film, zoomed photos and fullscreen slideshows stay square |
 | `gallerySpacing` | `GALLERY_SPACING` | Varies by layout | 4–32 pixels between tiles. Isolated photos keep extra breathing room |
 | `nameSize` | `NAME_SIZE` | Responsive | 16–36 pixels for your name in the header |
