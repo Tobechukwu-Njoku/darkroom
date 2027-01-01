@@ -19,11 +19,13 @@
   <script defer src="customiser/captions.js"></script>
   <script defer src="customiser/portfolio.js"></script>
   <script defer src="customiser/organiser.js"></script>
+  <script defer src="customiser/translations.js"></script>
 </head>
 <body>
   <header class="top">
     <h1><img src="assets/icon.png" alt="" width="32" height="32"> Darkroom Studio <span>Offline</span></h1>
     <div class="actions">
+      <button id="openTranslations" aria-haspopup="dialog">Translations</button>
       <button id="openQr" aria-haspopup="dialog">QR code</button>
       <button id="reset" aria-describedby="protection">Reset</button>
       <button id="import" aria-describedby="protection">Import</button>
@@ -79,6 +81,7 @@
         <details id="profiles">
           <summary>Profiles for multiple sites</summary>
           <p>Save each site’s settings under a private name in this tab. Save again after edits. Photos, logos and other previews stay out of profiles.</p>
+          <p>Download <code>content.json</code> separately in Translations before switching sites. Profiles and backups leave it out.</p>
           <label for="profileName">Profile name</label>
           <input type="text" id="profileName" maxlength="60" autocomplete="off" placeholder="e.g. Prints">
           <div class="actions">
@@ -284,6 +287,7 @@
         <h2 tabindex="-1">Apply to your portfolio</h2>
         <p>Review Desktop and Mobile. Studio can’t read your current site or apply changes for you.</p>
         <p id="summary"></p>
+        <p id="contentReminder" class="hint" hidden>Download your separate <code>content.json</code> in Translations. Check the file before switching sites or closing Studio.</p>
         <details id="reviewText" hidden>
           <summary></summary>
           <p>Check every entry, including files outside this preview. Text applies when a filename matches, even after replacing a photo. Return to Galleries to change it.</p>
@@ -358,6 +362,47 @@
     </div>
   </dialog>
 
+  <dialog id="translations" aria-labelledby="translationTitle">
+    <div class="toolbar">
+      <h2 id="translationTitle" tabindex="-1">Translate portfolio text</h2>
+      <button id="closeTranslations">Done</button>
+    </div>
+    <p>Open this site’s existing <code>content.json</code> first to keep its other settings. Start new only if you have no file. Use public text and keep the whole file private.</p>
+    <div class="actions">
+      <button id="importContent">Open content.json</button>
+      <input id="contentFile" type="file" accept=".json,application/json" hidden>
+      <button id="newContent">Start new</button>
+    </div>
+    <p id="contentStatus" role="status"></p>
+    <div id="translationDraft" hidden>
+      <p class="hint">Done keeps edits in this tab only. Download separately before switching sites. Profiles, backups and bundles exclude this file.</p>
+      <div class="actions">
+        <button id="downloadContent" class="primary">Download content.json</button>
+        <button id="savedContent" hidden>I saved content.json</button>
+      </div>
+      <p>Back up the original. Install in <code>/config</code>, enable <code>MULTILINGUAL=true</code> and restart Darkroom. Check each language on your site.</p>
+      <div class="captionGrid">
+        <label>Translate into
+          <select id="translationLanguage" autocomplete="off">
+            <option value="fr">French</option>
+            <option value="es">Spanish</option>
+            <option value="de">German</option>
+            <option value="it">Italian</option>
+          </select>
+        </label>
+        <label>Text to translate
+          <select id="translationSection" autocomplete="off">
+            <option value="site">Site and About</option>
+            <option value="gallery">Gallery</option>
+            <option value="photo">Photo</option>
+          </select>
+        </label>
+      </div>
+      <div id="translationTargets"></div>
+      <p>Blank fields use the English base. Studio can show imported content and current edits. Check environment values and embedded text on your site.</p>
+      <div id="translationFields"></div>
+    </div>
+  </dialog>
   <dialog id="captionEditor" aria-labelledby="captionTitle" aria-describedby="captionHelp">
     <h2 id="captionTitle"></h2>
     <p id="captionHelp">All text here is public once installed. Typing checks a field. Uncheck to keep the site’s own text. Check and leave blank to clear that field.</p>

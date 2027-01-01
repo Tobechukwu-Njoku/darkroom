@@ -201,7 +201,7 @@ summary { color: var(--ink); padding: .8rem; background: #edf5f1; border-radius:
 #covers .actions { grid-column: 2 / -1; margin: 0; }
 #covers .actions button { flex: 1 1 auto; font-size: .9rem; }
 #covers .saved { color: var(--ink); background: #e4f1eb; }
-#focal, #captionEditor, #bulkEditor {
+#focal, #captionEditor, #bulkEditor, #translations {
   width: min(94vw, 46rem);
   max-height: 94svh;
   padding: 1.2rem;
@@ -211,6 +211,17 @@ summary { color: var(--ink); padding: .8rem; background: #edf5f1; border-radius:
   overflow-wrap: anywhere;
 }
 dialog::backdrop { background: #0c161acc; }
+#translations .actions { margin-top: .75rem; }
+#translations select, #translations textarea { display: block; width: 100%; margin-top: .35rem; font-size: 16px; }
+#translations textarea { resize: vertical; }
+#translations label, #translationFields .textPreview { min-width: 0; }
+#translationTargets label { display: block; margin-top: .8rem; }
+#translationFields .textPreview { white-space: pre-wrap; }
+#translationFields .textPreview, #translationFields .captionGrid { margin-top: .4rem; }
+#translationFields fieldset { min-width: 0; margin-top: 1rem; border-top: 1px solid var(--line); }
+#translationFields legend { padding-right: .6rem; }
+#translationFields button { margin-top: .4rem; }
+#contentStatus.error { color: #79290c; }
 .captionGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
