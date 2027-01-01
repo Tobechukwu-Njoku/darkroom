@@ -50,6 +50,10 @@ function resetThemeImport() {
 function keepThemeEdit(key) {
   cancelThemePreview();
   if (lastTheme) delete lastTheme.previous[key];
+  updateThemeUndo();
+}
+
+function updateThemeUndo() {
   undoTheme.disabled = !lastTheme || !Object.keys(lastTheme.previous).length;
 }
 
@@ -99,7 +103,7 @@ applyTheme.onclick = () => {
     themeStatus.textContent = 'This theme would exceed the 16 KiB appearance limit. Shorten your settings first.';
     return;
   }
-  lastTheme = rememberStyle(style);
+  lastTheme = rememberStyle(style, lastTheme, lastTemplate);
   Object.assign(settings, style);
   cancelThemePreview();
   refreshStyle();

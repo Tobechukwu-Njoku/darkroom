@@ -30,7 +30,12 @@ let styleRevision = 0;
 // Each tool keeps one undo record. A shared key (the palette) belongs to
 // the newer change until that change is undone. Undoing the older change
 // first moves its original value into the newer record instead.
-function rememberStyle(style) {
+function rememberStyle(style, replaced, other) {
+  // The replaced application now stays in effect. An older undo must
+  // leave its palette alone. An intervening newer undo still needs it.
+  if (replaced && other && replaced.revision > other.revision) {
+    delete other.previous.theme;
+  }
   const previous = {};
   for (const key of Object.keys(style)) previous[key] = settings[key];
   return { revision: ++styleRevision, previous };
@@ -109,7 +114,8 @@ function finishTemplate(message) {
 applyTemplate.onclick = () => {
   cancelThemePreview();
   const { style, layout } = previewTemplate();
-  lastTemplate = { ...rememberStyle(style), layouts: new Map() };
+  lastTemplate = { ...rememberStyle(style, lastTemplate, lastTheme), layouts: new Map() };
+  updateThemeUndo();
   Object.assign(settings, style);
   for (const gallery of settings.galleries ?? []) {
     if (!acceptsLayout(gallery)) continue;

@@ -1055,10 +1055,11 @@ Leave it zipped. Open Studio in a current browser, import your existing
 settings first, then choose **Style → Preview theme ZIP**. Review the colours
 and the description of the local effect. **Apply theme** replaces only the
 palette and background. Leaving Style cancels an unapplied preview.
-**Undo theme** restores the previous choices, keeping later manual edits.
-You can undo the last theme and the last portfolio template in either order.
-Undoing the earlier change first keeps the newer palette visible. Undoing
-both restores your starting palette unless you picked a colour preset yourself.
+**Undo theme** and **Undo template** each reverse the last use of that tool.
+You can use them in either order. Undoing the earlier change first keeps the
+newer palette visible. For example, apply Still waters, Galaxy and then Cloudy Storm.
+Undoing the template and the last theme leaves Galaxy’s palette and background.
+Manual choices made after applying a theme or template survive undo.
 Opening another appearance file, switching profiles or resetting clears undo.
 
 | Release and upstream licence | What Darkroom uses |

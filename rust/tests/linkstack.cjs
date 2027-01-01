@@ -127,6 +127,15 @@ module.exports = async function checkThemes({ browser, page, load, step, inspect
     assert.deepEqual(await current(), initial);
   }
 
+  const applyZip = async files => {
+    await choose(zip(files));
+    await press('applyTheme');
+  };
+  const applyLook = async name => {
+    await page.locator('#template').selectOption(name);
+    await press('applyTemplate');
+  };
+
   // Only the palette overlaps. Undoing either tool leaves the other one's
   // settings intact, even when the older operation is undone first.
   for (const [themeFirst, look, files] of [
@@ -135,15 +144,10 @@ module.exports = async function checkThemes({ browser, page, load, step, inspect
   ]) {
     for (const undoThemeFirst of [false, true]) {
       for (const manual of [false, true]) {
-        const applyLook = async () => {
-          await page.locator('#template').selectOption(look);
-          await press('applyTemplate');
-        };
-        if (!themeFirst) await applyLook();
-        await choose(zip(files));
-        await press('applyTheme');
+        if (!themeFirst) await applyLook(look);
+        await applyZip(files);
         const imported = await current();
-        if (themeFirst) await applyLook();
+        if (themeFirst) await applyLook(look);
         const template = themeFirst
           ? { typography: 'analog', theme: 'ember', gallerySpacing: 6, cornerRadius: 4 }
           : { typography: 'gallery', theme: 'ocean', gallerySpacing: 28, cornerRadius: 0 };
@@ -166,8 +170,45 @@ module.exports = async function checkThemes({ browser, page, load, step, inspect
     }
   }
 
-  await choose(zip(storm));
-  await press('applyTheme');
+  // Each tool can undo just its last application. The earlier application
+  // survives both undos, whether the other tool came before or between.
+  const waters = () => applyLook('Still waters');
+  const hours = () => applyLook('After hours');
+  const starsZip = () => applyZip([galaxy, css(stars)]);
+  const clouds = () => applyZip(storm);
+  const galaxyStyle = {
+    ...initial, background: 'galaxy',
+    theme: { background: '#101522', glass: '#223344', accent: '#ffccee', text: '#ffffff' },
+  };
+  const watersStyle = { ...initial, typography: 'gallery', theme: 'ocean', gallerySpacing: 28, cornerRadius: 0 };
+  for (const [sequence, retained] of [
+    [[waters, starsZip, clouds], galaxyStyle],
+    [[starsZip, waters, hours], watersStyle],
+    [[starsZip, waters, clouds], galaxyStyle],
+    [[waters, starsZip, hours], watersStyle],
+  ]) {
+    for (const undoThemeFirst of [false, true]) {
+      for (const apply of sequence) await apply();
+      await press(undoThemeFirst ? 'undoTheme' : 'undoTemplate');
+      await press(undoThemeFirst ? 'undoTemplate' : 'undoTheme');
+      assert.deepEqual(JSON.parse(await download(page)), retained);
+      await importSettings(page, initial);
+      await page.getByText(/Imported appearance/).waitFor();
+    }
+  }
+
+  // A manual background and a retained template leave no theme change to undo.
+  await starsZip();
+  await waters();
+  await page.locator('#background').selectOption('rain');
+  await hours();
+  assert.ok(await page.locator('#undoTheme').isDisabled());
+  await press('undoTemplate');
+  assert.deepEqual(await current(), { ...watersStyle, background: 'rain' });
+  await importSettings(page, initial);
+  await page.getByText(/Imported appearance/).waitFor();
+
+  await clouds();
   await page.locator('#background').selectOption('rain');
   await press('undoTheme');
   assert.deepEqual(await current(), { ...initial, background: 'rain' });
