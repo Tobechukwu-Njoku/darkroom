@@ -25,6 +25,31 @@ for (const name of Object.keys(templates)) templatePicker.add(new Option(name, n
 // and manual choices belong to the photographer, even if the values match.
 const assignedLayouts = new WeakSet();
 let lastTemplate;
+let styleRevision = 0;
+
+// Each tool keeps one undo record. A shared key (the palette) belongs to
+// the newer change until that change is undone. Undoing the older change
+// first moves its original value into the newer record instead.
+function rememberStyle(style, replaced, other) {
+  // The replaced application now stays in effect. An older undo must
+  // leave its palette alone. An intervening newer undo still needs it.
+  if (replaced && other && replaced.revision > other.revision) {
+    delete other.previous.theme;
+  }
+  const previous = {};
+  for (const key of Object.keys(style)) previous[key] = settings[key];
+  return { revision: ++styleRevision, previous };
+}
+
+function restoreStyle(change, other) {
+  for (const [key, value] of Object.entries(change.previous)) {
+    if (other?.revision > change.revision && Object.hasOwn(other.previous, key)) {
+      other.previous[key] = value;
+    } else if (value === undefined) delete settings[key];
+    else settings[key] = value;
+  }
+}
+
 function acceptsLayout(gallery) {
   return !gallery.layout || assignedLayouts.has(gallery);
 }
@@ -61,6 +86,7 @@ function saveStyle(key) {
 }
 
 templatePicker.onchange = () => {
+  cancelThemePreview();
   const look = previewTemplate();
   if (!look) return cancelTemplate();
   const { typography, theme, gallerySpacing, cornerRadius } = look.style;
@@ -86,10 +112,10 @@ function finishTemplate(message) {
 }
 
 applyTemplate.onclick = () => {
+  cancelThemePreview();
   const { style, layout } = previewTemplate();
-  const previous = {};
-  for (const key of Object.keys(style)) previous[key] = settings[key];
-  lastTemplate = { previous, layouts: new Map() };
+  lastTemplate = { ...rememberStyle(style, lastTemplate, lastTheme), layouts: new Map() };
+  updateThemeUndo();
   Object.assign(settings, style);
   for (const gallery of settings.galleries ?? []) {
     if (!acceptsLayout(gallery)) continue;
@@ -101,11 +127,9 @@ applyTemplate.onclick = () => {
 };
 
 undoTemplate.onclick = () => {
+  cancelThemePreview();
   // Keep later edits and the organiser's references to local photos intact.
-  for (const [key, value] of Object.entries(lastTemplate.previous)) {
-    if (value === undefined) delete settings[key];
-    else settings[key] = value;
-  }
+  restoreStyle(lastTemplate, lastTheme);
   for (const [gallery, layout] of lastTemplate.layouts) {
     if (layout === undefined) {
       delete gallery.layout;

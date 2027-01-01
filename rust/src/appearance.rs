@@ -83,7 +83,7 @@ struct Settings {
     #[serde(deserialize_with = "present")]
     typography: Option<String>,
     #[serde(deserialize_with = "present")]
-    theme: Option<String>,
+    theme: Option<ThemeSetting>,
     #[serde(deserialize_with = "present")]
     background: Option<String>,
     #[serde(deserialize_with = "present")]
@@ -290,10 +290,87 @@ fn galleries(entries: Vec<GallerySettings>) -> io::Result<HashMap<String, Galler
     Ok(choices)
 }
 
+const BACKGROUNDS: [&str; 8] = [
+    "ambient",
+    "still",
+    "aurora",
+    "starfield",
+    "rain",
+    "galaxy",
+    "polysleek",
+    "cloudy-storm",
+];
+
 fn background(name: &str) -> Option<&'static str> {
-    ["ambient", "still", "aurora", "starfield", "rain"]
+    BACKGROUNDS
         .into_iter()
         .find(|choice| choice.eq_ignore_ascii_case(name))
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum ThemeSetting {
+    Name(String),
+    Colours {
+        background: String,
+        glass: String,
+        accent: String,
+        text: String,
+    },
+}
+
+impl ThemeSetting {
+    fn validate(self) -> io::Result<Theme> {
+        match self {
+            Self::Name(name) => Theme::select(name.trim()).ok_or_else(|| {
+                invalid("unknown theme. Choose classic, auto, ocean, forest or ember.")
+            }),
+            Self::Colours {
+                background,
+                glass,
+                accent,
+                text,
+            } => {
+                let parse = |s: &str| {
+                    s.strip_prefix('#')
+                        .filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+                        .and_then(|h| u32::from_str_radix(h, 16).ok())
+                        .ok_or_else(|| invalid("use #RRGGBB for each theme colour."))
+                };
+                Ok(Theme::Custom {
+                    background: parse(&background)?,
+                    glass: parse(&glass)?,
+                    accent: parse(&accent)?,
+                    text: parse(&text)?,
+                })
+            }
+        }
+    }
+}
+
+// Match Studio's displayColour. Keep the original values in the file, but
+// constrain relative luminance on the dark gallery, including hand-edited JSON.
+fn display_colour(rgb: u32, light: bool) -> String {
+    let [_, r, g, b] = rgb.to_be_bytes();
+    let linear = |c: u8| {
+        let v = f64::from(c) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let y = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    let adjust = |c: u8| {
+        if light && y < 0.48 {
+            192 + c / 4
+        } else if !light && y > 0.04 {
+            c / 5
+        } else {
+            c
+        }
+    };
+    format!("#{:02x}{:02x}{:02x}", adjust(r), adjust(g), adjust(b))
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -304,6 +381,12 @@ enum Theme {
     Ocean,
     Forest,
     Ember,
+    Custom {
+        background: u32,
+        glass: u32,
+        accent: u32,
+        text: u32,
+    },
 }
 
 impl Theme {
@@ -328,6 +411,25 @@ impl Theme {
             Self::Ocean => Palette::new("#05111d", "#102637", "#a8ddff"),
             Self::Forest => Palette::new("#07130f", "#122b22", "#b3e6ca"),
             Self::Ember => Palette::new("#180d09", "#321e17", "#ffcca8"),
+            Self::Custom {
+                background,
+                glass,
+                accent,
+                text,
+            } => {
+                let mut palette = Palette::new(
+                    &display_colour(background, false),
+                    &display_colour(glass, false),
+                    &display_colour(accent, true),
+                );
+                let text = display_colour(text, true);
+                writeln!(
+                    palette.css,
+                    ":root {{ --text: {text}; --text-2: #dadce5; }}\n.viewer {{ --bg: #060608; }}"
+                )
+                .expect("string");
+                palette
+            }
         }
     }
 }
@@ -462,7 +564,7 @@ impl Appearance {
             background: setting("BACKGROUND").and_then(|s| {
                 let choice = background(s);
                 if choice.is_none() {
-                    tracing::warn!("Ignoring BACKGROUND. Choose ambient, still, aurora, starfield or rain.");
+                    tracing::warn!("Ignoring BACKGROUND. Choose one of {BACKGROUNDS:?}.");
                 }
                 choice
             }),
@@ -565,16 +667,15 @@ impl Appearance {
                     invalid("unknown typography. Use a preset such as modern or editorial.")
                 })?);
         }
-        if let Some(name) = file.theme {
-            self.theme
-                .get_or_insert(Theme::select(name.trim()).ok_or_else(|| {
-                    invalid("unknown theme. Choose classic, auto, ocean, forest or ember.")
-                })?);
+        if let Some(theme) = file.theme {
+            self.theme.get_or_insert(theme.validate()?);
         }
         if let Some(name) = file.background {
             self.background
                 .get_or_insert(background(name.trim()).ok_or_else(|| {
-                    invalid("unknown background. Choose ambient, still, aurora, starfield or rain.")
+                    invalid(&format!(
+                        "unknown background. Choose one of {BACKGROUNDS:?}."
+                    ))
                 })?);
         }
         if let Some(name) = file.watermark_position {
@@ -691,7 +792,7 @@ mod tests {
             style.merge(br#"{"background":" Aurora "}"#)?;
             assert_eq!(style.background(), "aurora");
         }
-        for choice in ["ambient", "still", "aurora", "starfield", "rain"] {
+        for choice in BACKGROUNDS {
             env.set("BACKGROUND", format!(" {} ", choice.to_uppercase()));
             let mut style = Appearance::from_env(&env);
             style.merge(br#"{"background":"still"}"#)?;
@@ -704,6 +805,44 @@ mod tests {
             ] {
                 assert!(style.merge(invalid.as_bytes()).is_err());
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn imported_colours_are_data_even_with_environment_overrides() -> io::Result<()> {
+        let json = r##"{"theme":{"background":"#090A0F","glass":"#223344","accent":"#03dac6","text":"#FFFFFF"},"background":"galaxy"}"##;
+        let mut env = Env::empty();
+        env.set("THEME", "inherit");
+        env.set("BACKGROUND", "still");
+        let mut style = Appearance::from_env(&env);
+        style.merge(json.as_bytes())?;
+        let palette = style.palette(None);
+        assert_eq!(style.background(), "still");
+        assert_eq!(palette.background, "#090a0f");
+        assert!(palette.css.contains("--glow: #223344"));
+        assert!(palette.css.contains("--accent: #03dac6"));
+        assert!(palette.css.contains("--text: #ffffff"));
+        assert_eq!(display_colour(0xff_ff_ff, false), "#333333");
+        assert_eq!(display_colour(0, true), "#c0c0c0");
+
+        env.set("THEME", "ocean");
+        env.set("BACKGROUND", "inherit");
+        let mut style = Appearance::from_env(&env);
+        style.merge(json.as_bytes())?;
+        assert_eq!(style.background(), "galaxy");
+        assert_eq!(style.palette(None).background, "#05111d");
+        for invalid in [
+            json.replace("#223344", "</style>"),
+            json.replace("#223344", "#+23456"),
+            json.replace("#223344", "#fff"),
+            json.replace("glass", "unknown"),
+            json.replace("text", "accent"),
+            json.replace(r##","text":"#FFFFFF""##, ""),
+            json.replace(r##""#FFFFFF""##, r##""#FFFFFF","extra":true"##),
+            r##"{"theme":["#112233","#112233","#ffffff","#ffffff"]}"##.into(),
+        ] {
+            assert!(style.merge(invalid.as_bytes()).is_err(), "{invalid}");
         }
         Ok(())
     }

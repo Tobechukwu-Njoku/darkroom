@@ -112,7 +112,8 @@ ul { list-style: none; margin: 0; padding: 0; }
 
 /* Move a whole tile per loop. The second plane has a different pitch
    and velocity so the points drift past one another without blinking. */
-:is([data-background="starfield"], [data-background="rain"]) :is(.blob--1, .blob--2) {
+:is([data-background="starfield"], [data-background="rain"], [data-background="galaxy"]) :is(.blob--1, .blob--2),
+[data-background="cloudy-storm"] .blob--3 {
   --pitch: 193px;
   inset: calc(-1 * var(--pitch)) 0 0;
   background-image:
@@ -125,7 +126,7 @@ ul { list-style: none; margin: 0; padding: 0; }
   opacity: .22;
   animation: fall 9s linear infinite;
 }
-:is([data-background="starfield"], [data-background="rain"]) .blob--2 {
+:is([data-background="starfield"], [data-background="rain"], [data-background="galaxy"]) .blob--2 {
   --pitch: 139px;
   opacity: .12;
   animation-duration: 13s;
@@ -141,6 +142,74 @@ ul { list-style: none; margin: 0; padding: 0; }
 [data-background="starfield"] .blob--2 { animation-duration: 69s; }
 @keyframes fall { to { transform: translateY(var(--pitch)); } }
 @keyframes stars { to { transform: translate(var(--pitch), var(--pitch)); } }
+
+[data-background="galaxy"] {
+  --point: 2px 2px;
+  background: radial-gradient(ellipse at bottom, var(--glow, #223344), var(--bg));
+}
+[data-background="galaxy"] .blob--1 {
+  opacity: .72;
+  animation: fall 29s linear infinite reverse;
+}
+[data-background="galaxy"] .blob--2 {
+  --point: 1.4px 1.4px;
+  opacity: .55;
+  animation: fall 41s linear infinite reverse;
+}
+
+/* Two independently drifting meshes. Only the locally drawn mask is tiled. */
+[data-background="polysleek"] { background: var(--bg); }
+[data-background="polysleek"] :is(.blob--1, .blob--2) {
+  inset: -12%;
+  background: var(--accent, #03dac6);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='460' height='360'%3E%3Cpath d='M-30 90L76 57 39 158 142 197 76 57 186 90 142 197 250 177 186 90M318 40L430 90 378 158 318 40M39 158L102 300 142 197M102 300L174 329M282 271L378 158 361 270 282 271 318 400M318 -40V40M430 90L536 57' fill='none' stroke='white' stroke-opacity='.52'/%3E%3Cpath d='M76 57h.1M39 158h.1M142 197h.1M186 90h.1M250 177h.1M318 40h.1M430 90h.1M378 158h.1M102 300h.1M174 329h.1M282 271h.1M361 270h.1' stroke='white' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E") center / 460px 360px repeat;
+  opacity: .34;
+  animation: mesh 28s ease-in-out infinite alternate;
+}
+[data-background="polysleek"] .blob--2 {
+  background: #ff0266;
+  mask-size: 345px 270px;
+  animation: mesh 38s ease-in-out infinite alternate-reverse;
+}
+@keyframes mesh {
+  from { transform: translate(-5%, 4%) scale(1.06); }
+  to { transform: translate(6%, -6%); }
+}
+
+/* Local soft noise under drifting banks of mist. Illumination eases over
+   the whole crossing, without a lightning pulse. */
+[data-background="cloudy-storm"] {
+  --point: 1px 16px;
+  background: var(--bg);
+}
+[data-background="cloudy-storm"] :is(.blob--1, .blob--2) {
+  inset: -15%;
+  background:
+    radial-gradient(ellipse 48% 31% at 25% 27%, #6177ac, transparent),
+    radial-gradient(ellipse 50% 29% at 83% 58%, #647399, transparent),
+    radial-gradient(ellipse 40% 22% at 26% 85%, #3e4a6c, transparent);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='400'%3E%3Cfilter id='fog' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.006 .012' numOctaves='5' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 2.5 -.8'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23fog)'/%3E%3C/svg%3E") center / 640px 400px repeat;
+  opacity: .5;
+  animation: mist 22s ease-in-out infinite alternate;
+}
+[data-background="cloudy-storm"] .blob--2 {
+  mask-size: 420px 260px;
+  rotate: 180deg;
+  animation-duration: 33s;
+  animation-direction: alternate-reverse;
+}
+[data-background="cloudy-storm"] .blob--3 {
+  --pitch: 103px;
+  animation-duration: 1.4s;
+  opacity: .17;
+}
+@keyframes mist {
+  from { transform: translate(-9%, 3%); opacity: .32; }
+  to { transform: translate(10%, -4%); opacity: .62; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-background="cloudy-storm"] .blob--3 { display: none; }
+}
 
 .motion-toggle {
   display: flex;
