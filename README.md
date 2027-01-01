@@ -279,7 +279,37 @@ Notification emails and their links still use English.
 ### Translate your portfolio text
 
 With `MULTILINGUAL=true`, you can translate as little as one field. Keep
-English in the usual settings. Add a top-level `translations` object to
+English in the usual settings. To edit translations offline, open
+[Darkroom Studio](#preview-changes-offline).
+
+1. Open the right site or profile and import its appearance settings. Choose
+   **Translations → Open content.json** and select your current file. Choose
+   **Start new** only if the site has no `content.json`. Installing a new
+   file replaces the entire old one, including curated galleries.
+2. Choose French, Spanish, German or Italian and **Site and About**,
+   **Gallery** or **Photo**. The English column shows available base text,
+   including Studio photo edits. Check environment settings, folder
+   introductions and embedded captions separately. Pick imported gallery
+   IDs and filenames or enter them exactly. **Use English** clears one
+   translation. Clearing the field by hand has the same effect. Studio
+   resolves local photo paths to filenames and keeps the original paths
+   in the download.
+3. **Done** keeps your work in this tab. Use **Download content.json**
+   before switching sites, opening a bundle, resetting or closing Studio.
+   Verify the download. Keep a separate private copy for each site.
+   Profiles, backups and Studio bundles exclude this file. Reopen it
+   separately after switching back. Closing Translations while a file is
+   opening cancels the import. The earlier draft stays open for download.
+4. Back up the original and put the new file in your private Config folder.
+   Enable `MULTILINGUAL=true`, restart Darkroom and check the actual pages.
+
+Studio accepts UTF-8 JSON up to 1 MiB. It preserves other supported fields
+including About, social links, contact details, gallery order and photo
+settings. It rejects unsupported fields, duplicate keys, invalid types and
+control characters such as tabs instead of dropping data. Keep credentials
+in the environment and store downloads outside your photo folders.
+
+To edit the file by hand, add a top-level `translations` object to
 `/config/content.json` in the private Config folder. If you have no file,
 save this example there and adapt it. You can keep using photo folders
 without listing galleries or photos in `categories`.
@@ -329,7 +359,6 @@ display order stay the same in every language.
 
 Review every translation before publishing. Text can appear in pages,
 search results and shared previews even when originals are protected.
-Studio edits the base text only. Keep translations in `content.json`.
 
 ### Add a gallery introduction
 
@@ -968,7 +997,8 @@ dark theme, Inter and the original spacing and corners for each gallery.
 ### Preview changes offline
 
 **Darkroom Studio** is an optional offline editor. It gives you an appearance
-file and separate values to copy into Unraid. You can also [save a Studio
+file and separate values to copy into Unraid. Use [Translations](#translate-your-portfolio-text)
+to edit and download `content.json` separately. You can also [save a Studio
 bundle](#save-and-reopen-a-studio-bundle) to continue later on another computer
 or [keep separate profiles](#keep-separate-profiles) for several sites.
 Studio can't read or change a running site. Visitors never load Studio.

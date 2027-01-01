@@ -44,7 +44,8 @@ const maxBytes = 16 * 1024;
 const textLabels = {
   caption: 'Title', description: 'Description', alt: 'Alt text for screen readers', copyright: 'Copyright',
 };
-const validText = value => typeof value === 'string' && !/[\p{Cs}\p{Cc}]/u.test(value.replaceAll('\n', ''));
+// Exempt line feeds in place so separated surrogate halves never become a pair.
+const validText = value => typeof value === 'string' && !/(?!\n)[\p{Cs}\p{Cc}]/u.test(value);
 let settings = {};
 const layouts = ['featured', 'fauna', 'people', 'landscape', 'urban', 'film'];
 const reservedIds = ['about', 'contact', 'thanks', 'healthz', 'sitemap', 'images', 'api', 'assets'];
@@ -366,6 +367,7 @@ function save() {
 let importing = 0;
 let failedImport = false;
 function disableDownloads(disabled) {
+  byId('openTranslations').disabled = disabled;
   byId('download').disabled = byId('downloadBundle').disabled = disabled;
   byId('saveProfile').disabled = byId('backupProfiles').disabled = disabled;
 }
@@ -388,6 +390,7 @@ function freshTextField(field, value = '') {
 
 function openSettings({ site, appearance }, name) {
   if (site) {
+    contentEditor.reset();
     // A pending import may finish while another tool is open.
     for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
     labelDraft(name);
@@ -419,8 +422,8 @@ byId('settings').onchange = async event => {
     }
     const { site, appearance } = data;
     if (!confirmProtection(appearance.protectOriginals) ||
-        (site ? !confirm('Replace all Studio settings, including site and gallery choices? This clears local previews.') :
-          profiles.size && !confirm('Replace appearance edits for this site? Site details and saved profiles stay unchanged.'))) {
+        (site ? !confirm('Replace all Studio settings, including site and gallery choices? This clears local previews.' + contentEditor.warning()) :
+          (profiles.size || contentEditor.warning()) && !confirm('Replace appearance edits for this site? Site details, content and saved profiles stay unchanged.'))) {
       notice('Import cancelled. Your settings are unchanged.');
       return;
     }
@@ -480,7 +483,8 @@ byId('download').onclick = () => downloadSettings(false);
 byId('downloadBundle').onclick = () => downloadSettings(true);
 
 byId('reset').onclick = () => {
-  if (profiles.size && !confirm('Reset this draft and discard unsaved edits? Saved profiles stay unchanged.')) return;
+  if ((profiles.size || contentEditor.warning()) &&
+      !confirm('Reset this draft and discard unsaved edits? Saved profiles stay unchanged.' + contentEditor.warning())) return;
   cancelSettingsImport();
   const protectedReset = settings.protectOriginals;
   const appearance = protectedReset

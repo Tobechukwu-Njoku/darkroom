@@ -101,7 +101,11 @@ byId('saveProfile').onclick = () => {
   }
   const bundle = currentBundle();
   if (!bundle || (failedImport && !confirm('The last import failed. Save the settings in the editor instead?'))) return;
+  const changeSite = name !== activeProfile && (activeProfile || profiles.has(name));
+  if (changeSite && contentEditor.warning() &&
+      !confirm('Save under a different profile?' + contentEditor.warning())) return;
   if (!storeProfiles([{ name, bundle }])) return;
+  if (changeSite) contentEditor.reset();
   needsBackup = true;
   notice('');
   labelDraft(name);
@@ -111,7 +115,7 @@ byId('saveProfile').onclick = () => {
 function switchProfile(name) {
   const next = name ? structuredClone(profiles.get(name)) : { site: {}, appearance: {} };
   const action = name ? 'Switch to “' + name + '”?' : 'Start a blank site with protection off?';
-  if (!confirm(action + ' Discard unsaved edits and clear all local previews?') ||
+  if (!confirm(action + ' Discard unsaved edits and clear all local previews?' + contentEditor.warning()) ||
       !confirmProtection(next.appearance.protectOriginals)) return;
   cancelSettingsImport();
   failedImport = false;
