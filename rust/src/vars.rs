@@ -81,11 +81,6 @@ pub const VARS: &[Var] = &[
         exempt: &[],
     },
     Var {
-        name: "BACKGROUND",
-        default: "ambient",
-        exempt: &[],
-    },
-    Var {
         name: "CORNER_RADIUS",
         default: "layout",
         exempt: &[],

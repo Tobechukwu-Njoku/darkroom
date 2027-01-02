@@ -11,8 +11,6 @@
   <script defer src="customiser/vendor/qrcodegen.js"></script>
   <script defer src="customiser/qr.js"></script>
   <script defer src="customiser/templates.js"></script>
-  <script defer src="customiser/theme-archive.js"></script>
-  <script defer src="customiser/theme-import.js"></script>
   <script defer src="customiser/preview.js"></script>
   <script defer src="customiser/studio.js"></script>
   <script defer src="customiser/bundle.js"></script>
@@ -216,22 +214,6 @@
             To include a folder preview, add its ID in Galleries.
             Your own layouts and branding stay in place.</p>
         </section>
-        <section id="linkStack" aria-labelledby="linkStackTitle">
-          <h3 id="linkStackTitle">LinkStack themes</h3>
-          <p>Choose a Galaxy 2.1, PolySleek 1.2 or Cloudy Storm 1.4 ZIP (up to 8 MiB).
-            Preview locally. Apply changes only the palette and background.</p>
-          <div class="actions">
-            <button id="chooseTheme">Preview theme ZIP</button>
-            <input type="file" id="themeFile" accept=".zip,application/zip" hidden>
-            <button id="cancelTheme" hidden>Cancel preview</button>
-          </div>
-          <p id="themeStatus" role="status"></p>
-          <div class="actions">
-            <button id="applyTheme" disabled>Apply theme</button>
-            <button id="undoTheme" disabled>Undo theme</button>
-          </div>
-          <p>Keep Theme and Background on <code>inherit</code> in Unraid to use both choices.</p>
-        </section>
         <h3 id="font-label">Typography</h3>
         <div class="picker">
           <button id="type" role="combobox" aria-expanded="false" aria-controls="presets"
@@ -240,23 +222,9 @@
         </div>
         <fieldset>
           <legend>Theme</legend>
-          <p id="customColours" hidden></p>
           <div id="swatches"></div>
           <p id="autoHelp" hidden>Auto estimates colours from the cover among your preview photos. The site samples a resized WebP, so colours may differ. Grey or unavailable covers use neutral colours.</p>
         </fieldset>
-        <label class="position" for="background">Background
-          <select id="background" autocomplete="off" aria-describedby="backgroundHelp">
-            <option value="ambient">Ambient glow (default)</option>
-            <option value="still">Still</option>
-            <option value="aurora">Flowing aurora</option>
-            <option value="starfield">Drifting starfield</option>
-            <option value="rain">Gentle rain</option>
-            <option value="galaxy">Galaxy</option>
-            <option value="polysleek">PolySleek</option>
-            <option value="cloudy-storm">Cloudy Storm</option>
-          </select>
-        </label>
-        <p id="backgroundHelp">Pause motion in the preview without changing your file. Reduced motion keeps every background still.</p>
         <h3>Layout &amp; branding</h3>
         <p>Move a slider to set pixels. Choose Default to follow the gallery and screen size.</p>
         <div id="sizes"></div>
@@ -564,9 +532,7 @@
     <link rel="stylesheet" href="customiser/fonts.css">
     <link rel="stylesheet" href="rust/assets/site.css">
     <style>
-      * { transition: none !important; }
-      .site-header__glass { animation: none !important; }
-      body:has(.single) :is(.ambient, .motion-toggle) { display: none; }
+      * { animation: none !important; transition: none !important; }
       button.menu { cursor: default; }
       .watermark { position: absolute; background: center / 100% 100% no-repeat; pointer-events: none; }
       .strip .frame { container-type: size; display: grid; place-items: center; }
@@ -587,7 +553,7 @@
       .single:not(.film) img { border-radius: min(8px, var(--corner-radius, 8px)); }
       .single figcaption { max-height: 23dvh; overflow: auto; white-space: pre-line; }
     </style>
-    <div class="ambient" data-background="ambient" aria-hidden="true">
+    <div class="ambient" aria-hidden="true">
       <span class="blob blob--1"></span><span class="blob blob--2"></span><span class="blob blob--3"></span>
     </div>
     <header class="site-header">
@@ -603,7 +569,6 @@
         </nav>
       </div>
     </header>
-    <label class="motion-toggle"><input type="checkbox" autocomplete="off">Pause background motion</label>
     <main class="page">
       <header class="intro">
         <div class="intro__index">01 / 04</div>

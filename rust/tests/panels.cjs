@@ -30,11 +30,6 @@ async function check(page, mobile) {
   await page.mouse.click(tile.x + 10, tile.y + 10);
   await restored();
   await key('Tab');
-  const motion = page.locator('.motion-toggle input');
-  if (await motion.isVisible()) {
-    await page.locator('.motion-toggle input:focus').waitFor();
-    await key('Tab');
-  }
   await page.locator('#tile-1:focus').waitFor();
 
   await trigger.focus();

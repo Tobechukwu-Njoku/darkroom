@@ -145,7 +145,6 @@ function restoreSetup({ name = '', slogan = '', galleries = '' }) {
 const steps = [...byId('steps').querySelectorAll('button')];
 let current = 0;
 function goToStep(index) {
-  cancelThemePreview();
   if (previewTemplate()) cancelTemplate();
   current = index;
   for (const [i, step] of steps.entries()) {
