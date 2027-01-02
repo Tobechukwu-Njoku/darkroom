@@ -56,5 +56,11 @@ function readSettings(bytes) {
     return key === 'w' || key === 'h' ? ':1' : token.slice(colon);
   }).replace(/\b(true|false)\b/g, '');
   if (structure.split(':').length - 1 !== fields || /[-.eE]/.test(structure)) throw new Error();
+  const appearances = backup ? data.profiles.map(entry => entry.bundle.appearance) :
+    [standalone ? data : data.appearance];
+  for (const appearance of appearances) {
+    delete appearance.background;
+    if (typeof appearance.theme === 'object') delete appearance.theme;
+  }
   return standalone ? { appearance: data } : data;
 }

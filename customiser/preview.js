@@ -317,7 +317,7 @@ function arrange(book, tiles, layout, ratios) {
 
 function render() {
   if (!preview) return;
-  byId('autoHelp').hidden = (themePreview?.style.theme ?? previewTemplate()?.style.theme ?? settings.theme) !== 'auto';
+  byId('autoHelp').hidden = (previewTemplate()?.style.theme ?? settings.theme) !== 'auto';
   const swatch = document.querySelector('.auto span').style;
   swatch.setProperty('--bg', automatic[0]);
   swatch.setProperty('--glass', automatic[1]);
@@ -328,13 +328,9 @@ function render() {
 
 function stylePreview(doc, layout, palette) {
   const root = doc.documentElement.style;
-  const style = { ...settings, ...previewTemplate()?.style, ...themePreview?.style };
-  doc.querySelector('.ambient').dataset.background = style.background ?? 'ambient';
-  doc.querySelector('.motion-toggle').hidden = style.background === 'still';
+  const style = { ...settings, ...previewTemplate()?.style };
   const [heading, body] = presets[style.typography ?? 'modern'];
-  const custom = typeof style.theme === 'object';
-  const [bg, glass, accent, text] = custom ? displayPalette(style.theme) :
-    style.theme === 'auto' ? palette() : themes[style.theme ?? 'classic'];
+  const [bg, glass, accent] = style.theme === 'auto' ? palette() : themes[style.theme ?? 'classic'];
   const tinted = Boolean(style.theme && style.theme !== 'classic');
   const weight = family => {
     if (['Inter', 'Manrope', 'Source Sans 3', 'Nunito Sans'].includes(family)) return 200;
@@ -353,8 +349,6 @@ function stylePreview(doc, layout, palette) {
   root.setProperty('--heading-weight', weight(heading));
   root.setProperty('--body-weight', Math.max(300, weight(body)));
   root.setProperty('--bg', bg);
-  root.setProperty('--text', text ?? '');
-  root.setProperty('--text-2', custom ? '#dadce5' : '');
   root.setProperty('--accent', tinted ? accent : '');
   root.setProperty('--glass-bg', tinted ? glass + '99' : '');
   root.setProperty('--header-bg', tinted ? glass + 'ed' : '');

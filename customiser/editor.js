@@ -36,8 +36,6 @@ const percentages = {
 const sliders = { ...sizes, ...percentages };
 const position = byId('watermarkPosition');
 const positions = Object.fromEntries([...position.options].map(option => [option.value, true]));
-const background = byId('background');
-const backgrounds = Object.fromEntries([...background.options].map(option => [option.value, option.text]));
 const watermarkKeys = ['watermarkPosition', ...Object.keys(percentages), 'protectOriginals'];
 const title = text => text[0].toUpperCase() + text.slice(1);
 const maxBytes = 16 * 1024;
@@ -111,16 +109,19 @@ function validateAppearance(data) {
       if (typeof value !== 'boolean' && value !== 'unmarked') throw new Error();
     } else if (key === 'useGalleryOrder') {
       if (typeof value !== 'boolean') throw new Error();
+    } else if (key === 'background') {
+      if (typeof value !== 'string') throw new Error();
     } else if (key === 'theme' && typeof value === 'object') {
+      // Count the retired palette fields for the original JSON duplicate check.
       requireFields(value, ['background', 'glass', 'accent', 'text']);
       for (const colour of Object.values(value)) {
         if (typeof colour !== 'string' || !/^#[0-9a-f]{6}$/i.test(colour)) throw new Error();
       }
       fields += 4;
-    } else if (key === 'theme' || key === 'background' || key === 'typography' || key === 'watermarkPosition') {
+    } else if (key === 'theme' || key === 'typography' || key === 'watermarkPosition') {
       if (typeof value !== 'string') throw new Error();
       const name = value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
-      const options = { theme: themes, background: backgrounds, typography: presets, watermarkPosition: positions }[key];
+      const options = { theme: themes, typography: presets, watermarkPosition: positions }[key];
       if (!/^[a-z-]+$/i.test(name) || !Object.hasOwn(options, name.toLowerCase())) throw new Error();
       data[key] = name.toLowerCase();
     } else {
@@ -231,12 +232,6 @@ type.onkeydown = event => {
   }
 };
 
-background.onchange = () => {
-  settings.background = background.value;
-  keepThemeEdit('background');
-  save();
-};
-
 for (const [key, [bg, glass, accent]] of Object.entries(themes)) {
   const label = document.createElement('label');
   const input = document.createElement('input');
@@ -245,8 +240,6 @@ for (const [key, [bg, glass, accent]] of Object.entries(themes)) {
   input.value = key;
   input.onchange = () => {
     settings.theme = key;
-    keepThemeEdit('theme');
-    byId('customColours').hidden = true;
     saveStyle('theme');
   };
   const swatch = document.createElement('span');
@@ -339,17 +332,12 @@ function showPolicy() {
     ? ' Keep PROTECT_ORIGINALS=' + settings.protectOriginals + ' in the environment.'
     : ' Replacing a protected file can make originals public.');
   byId('summary').textContent = Object.keys(settings).length
-    ? [title(settings.typography ?? 'modern'), typeof settings.theme === 'object' ? 'Custom palette' : title(settings.theme ?? 'classic'),
-      backgrounds[settings.background ?? 'ambient'],
+    ? [title(settings.typography ?? 'modern'), title(settings.theme ?? 'classic'),
       'Galleries customised: ' + (settings.galleries?.length ?? 0)].join(' · ')
     : 'No appearance choices yet. This file would restore defaults.';
 }
 
 function refreshStyle() {
-  background.value = settings.background ?? 'ambient';
-  const custom = byId('customColours');
-  custom.hidden = typeof settings.theme !== 'object';
-  custom.textContent = custom.hidden ? '' : 'Custom palette · ' + Object.values(settings.theme).join(' · ');
   const key = settings.typography ?? 'modern';
   describe(type, key);
   for (const option of list.children) {
@@ -411,7 +399,6 @@ function openSettings({ site, appearance }, name) {
     restoreSampleBranding();
   }
   settings = appearance;
-  resetThemeImport();
   resetTemplates();
   refresh();
   if (byId('export').hidden) reviewPhotoText();

@@ -1062,6 +1062,13 @@ fields. The viewer does not display location, time or serial number tags.
 You can skip this step. Add photos as usual and Darkroom keeps the classic
 dark theme, Inter and the original spacing and corners for each gallery.
 
+Older appearance files still load. Darkroom uses the original ambient glow
+and ignores the old `BACKGROUND` variable and `background` file field.
+An imported LinkStack palette falls back to the classic theme unless
+`THEME` selects a built-in theme. You can remove `BACKGROUND` from your
+container settings. Studio also opens older bundles and backups and omits
+the retired choices from new exports.
+
 ### Preview changes offline
 
 **Darkroom Studio** is an optional offline editor. It gives you an appearance
@@ -1093,10 +1100,7 @@ file changes. Environment settings take priority, including an explicit `false`.
    takes priority. You can also [organise your galleries](#organise-galleries)
    independently of which ones you publish. After choosing photos, use
    [Browse portfolio](#browse-a-local-portfolio) to look through them.
-3. In **Style**, choose a background and preview it on Desktop and Mobile.
-   Studio saves the choice in your appearance file, bundles and profiles.
-   You can also [import a LinkStack theme](#import-a-linkstack-theme),
-   preview a portfolio template or pick a font pair and a theme.
+3. In **Style**, preview a portfolio template or pick a font pair and a theme.
    **Still waters** gives landscapes room, **Field notes** groups photos in
    rounded rows and **After hours** pairs warm colours with a tight urban grid.
    Choose **Apply template** to set typography, theme, spacing and corners.
@@ -1147,58 +1151,6 @@ A failed import leaves the previous settings in place. Fix the file and import
 again before replacing it. **Reset** clears Unraid drafts and previews,
 keeping protection and watermark settings if **Protect originals** is on.
 Nothing is uploaded.
-
-### Import a LinkStack theme
-
-Download a supported ZIP from [LinkStack Themes](https://linkstack.org/themes/).
-Leave it zipped. Open Studio in a current browser, import your existing
-settings first, then choose **Style → Preview theme ZIP**. Review the colours
-and the description of the local effect. **Apply theme** replaces only the
-palette and background. Leaving Style cancels an unapplied preview.
-**Undo theme** and **Undo template** each reverse the last use of that tool.
-You can use them in either order. Undoing the earlier change first keeps the
-newer palette visible. For example, apply Still waters, Galaxy and then Cloudy Storm.
-Undoing the template and the last theme leaves Galaxy’s palette and background.
-Manual choices made after applying a theme or template survive undo.
-Opening another appearance file, switching profiles or resetting clears undo.
-
-| Release and upstream licence | What Darkroom uses |
-| --- | --- |
-| [Galaxy 2.1](https://github.com/LinkStackOrg/galaxy) · GPLv3 | `--bgColor` for glass and the centre of the gradient, `--bgColor2` for the outer background and `--accentColor` for accents. Two layers of stars drift upwards. |
-| [PolySleek 1.2](https://github.com/LinkStackOrg/PolySleek) · MIT | `--background-color`, `--menu-active-text-color`, `--button-background-color` and `--button-text-color` for background, accent, glass and text. Connected dots drift in two groups without pointer interaction. |
-| [Cloudy Storm 1.4](https://github.com/LinkStackOrg/Cloudy-Storm) · MIT | A fixed palette based on the `#11111f` fog. Layered clouds, rain and gradual illumination replace Three.js and lightning. Reduced motion leaves a still cloudscape. |
-
-The release readmes credit JulianPrieber and, for Galaxy and PolySleek, the
-LinkStack team. Darkroom draws its own approximations with local CSS. It
-keeps your fonts, navigation, viewer and layouts. It never installs the
-upstream code, markup, fonts or artwork. No theme download or upload happens
-inside Studio.
-
-Studio checks **Theme Name** and **Theme Version** separately in one `readme.md`
-(16 KiB maximum). For Galaxy and PolySleek it reads literal `#RGB` or
-`#RRGGBB` edits in one simple `:root` block in `skeleton-auto.css`
-(96 KiB maximum). For Cloudy Storm it checks for the stylesheet, body-end
-template, fog image and Three.js filenames without opening those files.
-Names identify compatibility only. Use a trusted download.
-
-Use one folder or a flat ZIP with simple filenames, stored or deflated
-entries and sizes in the local headers. Limits are 8 MiB zipped, 128 entries
-and 16 MiB declared expanded size. Encrypted, streaming and multi-theme
-archives are unsupported. Only the selected text is decoded in memory.
-
-Export as usual and install only `appearance.json`. The same choices travel
-in bundles and profiles. Keep **Theme** and **Background** on `inherit` in
-Unraid, or override them independently. For example, `BACKGROUND=still`
-keeps the palette. A custom theme has exactly four six-digit hex colours.
-Studio and the site darken bright surfaces and lighten dim text and accents
-for contrast while preserving the supplied values in the file.
-
-```json
-{
-  "theme": { "background": "#090a0f", "glass": "#223344", "accent": "#ffffff", "text": "#ffffff" },
-  "background": "galaxy"
-}
-```
 
 ### Browse a local portfolio
 
@@ -1474,8 +1426,7 @@ discovery, order and links intact. No curated gallery list is needed.
 | File setting | Environment override | Default | What you can choose |
 |---|---|---|---|
 | `typography` | `TYPOGRAPHY` | `modern` | Any [font pair below](#choosing-fonts) |
-| `theme` | `THEME` | `classic` | Classic dark, automatic colour from each gallery cover (`auto`), fixed blue (`ocean`), green (`forest`) or warm (`ember`) accents, or a [custom palette](#import-a-linkstack-theme) in JSON only |
-| `background` | `BACKGROUND` | `ambient` | Ambient glow (`ambient`), a still wash (`still`), aurora (`aurora`), drifting lights (`starfield`), gentle rain (`rain`), or [theme effects](#import-a-linkstack-theme) (`galaxy`, `polysleek`, `cloudy-storm`) |
+| `theme` | `THEME` | `classic` | Classic dark, automatic colour from each gallery cover (`auto`), or fixed blue (`ocean`), green (`forest`) or warm (`ember`) accents |
 | `cornerRadius` | `CORNER_RADIUS` | 10–18 by layout, 8 in the viewer | 0–32 pixels, with 0 for square. The viewer caps rounding at 8 pixels. Film, zoomed photos and fullscreen slideshows stay square |
 | `gallerySpacing` | `GALLERY_SPACING` | Varies by layout | 4–32 pixels between tiles. Isolated photos keep extra breathing room |
 | `nameSize` | `NAME_SIZE` | Responsive | 16–36 pixels for your name in the header |
@@ -1499,17 +1450,8 @@ lowercase `inherit`. Use `inherit` only in the environment. In JSON, omit the
 field to use the built-in default. The process environment
 takes precedence over a local `.env`. Remove the sample `TYPOGRAPHY: gallery`
 from Compose or select `inherit` for **Typography** in Unraid to let the file choose your fonts.
-Invalid theme, background or size overrides in the environment give a warning and are ignored.
+Invalid theme or size overrides in the environment give a warning and are ignored.
 An unknown environment font preset selects Modern.
-
-Leave **Background** on `inherit` in Unraid to use the file or the original
-ambient glow. To turn off motion for everyone, choose `still` or put
-`{"background":"still"}` in your appearance file. Restart after a change.
-All effects use local CSS. Visitors can check **Pause background motion**
-below the header for the current page, even without JavaScript. The same
-control in Studio pauses only the preview. Every background stays still
-when the device requests reduced motion. The viewer and exhibition hide
-the background and its control.
 
 To match each gallery to its photos, put `{"theme":"auto"}` in `appearance.json`
 or set `THEME=auto`, then restart. Darkroom uses the same cover you see on the
@@ -1617,7 +1559,7 @@ fallback fonts for missing characters.
 | `SITE_NAME` | `[Your Name]` | Header, About panel, page title, email sender name |
 | `PUBLIC_URL` | *(empty)* | Public site address for absolute links and the XML sitemap |
 | `SITE_SLOGAN` | *(empty)* | Line under the name; hidden when empty |
-| `TYPOGRAPHY`, `THEME`, `BACKGROUND`, `CORNER_RADIUS`, `GALLERY_SPACING`, `NAME_SIZE`, `LOGO_SIZE` | [Appearance defaults](#changing-the-appearance) | Override individual appearance settings |
+| `TYPOGRAPHY`, `THEME`, `CORNER_RADIUS`, `GALLERY_SPACING`, `NAME_SIZE`, `LOGO_SIZE` | [Appearance defaults](#changing-the-appearance) | Override individual appearance settings |
 | `ABOUT_BIO` | placeholder text | Biography in the About panel |
 | `ABOUT_CITY`, `ABOUT_COUNTRY` | *(empty)* | Shown as "City, Country" |
 | `ABOUT_LOCATION` | *(empty)* | Free-text location; replaces city + country |

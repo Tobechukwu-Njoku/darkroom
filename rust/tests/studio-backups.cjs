@@ -12,7 +12,8 @@ const sites = ['Snow', 'Forest', 'Coast'].map((name, index) => ({
     format: 'darkroom-studio', version: 1,
     site: { name: name + ' Studio', slogan: 'By ' + name, galleries: 'film' },
     appearance: {
-      theme: ['classic', 'forest', 'ocean'][index], background: 'starfield', protectOriginals: 'unmarked',
+      ...(index === 0 ? {} : { theme: index === 1 ? 'forest' : 'ocean' }),
+      protectOriginals: 'unmarked',
       galleries: [{ id: 'film', cover: 'same.jpg', focalPoints: { 'same.jpg': [index, 90] } }],
       photoText: [{ gallery: 'film', file: 'same.jpg', caption: name }],
     },
@@ -30,6 +31,13 @@ const sites = ['Snow', 'Forest', 'Coast'].map((name, index) => ({
 }));
 const backup = { format: 'darkroom-profiles', version: 2, profiles: sites };
 const legacy = { ...backup, version: 1, profiles: sites.map(({ name, bundle }) => ({ name, bundle })) };
+const oldSites = structuredClone(sites);
+for (const { bundle } of oldSites) bundle.appearance.background = 'starfield';
+oldSites[0].bundle.appearance.theme = {
+  background: '#090A0F', glass: '#223344', accent: '#03DAC6', text: '#FFFFFF',
+};
+const oldBackup = { ...backup, profiles: oldSites };
+const oldLegacy = { ...legacy, profiles: oldSites.map(({ name, bundle }) => ({ name, bundle })) };
 
 async function check(browser) {
   const errors = [];
@@ -82,8 +90,20 @@ async function check(browser) {
   const wouldWarn = () => page.evaluate(() =>
     !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
   await freshTab();
+  await upload('settings', oldSites[0].bundle.appearance);
+  await id('notice').filter({ hasText: /Imported appearance/ }).waitFor();
+  await step('export');
+  assert.deepEqual(await download('download', 'appearance.json'), sites[0].bundle.appearance);
+  assert.equal(await id('background').count(), 0);
+
+  await freshTab();
+  await review(oldLegacy);
+  await press('applyBackup');
+  assert.deepEqual(await download('backupProfiles', 'darkroom-profiles.json'), legacy);
+
+  await freshTab();
   await page.locator('#profiles summary').press('Enter');
-  for (const site of sites) {
+  for (const site of oldSites) {
     await upload('settings', site.bundle);
     await id('notice').filter({ hasText: /Imported Studio bundle/ }).waitFor();
     await press('openTranslations');
@@ -124,7 +144,7 @@ async function check(browser) {
   assert(await wouldWarn()); // The two unsaved edits were excluded.
 
   await freshTab();
-  await review(saved);
+  await review(oldBackup);
   assert.equal(await page.locator('#profileList option').count(), 0);
   await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'cancelBackup');
@@ -142,7 +162,7 @@ async function check(browser) {
   }
   for (const site of sites) {
     await freshTab();
-    await review(saved);
+    await review(oldBackup);
     await press('applyBackup');
     await switchTo(site.name);
     await step('export');
@@ -180,6 +200,7 @@ async function check(browser) {
     invalid({ bundle: { ...sites[2].bundle, appearance: { unknown: true } } }),
     Buffer.from(raw.replace('"w":3.5', '"w":1,"\\u0077":3.5')),
     Buffer.from(raw.replace('"default":', '"default":"off","default":')),
+    Buffer.from(JSON.stringify(oldBackup).replace('"glass":', '"glass":"#000000","glass":')),
     Buffer.from(raw.replace('[0,90]', '[0.0,90]')),
     Buffer.from([0xff]), Buffer.alloc(8 * 1024 * 1024 + 1, 32),
   ]) {
@@ -192,12 +213,12 @@ async function check(browser) {
     (_, i) => ({ ...sites[0], name: 'New ' + i })) });
   await id('notice').filter({ hasText: /Up to 50 profiles/ }).waitFor();
   assert.deepEqual(await complete(), backup);
-  await review({ ...legacy, profiles: [legacy.profiles[2]] });
+  await review({ ...oldLegacy, profiles: [oldLegacy.profiles[2]] });
   assert.match(await id('backupEntries').textContent(),
     /Replace Coast.*Changes to content.json, downloads.json.*Omitted files will be removed/s);
   await press('cancelBackup');
   assert.deepEqual(await complete(), backup);
-  await review({ ...legacy, profiles: [legacy.profiles[2]] });
+  await review({ ...oldLegacy, profiles: [oldLegacy.profiles[2]] });
   await press('applyBackup');
   await press('openTranslations');
   assert.equal(await id('translate-name').inputValue(), 'Photo Coast');

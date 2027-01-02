@@ -106,6 +106,7 @@ fn old_template_reports_drift_and_private_extensions_without_failing_optional_om
         <Config Type="Variable" Target="PROTECT_ORIGINALS" Default="false"/>
         <Config Type="Variable" Target="GMAIL_APP_PASSWORD">PRIVATE</Config>
         <Config Type="Path" Mode="rw" Target="/photos">/PRIVATE</Config>
+        <Config Type="Variable" Target="BACKGROUND">PRIVATE</Config>
     "#,
         0,
     );
@@ -114,6 +115,7 @@ fn old_template_reports_drift_and_private_extensions_without_failing_optional_om
         "no shell",
         "Extra arguments",
         "Config #1  Variable  Unknown or obsolete",
+        "Config #6  Variable  Unknown or obsolete",
         "Dropdown differs",
         "Overrides appearance.json",
         "makes originals public",
